@@ -1,0 +1,6 @@
+.venv/
+__pycache__/
+atlas.db
+atlas.db-*
+atlas.log
+tests/abgleich_ergebnis.json

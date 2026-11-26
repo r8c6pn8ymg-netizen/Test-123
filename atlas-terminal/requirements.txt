@@ -1,0 +1,25 @@
+# Atlas Terminal – feste Versionen.
+# Block 1: Python 3.12 und neuer (getestet unter 3.13)
+# Block 2: Python 3.10/3.11 (ältere, aber kompatible Stände)
+# torch steht bewusst NICHT hier, sondern in requirements-torch.txt,
+# weil es unter Windows/Linux aus dem CPU-Index von pytorch.org kommt.
+
+fastapi==0.165.0; python_version >= "3.11"
+fastapi==0.115.12; python_version < "3.11"
+uvicorn==0.54.0
+apscheduler==3.11.3
+yfinance==1.8.0
+feedparser==6.0.14
+pyyaml==6.0.4
+requests==2.34.2
+tzdata==2026.6
+httpx==0.28.1
+pytest==9.2.0
+
+pandas==3.1.1; python_version >= "3.11"
+pandas==2.2.3; python_version < "3.11"
+numpy==2.5.5; python_version >= "3.12"
+numpy==2.2.6; python_version < "3.12"
+
+transformers==5.24.1; python_version >= "3.11"
+transformers==4.51.3; python_version < "3.11"

@@ -1,0 +1,66 @@
+# =====================================================================
+#  Atlas Terminal – Konfiguration
+#  Diese Datei wird beim Start gelesen. Änderungen wirken nach Neustart
+#  (Ausnahme: "ADD <TICKER>" in der Befehlszeile ergänzt die Liste
+#  "tickers" am Ende dieser Datei automatisch und sofort).
+# =====================================================================
+
+# Kontakt-E-Mail für die SEC (EDGAR verlangt einen User-Agent mit Kontakt).
+# Bitte eine echte Adresse eintragen, z. B.:  sec_contact_email: "max@beispiel.de"
+# Bleibt das Feld leer, wird ein generischer Platzhalter verwendet und im
+# Log ein Hinweis ausgegeben. Die SEC kann solche Anfragen drosseln.
+sec_contact_email: ""
+
+# Server-Einstellungen
+server:
+  host: "127.0.0.1"
+  port: 8000
+  open_browser: true        # Browser beim Start automatisch öffnen
+
+# Datenbankdatei (SQLite, relativ zu diesem Ordner)
+database: "atlas.db"
+
+# Zeitpläne (in Minuten bzw. Uhrzeit Europe/Berlin)
+schedule:
+  prices_minutes: 15        # Kurse – nur solange Xetra oder US-Börse offen ist
+  news_minutes: 30          # News + Sentiment
+  daily_time: "06:30"       # Fundamentaldaten + FRED einmal täglich
+
+# Historie, die beim ersten Laden der Kurse abgerufen wird
+price_history_period: "5y"
+
+# Sentiment-Modell (Hugging Face, läuft lokal auf der CPU, kein Token nötig)
+sentiment_model: "ProsusAI/finbert"
+
+# Standard-Watchlist, falls im Browser noch keine gespeichert ist
+default_watchlist: [AAPL, MSFT, NVDA, SAP.DE, SIE.DE, ALV.DE]
+
+# Ticker-Universum. Je Eintrag:
+#   symbol: Yahoo-Finance-Symbol
+#   name:   Firmen-/Produktname (wird auch für die Google-News-Suche benutzt)
+#   region: US oder DE
+#   type:   Aktie, ETF oder Index
+# Neue Ticker am einfachsten per Befehlszeile: "ADD NFLX".
+# WICHTIG: "tickers" muss der letzte Abschnitt dieser Datei bleiben.
+tickers:
+  - {symbol: AAPL, name: Apple, region: US, type: Aktie}
+  - {symbol: MSFT, name: Microsoft, region: US, type: Aktie}
+  - {symbol: NVDA, name: Nvidia, region: US, type: Aktie}
+  - {symbol: AMZN, name: Amazon, region: US, type: Aktie}
+  - {symbol: GOOGL, name: Alphabet, region: US, type: Aktie}
+  - {symbol: META, name: Meta Platforms, region: US, type: Aktie}
+  - {symbol: TSLA, name: Tesla, region: US, type: Aktie}
+  - {symbol: JPM, name: JPMorgan Chase, region: US, type: Aktie}
+  - {symbol: V, name: Visa, region: US, type: Aktie}
+  - {symbol: SAP.DE, name: SAP, region: DE, type: Aktie}
+  - {symbol: SIE.DE, name: Siemens, region: DE, type: Aktie}
+  - {symbol: ALV.DE, name: Allianz, region: DE, type: Aktie}
+  - {symbol: DTE.DE, name: Deutsche Telekom, region: DE, type: Aktie}
+  - {symbol: RHM.DE, name: Rheinmetall, region: DE, type: Aktie}
+  - {symbol: SPY, name: SPDR S&P 500 ETF, region: US, type: ETF}
+  - {symbol: QQQ, name: Invesco QQQ Nasdaq-100 ETF, region: US, type: ETF}
+  - {symbol: URTH, name: iShares MSCI World ETF, region: US, type: ETF}
+  - {symbol: ^GDAXI, name: DAX, region: DE, type: Index}
+  - {symbol: ^STOXX50E, name: Euro Stoxx 50, region: DE, type: Index}
+  - {symbol: ^VIX, name: CBOE Volatility Index VIX, region: US, type: Index}
+  - {symbol: EURUSD=X, name: EUR/USD, region: US, type: Index}

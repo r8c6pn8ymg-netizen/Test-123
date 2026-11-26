@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Atlas Terminal</title>
+<link rel="stylesheet" href="/static/style.css">
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js" integrity="sha384-9nhczxUqK87bcKHh20fSQcTGD4qq5GhayNYSYWqwBkINBhOfQLg/P5HG5lF1urn4" crossorigin="anonymous" defer></script>
+<script src="/static/app.js" defer></script>
+</head>
+<body>
+<header id="top">
+  <div class="brand"><span class="logo">ATLAS</span> TERMINAL</div>
+  <div id="loadbar" class="loadbar"></div>
+  <div id="clock" class="clock"></div>
+</header>
+<form id="cmdform" class="cmdline" autocomplete="off">
+  <label for="cmd" class="prompt">BEFEHL&gt;</label>
+  <input id="cmd" name="cmd" spellcheck="false" placeholder="z. B. AAPL · SAP.DE FA · ECO · ADD NFLX · HELP" autofocus>
+  <button type="submit">GO</button>
+</form>
+<div id="cmdmsg" class="cmdmsg" role="status"></div>
+<nav id="tabs" class="tabs">
+  <button data-tab="MKTS"><span class="fk">F1</span> MKTS</button>
+  <button data-tab="QUOTE"><span class="fk">F2</span> QUOTE</button>
+  <button data-tab="FA"><span class="fk">F3</span> FA</button>
+  <button data-tab="RISK"><span class="fk">F4</span> RISK</button>
+  <button data-tab="NEWS"><span class="fk">F5</span> NEWS</button>
+  <button data-tab="ECO"><span class="fk">F6</span> ECO</button>
+</nav>
+<main id="view"></main>
+<div id="help" class="modal hidden" role="dialog" aria-label="Hilfe">
+  <div class="panel modal-box">
+    <div class="ph"><span class="pt">HELP – BEFEHLE</span><button id="helpclose" class="mini">ESC ✕</button></div>
+    <div id="helpbody" class="pb"></div>
+  </div>
+</div>
+<footer>Keine Anlageberatung. Daten verzögert und ohne Gewähr. Nur für den privaten Gebrauch.</footer>
+</body>
+</html>

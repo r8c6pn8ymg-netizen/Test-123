@@ -1,0 +1,5 @@
+# CPU-Version von torch für FinBERT.
+# Windows/Linux: wird mit --index-url https://download.pytorch.org/whl/cpu installiert.
+# macOS: kommt von PyPI (dort sind die Wheels ohnehin CPU/MPS, ohne CUDA).
+torch==2.15.0; python_version >= "3.11"
+torch==2.7.1; python_version < "3.11"
