@@ -9,7 +9,7 @@
 # Bitte eine echte Adresse eintragen, z. B.:  sec_contact_email: "max@beispiel.de"
 # Bleibt das Feld leer, wird ein generischer Platzhalter verwendet und im
 # Log ein Hinweis ausgegeben. Die SEC kann solche Anfragen drosseln.
-sec_contact_email: ""
+sec_contact_email: "dominikm2002@icloud.com"
 
 # Server-Einstellungen
 server:
