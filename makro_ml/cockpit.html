@@ -81,6 +81,8 @@ label.chk.off { opacity: .45; }
 #statView .chartbox svg { touch-action: pan-y; }
 #mdView .chartbox svg { touch-action: pan-y; }
 .mdc { display: inline-flex; align-items: center; gap: 6px; font: 500 12px var(--sans); padding: 5px 11px; border-radius: 999px; border: 1px solid var(--line-2); background: none; color: var(--fg); cursor: pointer; }
+.md-explain { color: var(--fg-2); font-size: 13px; line-height: 1.55; max-width: 95ch; background: var(--accent-bg); border-left: 3px solid var(--accent); padding: 8px 12px; border-radius: 0 8px 8px 0; }
+.md-explain b { color: var(--fg); }
 .mdc i { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
 .mdc[aria-pressed="false"] { color: var(--muted); opacity: .55; }
 .mdc[aria-pressed="false"] i { background: transparent !important; box-shadow: inset 0 0 0 1.5px var(--muted); }
@@ -513,6 +515,7 @@ textarea { width: 100%; resize: vertical; }
       <div class="ph"><span>Makrodaten · 8 Währungsräume</span><span class="eyebrow">Quellen: BIS, FRED, EZB, Notenbanken</span></div>
       <div class="pb"><div class="note">Jede Grafik hat ihre eigene Auswahl (Länder, Zeitraum, Skala, bei Renditen die Laufzeit). In eine Grafik tippen oder mit der Maus darüberfahren: Fadenkreuz mit Datum, Prozentwert an der Achse und den Werten aller gewählten Linien. Waagerecht wischen verschiebt es.</div></div>
     </section>
+    <div id="mdRatings"></div>
     <div id="mdCharts" class="view"></div>
   </div>
 
@@ -1525,32 +1528,39 @@ window.renderMakrodaten = async function () {
   const css = getComputedStyle(document.documentElement);
   const C = n => css.getPropertyValue('--' + n).trim();
   const COLOR = { USD: C('c-DXY'), EUR: C('c-EUR'), JPY: C('c-JPY'), GBP: C('c-GBP'), CHF: C('c-CHF'), CAD: C('c-CAD'), AUD: C('c-AUD'), NZD: C('c-NZD'), DEU: '#8a8f98' };
-  const DASH = { 2: '2 3', 5: '7 3', 10: '', 30: '12 3 2 3' };
+  // Grafiken mit zweiter Auswahl: Laufzeit (Renditen, Zinsdifferenz) bzw. Kurvenabschnitt (Zinskurve)
+  const MULTI = { yld: { name: 'Laufzeit', opts: ['2', '5', '10', '30'], def: ['2', '10'], lab: v => v + ' J' },
+                  spread: { name: 'Laufzeit', opts: ['2', '5', '10', '30'], def: ['2', '10'], lab: v => v + ' J' },
+                  curve: { name: 'Abschnitt', opts: ['10-2', '30-10'], def: ['10-2'], lab: v => v === '10-2' ? '10 J − 2 J' : '30 J − 10 J' } };
+  const DASH = { '2': '2 3', '5': '7 3', '10': '', '30': '12 3 2 3', '10-2': '', '30-10': '7 3' };
+  const UNIT = k => (k === 'spread' || k === 'curve') ? ' Pp' : ' %';
   const esc = v => String(v ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const nf = (v, d = 2) => (v == null || !isFinite(v) ? '–' : Number(v).toLocaleString('de-DE', { minimumFractionDigits: d, maximumFractionDigits: d }));
-  const store = { get(k, d) { try { const v = localStorage.getItem('mlc_md2_' + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
-                  set(k, v) { try { localStorage.setItem('mlc_md2_' + k, JSON.stringify(v)); } catch (e) {} } };
+  const store = { get(k, d) { try { const v = localStorage.getItem('mlc_md3_' + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
+                  set(k, v) { try { localStorage.setItem('mlc_md3_' + k, JSON.stringify(v)); } catch (e) {} } };
   const toT = d => Date.UTC(+d.slice(0, 4), +d.slice(5, 7) - 1, 1);
   const short = id => id === 'DEU' ? 'DE' : id === 'USD' ? 'USA' : id;
   const label = id => (M.countries.find(c => c.id === id) || {}).label || id;
   // Euroraum-Renditen: 10 J ist der Durchschnitt aller Euroländer, 2/5/30 J die AAA-Zinskurve -> an der Linie benennen
-  const tenLab = (cid, t) => cid === 'EUR' ? (t === 10 ? '10 J (Ø Euroraum)' : `${t} J (AAA)`) : (cid === 'CAD' && t === 30 ? '30 J (langfristig)' : `${t} J`);
+  const tenLab = (k, cid, t) => k === 'curve' ? MULTI.curve.lab(t)
+    : cid === 'EUR' ? (t === '10' ? '10 J (Ø Euroraum)' : `${t} J (AAA)`) + (k === 'spread' ? ' vs. USA' : '')
+    : (cid === 'CAD' && t === '30' ? '30 J (langfristig)' : `${t} J`) + (k === 'spread' ? ' vs. USA' : '');
   const SER = {};
   for (const [k, ch] of Object.entries(M.charts)) { SER[k] = {}; for (const [id, s] of Object.entries(ch.series)) SER[k][id] = { t: s.d.map(toT), v: s.v, d: s.d }; }
   $('#stamp').innerHTML = window.freshPill ? window.freshPill(M.generated) : '';
   const ALLC = M.countries.map(c => c.id);
   const ST = {};
-  for (const k of Object.keys(M.charts)) ST[k] = Object.assign({ on: ALLC.filter(c => c !== 'DEU'), per: 'max', scale: 'fokus', ten: [2, 10] }, store.get(k, {}));
+  for (const k of Object.keys(M.charts)) ST[k] = Object.assign({ on: ALLC.filter(c => c !== 'DEU'), per: 'max', scale: 'fokus', ten: (MULTI[k] || {}).def || [] }, store.get(k, {}));
 
   const segBtns = (vals, cur, lab) => vals.map(v => `<button type="button" data-v="${v}" aria-pressed="${String(cur.includes ? cur.includes(v) : cur === v)}">${lab(v)}</button>`).join('');
   $('#mdCharts').innerHTML = Object.entries(M.charts).map(([k, ch]) => {
-    const st = ST[k], isY = k === 'yld';
-    const cids = isY ? [...new Set(Object.keys(ch.series).map(id => id.split('_')[0]))] : Object.keys(ch.series);
-    const ends = isY
-      ? cids.map(c => `${short(c)}: ` + [2, 5, 10, 30].filter(t => ch.series[`${c}_${t}`]).map(t => `${t} J ${ch.series[`${c}_${t}`].d[0].slice(0, 4)}–${ch.series[`${c}_${t}`].d.slice(-1)[0].split('-').reverse().join('/')}`).join(', ')).join(' · ')
-      : Object.entries(ch.series).map(([id, s]) => `${short(id)} ${s.d[0].slice(0, 4)}–${s.d[s.d.length - 1].split('-').reverse().join('/')}`).join(' · ');
+    const st = ST[k], mu = MULTI[k];
+    const cids = mu ? [...new Set(Object.keys(ch.series).map(id => id.split('_')[0]))] : Object.keys(ch.series);
+    // neuester Wert je Land (bei Laufzeiten: der neueste der Laufzeiten)
+    const lastD = c => Object.entries(ch.series).filter(([id]) => (mu ? id.split('_')[0] : id) === c).map(([, s]) => s.d[s.d.length - 1]).sort().pop();
+    const ends = cids.map(c => `${short(c)} ${lastD(c).split('-').reverse().join('/')}`).join(' · ');
     const chips = M.countries.filter(c => cids.includes(c.id)).map(c => `<button type="button" class="mdc" data-id="${c.id}" title="${esc(c.label)}" aria-pressed="${st.on.includes(c.id)}"><i style="background:${COLOR[c.id]}"></i>${short(c.id)}</button>`).join('');
-    const tens = isY ? `<div class="fld"><label>Laufzeit</label><div class="seg" data-ctl="ten">${[2, 5, 10, 30].map(t => `<button type="button" data-v="${t}" aria-pressed="${st.ten.includes(t)}"><svg width="22" height="8" aria-hidden="true" style="margin-right:5px;vertical-align:middle"><line x1="0" x2="22" y1="4" y2="4" stroke="currentColor" stroke-width="1.8" ${DASH[t] ? `stroke-dasharray="${DASH[t]}"` : ''}/></svg>${t} J</button>`).join('')}</div></div>` : '';
+    const tens = mu ? `<div class="fld"><label>${mu.name}</label><div class="seg" data-ctl="ten">${mu.opts.map(t => `<button type="button" data-v="${t}" aria-pressed="${st.ten.includes(t)}"><svg width="22" height="8" aria-hidden="true" style="margin-right:5px;vertical-align:middle"><line x1="0" x2="22" y1="4" y2="4" stroke="currentColor" stroke-width="1.8" ${DASH[t] ? `stroke-dasharray="${DASH[t]}"` : ''}/></svg>${mu.lab(t)}</button>`).join('')}</div></div>` : '';
     return `<section class="panel" data-key="${k}"><div class="ph"><span>${esc(ch.title)}</span><span class="eyebrow">${esc(ch.unit)}</span></div>
       <div class="pb">
         <div class="filters"><div class="fld"><label>Länder</label><div class="seg" data-ctl="on">${chips}</div></div>${tens}</div>
@@ -1559,7 +1569,8 @@ window.renderMakrodaten = async function () {
           <div class="fld"><label>Skala</label><div class="seg" data-ctl="scale">${segBtns(['fokus', 'alles'], st.scale, v => v === 'fokus' ? 'Fokus' : 'Alles')}</div></div>
         </div>
         <div class="chartbox" id="md_${k}" data-md="${k}"></div>
-        <div class="note">${esc(ch.note)}<br>Daten: ${esc(ends)}</div>
+        <div class="md-explain"><b>Was heißt das?</b> ${esc(ch.explain)}</div>
+        <div class="note">Quelle: ${esc(ch.source)} · Neuester Wert: ${esc(ends)}</div>
       </div></section>`;
   }).join('');
   // Bedienung je Grafik
@@ -1568,11 +1579,11 @@ window.renderMakrodaten = async function () {
     sec.querySelectorAll('.seg[data-ctl] button').forEach(b => b.addEventListener('click', () => {
       const ctl = b.parentElement.dataset.ctl;
       if (ctl === 'on') { const id = b.dataset.id; st.on = st.on.includes(id) ? st.on.filter(x => x !== id) : [...st.on, id]; }
-      else if (ctl === 'ten') { const t = +b.dataset.v; st.ten = st.ten.includes(t) ? st.ten.filter(x => x !== t) : [...st.ten, t]; }
+      else if (ctl === 'ten') { const t = b.dataset.v; st.ten = st.ten.includes(t) ? st.ten.filter(x => x !== t) : [...st.ten, t]; }
       else st[ctl] = b.dataset.v;
       sec.querySelectorAll('.seg[data-ctl] button').forEach(x => {
         const c2 = x.parentElement.dataset.ctl;
-        x.setAttribute('aria-pressed', String(c2 === 'on' ? st.on.includes(x.dataset.id) : c2 === 'ten' ? st.ten.includes(+x.dataset.v) : st[c2] === x.dataset.v));
+        x.setAttribute('aria-pressed', String(c2 === 'on' ? st.on.includes(x.dataset.id) : c2 === 'ten' ? st.ten.includes(x.dataset.v) : st[c2] === x.dataset.v));
       });
       store.set(k, st); draw(k);
     }));
@@ -1595,8 +1606,8 @@ window.renderMakrodaten = async function () {
   const CH = {};
   const lines = k => {  // gewählte Linien dieser Grafik: [{id, cid, t}]
     const st = ST[k], ser = SER[k];
-    if (k !== 'yld') return st.on.filter(id => ser[id]).map(id => ({ id, cid: id, t: null }));
-    const out = []; for (const cid of ALLC) if (st.on.includes(cid)) for (const t of [2, 5, 10, 30]) if (st.ten.includes(t) && ser[`${cid}_${t}`]) out.push({ id: `${cid}_${t}`, cid, t });
+    if (!MULTI[k]) return st.on.filter(id => ser[id]).map(id => ({ id, cid: id, t: null }));
+    const out = []; for (const cid of ALLC) if (st.on.includes(cid)) for (const t of MULTI[k].opts) if (st.ten.includes(t) && ser[`${cid}_${t}`]) out.push({ id: `${cid}_${t}`, cid, t });
     return out;
   };
 
@@ -1605,7 +1616,7 @@ window.renderMakrodaten = async function () {
     const box = $(`#md_${key}`);
     const W = Math.max(340, Math.min(1100, Math.round(box.clientWidth || 1000))), H = W < 600 ? 290 : 330;
     const empty = msg => { box.innerHTML = `<svg viewBox="0 0 ${W} ${H}"><text x="${W / 2}" y="${H / 2}" text-anchor="middle" fill="${C('muted')}">${msg}</text></svg>`; CH[key] = null; };
-    if (!ln.length) return empty('Nichts gewählt (Land' + (key === 'yld' ? ' und Laufzeit' : '') + ')');
+    if (!ln.length) return empty('Nichts gewählt (Land' + (MULTI[key] ? ' und ' + MULTI[key].name : '') + ')');
     const t1 = Math.max(...ln.map(l => ser[l.id].t[ser[l.id].t.length - 1]));
     const t0 = st.per === 'max' ? Math.min(...ln.map(l => ser[l.id].t[0])) : Date.UTC(new Date(t1).getUTCFullYear() - +st.per, new Date(t1).getUTCMonth(), 1);
     const vis = []; for (const l of ln) ser[l.id].t.forEach((t, i) => { const v = ser[l.id].v[i]; if (t >= t0 && t <= t1 && v != null) vis.push(v); });
@@ -1617,8 +1628,8 @@ window.renderMakrodaten = async function () {
     const { out: yt, step } = ticks(lo, hi, 6), dec = step < 1 ? 1 : 0;
     let g = `<defs><clipPath id="mdclip_${key}"><rect x="${L}" y="${T}" width="${W - L - R}" height="${H - T - B}"/></clipPath></defs>`;
     for (const v of yt) { const y = Y(v).toFixed(1); g += `<line x1="${L}" x2="${W - R}" y1="${y}" y2="${y}" stroke="${v === 0 ? C('line-2') : C('line')}" ${v === 0 ? 'stroke-width="1.4"' : ''}/>`
-      + `<text x="${L - 6}" y="${+y + 4}" text-anchor="end" fill="${C('muted')}" font-family="var(--mono)" font-size="11">${nf(v, dec)} %</text>`
-      + `<text x="${W - R + 6}" y="${+y + 4}" fill="${C('muted')}" font-family="var(--mono)" font-size="11">${nf(v, dec)} %</text>`; }
+      + `<text x="${L - 6}" y="${+y + 4}" text-anchor="end" fill="${C('muted')}" font-family="var(--mono)" font-size="11">${nf(v, dec)}${UNIT(key)}</text>`
+      + `<text x="${W - R + 6}" y="${+y + 4}" fill="${C('muted')}" font-family="var(--mono)" font-size="11">${nf(v, dec)}${UNIT(key)}</text>`; }
     for (const [t, lab] of yearTicks(t0, t1)) { const x = X(t).toFixed(1); g += `<line x1="${x}" x2="${x}" y1="${T}" y2="${H - B}" stroke="${C('line')}" stroke-dasharray="2 4"/><text x="${x}" y="${H - 8}" text-anchor="middle" fill="${C('muted')}" font-family="var(--mono)" font-size="11">${lab}</text>`; }
     g += `<g clip-path="url(#mdclip_${key})">`;
     for (const l of ln) {
@@ -1629,7 +1640,7 @@ window.renderMakrodaten = async function () {
     }
     g += `</g><g class="md-x" pointer-events="none"></g>`;
     box.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(ch.title)}: Verlauf je Land">${g}</svg><div class="tip md-tip" hidden></div>`;
-    CH[key] = { t0, t1, X, Y, lo, hi, ln, ser, W, H };
+    CH[key] = { t0, t1, X, Y, lo, hi, ln, ser, W, H, key };
   }
   function near(ts, t) { if (t < ts[0]) return -1; let a = 0, b = ts.length - 1; while (a < b) { const m = (a + b + 1) >> 1; if (ts[m] <= t) a = m; else b = m - 1; } return a; }
   function hide(box) { if (!box) return; const g = box.querySelector('g.md-x'); if (g) g.innerHTML = ''; const tp = box.querySelector('.md-tip'); if (tp) tp.hidden = true; }
@@ -1645,13 +1656,13 @@ window.renderMakrodaten = async function () {
     for (const l of c.ln) {
       const s = c.ser[l.id], i = near(s.t, tm);
       const ok = i >= 0 && tm - s.t[i] < 100 * 864e5 && s.v[i] != null;   // hoechstens ein Quartal alt
-      const nm = esc(label(l.cid)) + (l.t ? ' ' + esc(tenLab(l.cid, l.t)) : '');
-      if (ok) rows += `<div class="r"><span><span style="color:${COLOR[l.cid]}">&#9679;</span> ${nm}</span><b>${nf(s.v[i])} %</b></div>`;
+      const nm = esc(label(l.cid)) + (l.t ? ' ' + esc(tenLab(c.key, l.cid, l.t)) : '');
+      if (ok) rows += `<div class="r"><span><span style="color:${COLOR[l.cid]}">&#9679;</span> ${nm}</span><b>${nf(s.v[i])}${UNIT(c.key)}</b></div>`;
       if (ok) { const y = Math.max(T, Math.min(H - B, c.Y(s.v[i]))); dots += `<circle cx="${c.X(s.t[i]).toFixed(1)}" cy="${y.toFixed(1)}" r="3.2" fill="${COLOR[l.cid]}" stroke="${C('bg')}" stroke-width="1.2"/>`; }
     }
     // Fadenkreuz: senkrecht (Datum) und waagerecht (Prozentwert an der Fingerposition, links und rechts an der Achse)
     const lx = c.X(tm).toFixed(1), yy = Math.max(T, Math.min(H - B, yP)), yv = c.lo + (1 - (yy - T) / (H - T - B)) * (c.hi - c.lo);
-    const lab = nf(yv) + ' %', bw0 = 8 + lab.length * 6.6;
+    const lab = nf(yv) + UNIT(c.key), bw0 = 8 + lab.length * 6.6;
     svg.querySelector('g.md-x').innerHTML = `<line x1="${lx}" x2="${lx}" y1="${T}" y2="${H - B}" stroke="${C('fg-2')}" stroke-dasharray="3 3"/>`
       + `<line x1="${L}" x2="${W - R}" y1="${yy.toFixed(1)}" y2="${yy.toFixed(1)}" stroke="${C('fg-2')}" stroke-dasharray="3 3"/>`
       + `<rect x="${L - bw0 - 2}" y="${(yy - 9).toFixed(1)}" width="${bw0}" height="18" rx="4" fill="${C('fg')}"/><text x="${L - 6}" y="${(yy + 4).toFixed(1)}" text-anchor="end" fill="${C('bg')}" font-family="var(--mono)" font-size="11" font-weight="600">${lab}</text>`
@@ -1669,6 +1680,15 @@ window.renderMakrodaten = async function () {
     tip.style.left = Math.max(4, left) + 'px'; tip.style.top = '8px';
   }
   const drawAll = () => Object.keys(M.charts).forEach(draw);
+  if (M.ratings) {
+    const cls = o => o === 'negativ' ? 'bear' : o === 'positiv' ? 'bull' : '';
+    $('#mdRatings').innerHTML = `<section class="panel"><div class="ph"><span>Länder-Ratings</span><span class="eyebrow">Stand ${esc(M.ratings.asof)} · nicht automatisch aktualisiert</span></div>
+      <div class="pb"><div class="scroll-x"><table class="rc" style="min-width:0"><thead><tr><th style="text-align:left">Land</th><th>S&amp;P</th><th>Ausblick</th><th>Moody's</th><th>Ausblick</th><th style="text-align:left">Hinweis</th></tr></thead><tbody>
+      ${M.ratings.rows.map(r => `<tr><td style="text-align:left">${esc(r.land)}</td><td><b>${esc(r.sp)}</b></td><td class="${cls(r.sp_out)}">${esc(r.sp_out)}</td><td><b>${esc(r.moody)}</b></td><td class="${cls(r.moody_out)}">${esc(r.moody_out)}</td><td style="text-align:left" class="dim">${esc(r.note)}</td></tr>`).join('')}
+      </tbody></table></div>
+      <div class="md-explain"><b>Was heißt das?</b> Ein Rating ist die Note einer Agentur für die Kreditwürdigkeit eines Staates. S&amp;P: AAA (beste) &gt; AA+ &gt; AA &gt; AA− &gt; A+ … bis BBB− (letzte Stufe „Investment Grade“, darunter spekulativ). Moody's: Aaa &gt; Aa1 &gt; Aa2 &gt; Aa3 &gt; A1 … bis Baa3. Beispiel: USA AA+ bei S&amp;P = eine Stufe unter der Bestnote. Der Ausblick (stabil, positiv, negativ) zeigt die wahrscheinliche Richtung der nächsten Änderung. Bessere Noten bedeuten meist niedrigere Zinsen für den Staat; Herabstufungen können Anleihen und Währung kurzfristig belasten.</div>
+      <div class="note">Ratings sind keine frei abrufbare Datenreihe: recherchiert aus Agenturmeldungen in der Wirtschaftspresse, vor Entscheidungen bei S&amp;P bzw. Moody's prüfen. Der Euroraum hat kein eigenes Rating, deshalb stehen Deutschland, Frankreich und Italien hier.</div></div></section>`;
+  }
   $('#mdView').addEventListener('pointermove', hover);
   $('#mdView').addEventListener('pointerdown', hover);
   $('#mdView').addEventListener('pointerout', ev => { if (ev.pointerType === 'touch') return; const box = ev.target.closest && ev.target.closest('.chartbox[data-md]'); if (box && !(ev.relatedTarget && box.contains(ev.relatedTarget))) hide(box); });

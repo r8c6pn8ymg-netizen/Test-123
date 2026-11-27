@@ -449,18 +449,29 @@ def test_makrodaten_struktur_und_plausibel():
     if not f.exists():
         pytest.skip("makro_daten.py noch nicht gelaufen")
     d = json.loads(f.read_text())
-    assert set(d["charts"]) == {"infl", "rate", "real", "yld", "unr"}
+    assert set(d["charts"]) == {"infl", "core", "rate", "real", "yld", "spread", "curve", "gdp", "unr", "ca", "debt"}
     for k, ch in d["charts"].items():
-        assert len(ch["series"]) >= 8, k
+        assert len(ch["series"]) >= (7 if k == "spread" or k == "curve" else 8), k
         for cid, s in ch["series"].items():
             assert len(s["d"]) == len(s["v"]) and s["d"] == sorted(s["d"]), (k, cid)
             v = [x for x in s["v"] if x is not None]
-            lim = {"infl": (-40, 300), "rate": (-2, 60), "real": (-300, 60), "yld": (-1.5, 25), "unr": (0, 30)}[k]
+            lim = {"infl": (-40, 300), "rate": (-2, 60), "real": (-300, 60), "yld": (-1.5, 25), "unr": (0, 30),
+                   "core": (-15, 60), "spread": (-20, 20), "curve": (-8, 8), "gdp": (-30, 30), "ca": (-25, 25),
+                   "debt": (0, 300)}[k]
             assert lim[0] <= min(v) and max(v) <= lim[1], (k, cid, min(v), max(v))
     # Renditen: je Land die 10-J-Reihe, dazu 2/5/30 J wo verfuegbar
     y = d["charts"]["yld"]["series"]
     assert all(f"{c}_10" in y for c in ("USD", "EUR", "JPY", "GBP", "CHF", "CAD", "AUD", "NZD"))
     assert all(f"{c}_2" in y for c in ("USD", "EUR", "JPY", "GBP", "CHF", "CAD", "AUD"))
+    # Zinsdifferenz = Land minus USA gleicher Laufzeit; Zinskurve = 10 J minus 2 J (USA: dieselbe Quelle)
+    sp, cu = d["charts"]["spread"]["series"], d["charts"]["curve"]["series"]
+    for k_, a_, b_ in (("EUR_2", y["EUR_2"], y["USD_2"]), ("GBP_10", y["GBP_10"], y["USD_10"])):
+        A, B_ = dict(zip(a_["d"], a_["v"])), dict(zip(b_["d"], b_["v"]))
+        for dd, v in list(zip(sp[k_]["d"], sp[k_]["v"]))[-12:]:
+            assert v == pytest.approx(A[dd] - B_[dd], abs=2e-3), (k_, dd)
+    A, B_ = dict(zip(y["USD_10"]["d"], y["USD_10"]["v"])), dict(zip(y["USD_2"]["d"], y["USD_2"]["v"]))
+    for dd, v in list(zip(cu["USD_10-2"]["d"], cu["USD_10-2"]["v"]))[-12:]:
+        assert v == pytest.approx(A[dd] - B_[dd], abs=2e-3), dd
     infl, rate, real = (d["charts"][k]["series"]["USD"] for k in ("infl", "rate", "real"))
     i = dict(zip(infl["d"], infl["v"])); r = dict(zip(rate["d"], rate["v"]))
     for dd, v in list(zip(real["d"], real["v"]))[-24:]:

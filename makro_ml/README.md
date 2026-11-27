@@ -22,7 +22,8 @@ Reiter **Statistik** zusätzlich: `strategie.js` (aus `makro_ml/`), `stats_index
 (offline; der Strategie-Test vergleicht `strategie.js` per Node mit der Python-Gegenrechnung `strategie_ref.py`).
 
 Reiter **Makrodaten**: `makro_daten.py` (läuft in `pipeline.py` mit, einzeln ca. 30 Sek.) schreibt `output/makro.json`
-(Inflation, Leitzins, Realzins, Renditen 2/5/10/30 J, Arbeitslosenquote je Währungsraum, ab 1914 je nach Land;
-Quellen BIS, FRED, EZB, Finanzministerium Japan, Bank of England, SNB, Bank of Canada, RBA). Jede Grafik hat
+(Inflation, Kerninflation, Leitzins, Realzins, Renditen 2/5/10/30 J, Zinsdifferenz zum USD, Zinskurve, Wachstum,
+Arbeitslosenquote, Leistungsbilanz, Staatsverschuldung je Währungsraum, ab 1914 je nach Land; Quellen BIS, FRED, EZB,
+OECD, Finanzministerium Japan, Bank of England, SNB, Bank of Canada, RBA). Jede Grafik hat
 ihre eigene Auswahl (Länder, Laufzeit, Zeitraum, Skala) und ein Fadenkreuz beim Antippen. Veröffentlicht als `makro.json` → `output/makro.json`. Nur Anzeige, keine Modelle.
 Die Reiter „Makro ML · FRED/ALFRED“ heißen auf der Seite jetzt „Währungsdaten FRED/ALFRED“.

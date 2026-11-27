@@ -26,9 +26,9 @@ const ROOT = __dirname + path.sep;
         const filled = await p.evaluate(() => ['#sSide', '#sChart', '#btOut', '#sTabBody'].every(s => (document.querySelector(s) || {}).innerHTML.length > 200));
         if (!filled) errs.push('Statistik-Reiter unvollstaendig gefuellt');
       }
-      if (tab === 'makrodaten') {  // alle fuenf Grafiken mit mindestens einer Linie
-        const n = await p.evaluate(() => [...document.querySelectorAll('#mdCharts .chartbox[data-md] svg')].filter(s => s.querySelector('path[d^="M"]')).length);
-        if (n < 5) errs.push(`Makrodaten: nur ${n} von 5 Grafiken mit Linien`);
+      if (tab === 'makrodaten') {  // jede Grafik mit mindestens einer Linie
+        const [n, all] = await p.evaluate(() => { const b = [...document.querySelectorAll('#mdCharts .chartbox[data-md]')]; return [b.filter(x => x.querySelector('svg path[d^="M"]')).length, b.length]; });
+        if (all < 11 || n < all) errs.push(`Makrodaten: nur ${n} von ${all} Grafiken mit Linien`);
       }
       const ok = !errs.length && w <= vp.width;
       if (!ok) bad++;

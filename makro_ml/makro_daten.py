@@ -37,23 +37,104 @@ COUNTRIES = [
     ("DEU", "Deutschland (vor dem Euro)", "DE", "DE"),
 ]
 
+# Je Grafik: Titel, Einheit, einfache Erklaerung mit Beispiel, Quelle (kurz)
 CHARTS = {
     "infl": dict(title="Inflation", unit="% ggü. Vorjahr",
-                 note="Verbraucherpreise ggü. Vorjahresmonat. Quelle: BIS (lange Reihen, je nach Land ab 1914)."),
+                 explain="Inflation zeigt, wie stark die Preise eines typischen Warenkorbs (Lebensmittel, Miete, Energie, "
+                         "Kleidung …) gegenüber dem Vorjahr gestiegen sind. Beispiel: 3 % heißt, was vor einem Jahr 100 € "
+                         "kostete, kostet heute 103 €. Die meisten Notenbanken zielen auf rund 2 %. Für Währungen: Hohe "
+                         "Inflation kostet Kaufkraft und führt oft zu Zinserhöhungen.",
+                 source="BIS (lange Reihen, je nach Land ab 1914)"),
+    "core": dict(title="Kerninflation", unit="% ggü. Vorjahr",
+                 explain="Kerninflation ist die Inflation ohne die stark schwankenden Preise für Energie und Lebensmittel. "
+                         "Sie zeigt den zugrunde liegenden Preistrend. Beispiel: Springt der Ölpreis, steigt die normale "
+                         "Inflation vielleicht von 2 % auf 4 %, die Kerninflation bleibt aber bei 2,5 %. Notenbanken achten "
+                         "besonders auf sie, weil sie zeigt, ob sich der Preisanstieg festsetzt.",
+                 source="USA FRED (CPILFESL), Euroraum EZB (HICP ohne Energie, Lebensmittel, Alkohol, Tabak), übrige OECD. "
+                        "Japan bei der OECD nur bis 2021, Kanada bis 04/2025, Schweiz bis 12/2025"),
     "rate": dict(title="Leitzins", unit="%",
-                 note="Leitzins der Notenbank, Monatsende. Quelle: BIS. Euroraum = EZB-Hauptrefinanzierungssatz; "
-                      "Deutschland = Bundesbank bis 1998. Frühe Werte AUD/NZD sind Geldmarktzinsen mit starken Ausschlägen."),
+                 explain="Der Leitzins ist der Zins, zu dem sich Banken bei der Notenbank Geld leihen oder dort anlegen. Er "
+                         "bestimmt das allgemeine Zinsniveau für Kredite und Sparzinsen. Beispiel: Hebt die Fed von 2 % auf "
+                         "5 % an, werden Kredite teurer, die Wirtschaft kühlt ab, und Dollar-Anlagen werden attraktiver – der "
+                         "Dollar steigt dann oft. Negativ (z. B. Schweiz bis 2022: −0,75 %) heißt: Banken zahlen fürs Parken.",
+                 source="BIS (Monatsende). Euroraum = EZB-Hauptrefinanzierungssatz, Deutschland = Bundesbank bis 1998. "
+                        "Frühe Werte AUD/NZD sind Geldmarktzinsen mit starken Ausschlägen"),
     "real": dict(title="Realzins", unit="%",
-                 note="Leitzins minus Inflation im selben Monat (berechnet). Negativ = Zins liegt unter der Inflation."),
+                 explain="Realzins = Leitzins minus Inflation. Er zeigt, ob Geld nach Abzug der Preissteigerung wirklich "
+                         "Zins bringt. Beispiel: Leitzins 4 %, Inflation 3 % ergibt +1 %. Leitzins 0 %, Inflation 5 % ergibt "
+                         "−5 %: Erspartes verliert real an Wert. Höhere Realzinsen machen eine Währung für Anleger meist attraktiver.",
+                 source="berechnet aus Leitzins und Inflation (gleicher Monat)"),
     "yld": dict(title="Renditen Staatsanleihen", unit="% · 2 / 5 / 10 / 30 Jahre",
-                note="10 J: FRED (USA GS10, sonst OECD IRLTLT01), Euroraum EZB-Langfristzins (ab 1990). "
-                     "2/5/30 J: USA FRED (GS2/GS5/GS30), Euroraum EZB-Zinskurve AAA (ab 2004), Japan Finanzministerium, "
-                     "Großbritannien Bank of England (Zinskurve, Monatsende), Schweiz SNB, Kanada Bank of Canada (30 J = langfristig), "
-                     "Australien RBA (kein 30 J). Neuseeland und Deutschland nur 10 J. Sonst Monatsdurchschnitt."),
+                explain="Die Rendite ist der jährliche Zins, den man bekommt, wenn man eine Staatsanleihe heute kauft und bis "
+                        "zum Ende hält. Die Laufzeit (2, 5, 10, 30 Jahre) sagt, wie lange der Staat das Geld leiht. Kurze "
+                        "Laufzeiten folgen eng den Erwartungen zum Leitzins, lange spiegeln Wachstum, Inflation und Risiko über "
+                        "viele Jahre. Beispiel: 4 % auf 10 Jahre heißt rund 40 € Zins pro Jahr für 1.000 €. Steigen die "
+                        "Renditen, fallen die Kurse bereits ausgegebener Anleihen.",
+                source="10 J: FRED (USA GS10, sonst OECD), Euroraum EZB-Langfristzins (Ø aller Euroländer). 2/5/30 J: USA FRED, "
+                       "Euroraum EZB-Zinskurve AAA, Japan Finanzministerium, Großbritannien Bank of England, Schweiz SNB, "
+                       "Kanada Bank of Canada (30 J = langfristig), Australien RBA (kein 30 J)"),
+    "spread": dict(title="Zinsdifferenz zum USD", unit="Prozentpunkte (Pp) · Rendite Land minus USA",
+                   explain="Die Zinsdifferenz ist die Rendite eines Landes minus die US-Rendite derselben Laufzeit. Beispiel: "
+                           "Euroraum 2 J 2 %, USA 2 J 4 % ergibt −2 Pp – wer in Dollar anlegt, bekommt 2 Prozentpunkte mehr. "
+                           "Wird die Differenz kleiner (z. B. von −2 auf −1 Pp), wird der Euro relativ attraktiver; das stützt "
+                           "oft den Euro gegenüber dem Dollar. Die 2-J-Differenz reagiert am stärksten auf Notenbank-Erwartungen "
+                           "und ist für Wechselkurse besonders wichtig – ein fester Zusammenhang ist es aber nicht.",
+                   source="berechnet aus „Renditen“ (Euroraum 10 J = Ø aller Euroländer, 2/5/30 J = AAA-Kurve)"),
+    "curve": dict(title="Zinskurve", unit="Prozentpunkte (Pp) · lange minus kurze Laufzeit",
+                  explain="Die Zinskurve vergleicht lange und kurze Renditen desselben Landes. "
+                          "Normal (deutlich über 0): Lange Laufzeiten bringen mehr Zins, der Markt erwartet Wachstum und eher "
+                          "steigende Zinsen. Beispiel: 10 J 4 %, 2 J 3 % ergibt +1 Pp. "
+                          "Flach (um 0): Übergang, oft spät im Zyklus, nachdem die Notenbank die Zinsen erhöht hat. "
+                          "Invers (unter 0): Kurze Zinsen liegen über langen, der Markt erwartet sinkende Zinsen. Beispiel: "
+                          "10 J 3,5 %, 2 J 4,5 % ergibt −1 Pp. In den USA ging das vielen Rezessionen voraus, ist aber kein "
+                          "sicheres Signal und sagt nichts über den Zeitpunkt. 30 J − 10 J zeigt, wie viel mehr Anleger für "
+                          "sehr lange Bindung verlangen (z. B. aus Sorge um Schulden oder Inflation).",
+                  source="berechnet, je Land aus einer Quelle (Euroraum: AAA-Kurve der EZB)"),
+    "gdp": dict(title="Wirtschaftswachstum", unit="% ggü. Vorjahresquartal",
+                explain="Das Wachstum zeigt, wie viel mehr Waren und Dienstleistungen ein Land herstellt als ein Jahr zuvor, "
+                        "bereinigt um Preissteigerungen. Beispiel: +2 % heißt, die Wirtschaft ist um 2 % gewachsen; Werte unter "
+                        "0 bedeuten Schrumpfen, wie 2009 und 2020. Wächst ein Land stärker als andere, stützt das meist seine Währung.",
+                source="OECD (reales BIP, Quarterly National Accounts)"),
     "unr": dict(title="Arbeitslosenquote", unit="%",
-                note="Saisonbereinigt. Quelle: FRED (USA: UNRATE; andere: OECD). Euroraum: EZB ab 2000. "
-                     "Schweiz und Neuseeland nur quartalsweise."),
+                explain="Die Arbeitslosenquote ist der Anteil der Erwerbspersonen, die Arbeit suchen, aber keine haben. "
+                        "Beispiel: 4 % heißt, 4 von 100 sind arbeitslos. Steigt sie schnell, ist das ein Warnzeichen für eine "
+                        "Abschwächung; Notenbanken senken dann eher die Zinsen, was die Währung tendenziell schwächt.",
+                source="FRED (USA UNRATE, sonst OECD), Euroraum EZB ab 2000; Schweiz und Neuseeland quartalsweise"),
+    "ca": dict(title="Leistungsbilanz", unit="% des BIP",
+               explain="Die Leistungsbilanz zeigt, ob ein Land mit dem Ausland mehr einnimmt (Exporte, Zinsen und Gewinne aus "
+                       "dem Ausland) als es ausgibt. Beispiel: Schweiz rund +9 % – das Ausland muss für Schweizer Waren und "
+                       "Leistungen Franken kaufen, das stützt den Franken. USA rund −3 % – die USA brauchen dauerhaft Geld aus "
+                       "dem Ausland, das sie über den Verkauf von Anleihen und Aktien bekommen.",
+               source="OECD (Zahlungsbilanz, saisonbereinigt), Euroraum ab 2013"),
+    "debt": dict(title="Staatsverschuldung", unit="% des BIP",
+                 explain="Die Staatsverschuldung setzt die Schulden des Staates ins Verhältnis zur jährlichen Wirtschaftsleistung. "
+                         "Beispiel: 100 % heißt, die Schulden sind so groß wie ein ganzes Jahres-BIP. Hohe Schulden sind tragbar, "
+                         "solange Zinsen niedrig und Wachstum ausreichend sind (Japan über 190 %); steigen die Zinsen, können "
+                         "sie Druck auf Anleihen und Währung bringen.",
+                 source="BIS (Kredite an den Staat zum Nominalwert, quartalsweise); die bekannten Maastricht-Quoten liegen "
+                        "teils höher. Euroraum und Deutschland ab 2000"),
 }
+
+# Laender-Ratings (langfristige Fremdwaehrungs-Ratings). Keine freie Datenquelle -> recherchiert, NICHT automatisch
+# aktualisiert. Quellen: Agenturmeldungen laut Wirtschaftspresse (Reuters, Morningstar/Dow Jones, Il Sole 24 Ore, RNZ u. a.).
+RATINGS_ASOF = "27.11.2026"
+RATINGS = [
+    dict(land="USA", sp="AA+", sp_out="stabil", moody="Aa1", moody_out="stabil", note="S&P bestätigt 06/2026, Moody's 11/2026"),
+    dict(land="Deutschland", sp="AAA", sp_out="stabil", moody="Aaa", moody_out="stabil", note="Euroraum hat kein eigenes Rating"),
+    dict(land="Frankreich", sp="A+", sp_out="stabil", moody="Aa3", moody_out="negativ", note="S&P-Überprüfung am 27.11.2026, Ergebnis offen"),
+    dict(land="Italien", sp="BBB+", sp_out="positiv", moody="Baa2", moody_out="stabil", note="S&P 01/2026"),
+    dict(land="Japan", sp="A+", sp_out="stabil", moody="A1", moody_out="stabil", note="Moody's bestätigt 10/2025"),
+    dict(land="Großbritannien", sp="AA", sp_out="stabil", moody="Aa3", moody_out="stabil", note=""),
+    dict(land="Schweiz", sp="AAA", sp_out="stabil", moody="Aaa", moody_out="stabil", note=""),
+    dict(land="Kanada", sp="AAA", sp_out="stabil", moody="Aaa", moody_out="stabil", note=""),
+    dict(land="Australien", sp="AAA", sp_out="stabil", moody="Aaa", moody_out="stabil", note=""),
+    dict(land="Neuseeland", sp="AA+", sp_out="stabil", moody="Aaa", moody_out="negativ", note="Moody's Ausblick negativ seit 04/2026"),
+]
+
+# Reihenfolge der Grafiken im Cockpit
+ORDER = ["infl", "core", "rate", "real", "yld", "spread", "curve", "gdp", "unr", "ca", "debt"]
+OECD_CC = {"USD": "USA", "EUR": "EA", "JPY": "JPN", "GBP": "GBR", "CHF": "CHE", "CAD": "CAN", "AUD": "AUS", "NZD": "NZL", "DEU": "DEU"}
+BIS_TC = {"USD": "US", "EUR": "XM", "JPY": "JP", "GBP": "GB", "CHF": "CH", "CAD": "CA", "AUD": "AU", "NZD": "NZ", "DEU": "DE"}
 
 
 def monthly_end(s: pd.Series) -> pd.Series:
@@ -89,6 +170,47 @@ def _csv(name: str, url: str, refresh: bool) -> bytes:
         if path.exists():  # offline -> letzter Stand
             return path.read_bytes()
         raise
+
+
+def _period_index(p: pd.Series) -> pd.DatetimeIndex:
+    """'2026-Q2' -> Quartalsanfang, '2026-05' -> Monatsanfang, '2025' -> Januar."""
+    def one(x):
+        x = str(x)
+        if "-Q" in x:
+            y, q = x.split("-Q")
+            return pd.Timestamp(int(y), 3 * int(q) - 2, 1)
+        return pd.Timestamp(x + ("-01" if len(x) == 7 else "-01-01"))
+    return pd.DatetimeIndex([one(x) for x in p])
+
+
+def oecd(flow: str, key: str, name: str, refresh: bool) -> dict[str, pd.Series]:
+    """OECD-SDMX (CSV): je Land (REF_AREA) eine Reihe. Gibt es Monats- und Quartalswerte, gelten die Monatswerte,
+    davor (wenn die Monatsreihe spaeter beginnt) die Quartalswerte."""
+    raw = _csv(name, f"https://sdmx.oecd.org/public/rest/data/{flow}/{key}?format=csvfile", refresh).decode("utf-8-sig")
+    d = pd.read_csv(io.StringIO(raw))
+    out = {}
+    def ser(h):
+        x = pd.Series(pd.to_numeric(h["OBS_VALUE"], errors="coerce").values, index=_period_index(h["TIME_PERIOD"]))
+        return x[~x.index.duplicated(keep="last")].dropna().sort_index()
+    for area, g in d.groupby("REF_AREA"):
+        if "FREQ" not in g:
+            out[area] = ser(g)
+            continue
+        m, q = (ser(g[g["FREQ"] == f]) if (g["FREQ"] == f).any() else None for f in ("M", "Q"))
+        if m is not None and len(m) and q is not None and len(q):
+            out[area] = pd.concat([q[q.index < m.index[0]], m])
+        elif m is not None and len(m):
+            out[area] = m
+        elif q is not None and len(q):
+            out[area] = q
+    return out
+
+
+def bis_debt(cc: str, refresh: bool) -> pd.Series:
+    raw = _csv(f"bis_tc_gov_{cc}.csv", f"https://stats.bis.org/api/v2/data/dataflow/BIS/WS_TC/2.0/Q.{cc}.G.A.N.770.A?format=csv",
+               refresh).decode("utf-8-sig")
+    d = pd.read_csv(io.StringIO(raw))
+    return pd.Series(pd.to_numeric(d["OBS_VALUE"], errors="coerce").values, index=_period_index(d["TIME_PERIOD"])).dropna().sort_index()
 
 
 def yields_jp(refresh: bool) -> dict[int, pd.Series]:
@@ -167,6 +289,7 @@ def yields_gb(refresh: bool) -> dict[int, pd.Series]:
 def load(refresh: bool) -> tuple[dict, list]:
     data = {k: {} for k in CHARTS}
     missing = []
+    nat10: dict[str, pd.Series] = {}
 
     def put(chart, cid, fn):
         try:
@@ -210,6 +333,60 @@ def load(refresh: bool) -> tuple[dict, list]:
         for t in (2, 5, 30):
             if t in got:
                 put("yld", f"{cid}_{t}", lambda: got[t])
+        if 10 in got:
+            nat10[cid] = got[10]
+    # Zinsdifferenz zum USD je Laufzeit
+    y = data["yld"]
+    for t in TENORS:
+        if f"USD_{t}" not in y:
+            continue
+        for cid, *_ in COUNTRIES:
+            if cid != "USD" and f"{cid}_{t}" in y:
+                j = pd.concat([y[f"{cid}_{t}"], y[f"USD_{t}"]], axis=1, join="inner").dropna()
+                if len(j) >= 12:
+                    data["spread"][f"{cid}_{t}"] = j.iloc[:, 0] - j.iloc[:, 1]
+    # Zinskurve je Land aus EINER Quelle (10 J national, sonst die lange 10-J-Reihe)
+    try:
+        nat10["EUR"] = monthly_mean(ds.ecb("YC", "B.U2.EUR.4F.G_N_A.SV_C_YM.SR_10Y", refresh))  # AAA-Kurve wie 2/30 J
+    except Exception as e:
+        missing.append(f"curve:EUR 10 J AAA ({type(e).__name__})")
+    for cid, *_ in COUNTRIES:
+        ten = nat10.get(cid, y.get(f"{cid}_10"))
+        for lo, hi, lab in ((2, 10, "10-2"), (10, 30, "30-10")):
+            a = ten if hi == 10 else y.get(f"{cid}_30")
+            b = ten if lo == 10 else y.get(f"{cid}_2")
+            if a is not None and b is not None:
+                j = pd.concat([a, b], axis=1, join="inner").dropna()
+                if len(j) >= 12:
+                    data["curve"][f"{cid}_{lab}"] = j.iloc[:, 0] - j.iloc[:, 1]
+    # Kerninflation
+    put("core", "USD", lambda: monthly_end(ds.fred("CPILFESL", refresh)).pct_change(12, fill_method=None).mul(100).dropna())
+    put("core", "EUR", lambda: monthly_end(ds.ecb("HICP", "M.U2.N.XEF000.4D0.ANR", refresh)))
+    areas = "+".join(OECD_CC[c] for c in ("GBP", "CHF", "CAD", "AUD", "NZD", "DEU", "JPY"))
+    try:
+        core = oecd("OECD.SDD.TPS,DSD_PRICES@DF_PRICES_ALL,1.0", f"{areas}..N.CPI.PA._TXCP01_NRG.N.GY", "oecd_core_cpi.csv", refresh)
+    except Exception as e:
+        core = {}
+        missing.append(f"core:OECD ({type(e).__name__})")
+    for cid in ("JPY", "GBP", "CHF", "CAD", "AUD", "NZD", "DEU"):
+        put("core", cid, lambda: core.get(OECD_CC[cid]))
+    # Wachstum, Leistungsbilanz (OECD), Staatsverschuldung (BIS)
+    allc = "+".join(dict.fromkeys(OECD_CC.values())) + "+EA20"
+    try:
+        gdp = oecd("OECD.SDD.NAD,DSD_NAMAIN1@DF_QNA_EXPENDITURE_GROWTH_OECD,1.1", f"Q..{allc}.S1..B1GQ......GY.", "oecd_gdp_growth.csv", refresh)
+    except Exception as e:
+        gdp = {}
+        missing.append(f"gdp:OECD ({type(e).__name__})")
+    try:
+        ca = oecd("OECD.SDD.TPS,DSD_BOP@DF_BOP,1.1", f"{allc}.WXD.CA.B.T.Q.PT_B1GQ.Y", "oecd_bop_ca.csv", refresh)
+    except Exception as e:
+        ca = {}
+        missing.append(f"ca:OECD ({type(e).__name__})")
+    for cid, *_ in COUNTRIES:
+        code = OECD_CC[cid]
+        put("gdp", cid, lambda: gdp.get(code) if code in gdp else gdp.get("EA20") if cid == "EUR" else None)
+        put("ca", cid, lambda: ca.get(code) if code in ca else ca.get("EA20") if cid == "EUR" else None)
+        put("debt", cid, lambda: bis_debt(BIS_TC[cid], refresh))
     return data, missing
 
 
@@ -222,7 +399,8 @@ def main(refresh: bool = True) -> dict:
     data, missing = load(refresh)
     out = {"generated": pd.Timestamp.now(tz="UTC").strftime("%Y-%m-%dT%H:%MZ"),
            "countries": [{"id": c, "label": lab} for c, lab, _, _ in COUNTRIES],
-           "charts": {k: dict(CHARTS[k], series={cid: pack(s) for cid, s in data[k].items()}) for k in CHARTS},
+           "charts": {k: dict(CHARTS[k], series={cid: pack(s) for cid, s in data[k].items()}) for k in ORDER},
+           "ratings": {"asof": RATINGS_ASOF, "rows": RATINGS},
            "missing": missing}
     OUT.mkdir(exist_ok=True)
     (OUT / "makro.json").write_text(ds.to_json(out), encoding="utf-8")
