@@ -1533,7 +1533,9 @@ window.renderMakrodaten = async function () {
                   spread: { name: 'Laufzeit', opts: ['2', '5', '10', '30'], def: ['2', '10'], lab: v => v + ' J' },
                   curve: { name: 'Abschnitt', opts: ['10-2', '30-10'], def: ['10-2'], lab: v => v === '10-2' ? '10 J − 2 J' : '30 J − 10 J' } };
   const DASH = { '2': '2 3', '5': '7 3', '10': '', '30': '12 3 2 3', '10-2': '', '30-10': '7 3' };
-  const UNIT = k => (k === 'spread' || k === 'curve') ? ' Pp' : ' %';
+  const UNIT = k => (k === 'spread' || k === 'curve') ? ' Pp' : (k === 'cmd' && ST.cmd && ST.cmd.mode === 'idx') ? '' : ' %';
+  // Rohstoffe: Auswahl nach Rohstoff statt nach Land
+  const CMD = M.commodities || [], CMDM = Object.fromEntries(CMD.map(c => [c.id, c]));
   const esc = v => String(v ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const nf = (v, d = 2) => (v == null || !isFinite(v) ? '–' : Number(v).toLocaleString('de-DE', { minimumFractionDigits: d, maximumFractionDigits: d }));
   const store = { get(k, d) { try { const v = localStorage.getItem('mlc_md4_' + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
@@ -1553,22 +1555,26 @@ window.renderMakrodaten = async function () {
   // Skala: 'linear' oder 'gestaucht' (symmetrisch logarithmisch). Beide zeigen IMMER alle Werte, nichts wird abgeschnitten.
   const DEF_SCALE = k => ['infl', 'rate', 'real'].includes(k) ? 'gestaucht' : 'linear';
   for (const k of Object.keys(M.charts)) {
-    ST[k] = Object.assign({ on: ALLC.filter(c => c !== 'DEU'), per: 'max', scale: DEF_SCALE(k), ten: (MULTI[k] || {}).def || [] }, store.get(k, {}));
+    const defOn = k === 'cmd' ? CMD.filter(c => c.on).map(c => c.id) : ALLC.filter(c => c !== 'DEU');
+    ST[k] = Object.assign({ on: defOn, per: 'max', scale: DEF_SCALE(k), ten: (MULTI[k] || {}).def || [], mode: 'yoy' }, store.get(k, {}));
     if (!['linear', 'gestaucht'].includes(ST[k].scale)) ST[k].scale = DEF_SCALE(k);  // alte gespeicherte Auswahl ('fokus') ersetzen
   }
 
   const segBtns = (vals, cur, lab) => vals.map(v => `<button type="button" data-v="${v}" aria-pressed="${String(cur.includes ? cur.includes(v) : cur === v)}">${lab(v)}</button>`).join('');
   $('#mdCharts').innerHTML = Object.entries(M.charts).map(([k, ch]) => {
-    const st = ST[k], mu = MULTI[k];
-    const cids = mu ? [...new Set(Object.keys(ch.series).map(id => id.split('_')[0]))] : Object.keys(ch.series);
+    const st = ST[k], mu = MULTI[k], isC = k === 'cmd';
+    const cids = isC ? CMD.map(c => c.id).filter(id => ch.series[id + '_lvl']) : mu ? [...new Set(Object.keys(ch.series).map(id => id.split('_')[0]))] : Object.keys(ch.series);
     // neuester Wert je Land (bei Laufzeiten: der neueste der Laufzeiten)
     const lastD = c => Object.entries(ch.series).filter(([id]) => (mu ? id.split('_')[0] : id) === c).map(([, s]) => s.d[s.d.length - 1]).sort().pop();
-    const ends = cids.map(c => `${short(c)} ${lastD(c).split('-').reverse().join('/')}`).join(' · ');
-    const chips = M.countries.filter(c => cids.includes(c.id)).map(c => `<button type="button" class="mdc" data-id="${c.id}" title="${esc(c.label)}" aria-pressed="${st.on.includes(c.id)}"><i style="background:${COLOR[c.id]}"></i>${short(c.id)}</button>`).join('');
+    const ends = isC ? [...new Set(cids.map(c => (c === 'GOLD' ? 'Gold ' : 'IWF ') + ch.series[c + '_lvl'].d.slice(-1)[0].split('-').reverse().join('/')))].join(' · ')
+      : cids.map(c => `${short(c)} ${lastD(c).split('-').reverse().join('/')}`).join(' · ');
+    const chips = isC ? CMD.filter(c => cids.includes(c.id)).map(c => `<button type="button" class="mdc" data-id="${c.id}" title="wichtig für ${esc(c.rel)}" aria-pressed="${st.on.includes(c.id)}"><i style="background:${c.color}"></i>${esc(c.label)}</button>`).join('')
+      : M.countries.filter(c => cids.includes(c.id)).map(c => `<button type="button" class="mdc" data-id="${c.id}" title="${esc(c.label)}" aria-pressed="${st.on.includes(c.id)}"><i style="background:${COLOR[c.id]}"></i>${short(c.id)}</button>`).join('');
     const tens = mu ? `<div class="fld"><label>${mu.name}</label><div class="seg" data-ctl="ten">${mu.opts.map(t => `<button type="button" data-v="${t}" aria-pressed="${st.ten.includes(t)}"><svg width="22" height="8" aria-hidden="true" style="margin-right:5px;vertical-align:middle"><line x1="0" x2="22" y1="4" y2="4" stroke="currentColor" stroke-width="1.8" ${DASH[t] ? `stroke-dasharray="${DASH[t]}"` : ''}/></svg>${mu.lab(t)}</button>`).join('')}</div></div>` : '';
     return `<section class="panel" data-key="${k}"><div class="ph"><span>${esc(ch.title)}</span><span class="eyebrow">${esc(ch.unit)}</span></div>
       <div class="pb">
-        <div class="filters"><div class="fld"><label>Länder</label><div class="seg" data-ctl="on">${chips}</div></div>${tens}</div>
+        <div class="filters"><div class="fld"><label>${isC ? 'Rohstoffe' : 'Länder'}</label><div class="seg" data-ctl="on">${chips}</div></div>${tens}</div>
+        ${isC ? `<div class="filters"><div class="fld"><label>Darstellung</label><div class="seg" data-ctl="mode">${segBtns(['yoy', 'idx'], st.mode, v => v === 'yoy' ? 'Veränderung ggü. Vorjahr' : 'Index (Beginn Zeitraum = 100)')}</div></div></div>` : ''}
         <div class="filters">
           <div class="fld"><label>Zeitraum</label><div class="seg" data-ctl="per">${segBtns(['max', '50', '20', '10', '5'], st.per, v => v === 'max' ? 'Max' : v + ' J')}</div></div>
           <div class="fld"><label>Skala</label><div class="seg" data-ctl="scale">${segBtns(['linear', 'gestaucht'], st.scale, v => v === 'linear' ? 'Linear' : 'Gestaucht')}</div></div>
@@ -1610,6 +1616,8 @@ window.renderMakrodaten = async function () {
   const CH = {};
   const lines = k => {  // gewählte Linien dieser Grafik: [{id, cid, t}]
     const st = ST[k], ser = SER[k];
+    if (k === 'cmd') return CMD.filter(c => st.on.includes(c.id) && ser[`${c.id}_${st.mode === 'idx' ? 'lvl' : 'yoy'}`])
+      .map(c => ({ id: `${c.id}_${st.mode === 'idx' ? 'lvl' : 'yoy'}`, cid: c.id, t: null, col: c.color, lab: c.label + ` (${c.rel})` }));
     if (!MULTI[k]) return st.on.filter(id => ser[id]).map(id => ({ id, cid: id, t: null }));
     const out = []; for (const cid of ALLC) if (st.on.includes(cid)) for (const t of MULTI[k].opts) if (st.ten.includes(t) && ser[`${cid}_${t}`]) out.push({ id: `${cid}_${t}`, cid, t });
     return out;
@@ -1620,16 +1628,25 @@ window.renderMakrodaten = async function () {
     const box = $(`#md_${key}`);
     const W = Math.max(340, Math.min(1100, Math.round(box.clientWidth || 1000))), H = W < 600 ? 360 : 440;
     const empty = msg => { box.innerHTML = `<svg viewBox="0 0 ${W} ${H}"><text x="${W / 2}" y="${H / 2}" text-anchor="middle" fill="${C('muted')}">${msg}</text></svg>`; CH[key] = null; };
-    if (!ln.length) return empty('Nichts gewählt (Land' + (MULTI[key] ? ' und ' + MULTI[key].name : '') + ')');
+    if (!ln.length) return empty(key === 'cmd' ? 'Nichts gewählt (Rohstoff)' : 'Nichts gewählt (Land' + (MULTI[key] ? ' und ' + MULTI[key].name : '') + ')');
     const t1 = Math.max(...ln.map(l => ser[l.id].t[ser[l.id].t.length - 1]));
     const t0 = st.per === 'max' ? Math.min(...ln.map(l => ser[l.id].t[0])) : Date.UTC(new Date(t1).getUTCFullYear() - +st.per, new Date(t1).getUTCMonth(), 1);
-    const vis = []; for (const l of ln) ser[l.id].t.forEach((t, i) => { const v = ser[l.id].v[i]; if (t >= t0 && t <= t1 && v != null) vis.push(v); });
+    // Werte je Linie (bei Rohstoff-Index: erster Wert im Zeitraum = 100)
+    const isIdx = key === 'cmd' && st.mode === 'idx';
+    for (const l of ln) {
+      const s = ser[l.id];
+      if (!isIdx) { l.vv = s.v; continue; }
+      const i0 = s.t.findIndex((t, i) => t >= t0 && s.v[i] != null);
+      const base = i0 >= 0 ? s.v[i0] : null;
+      l.vv = s.v.map(v => (v == null || !base ? null : v / base * 100));
+    }
+    const vis = []; for (const l of ln) ser[l.id].t.forEach((t, i) => { const v = l.vv[i]; if (t >= t0 && t <= t1 && v != null) vis.push(v); });
     if (!vis.length) return empty('Keine Daten in diesem Zeitraum');
     // Achse immer ueber den GANZEN Wertebereich (Minimum bis Maximum) -> keine Linie wird abgeschnitten
     const sym = st.scale === 'gestaucht';
     const f = sym ? v => Math.sign(v) * Math.log1p(Math.abs(v)) : v => v;           // gestaucht: symmetrisch logarithmisch
     const finv = sym ? u => Math.sign(u) * Math.expm1(Math.abs(u)) : u => u;
-    let lo = Math.min(0, ...vis), hi = Math.max(0, ...vis);
+    let lo = isIdx ? Math.min(...vis) : Math.min(0, ...vis), hi = isIdx ? Math.max(...vis) : Math.max(0, ...vis);
     let fa = f(lo), fb = f(hi); if (fb - fa < 1e-9) fb = fa + 1;
     const pad = (fb - fa) * 0.06; fa -= pad; fb += pad;
     lo = finv(fa); hi = finv(fb);
@@ -1649,9 +1666,9 @@ window.renderMakrodaten = async function () {
     g += `<g clip-path="url(#mdclip_${key})">`;
     for (const l of ln) {
       const s = ser[l.id]; let d = '', pen = false;
-      s.t.forEach((t, i) => { const v = s.v[i]; if (t < t0 || t > t1 || v == null) { pen = false; return; } d += (pen ? 'L' : 'M') + X(t).toFixed(1) + ' ' + Y(v).toFixed(1); pen = true; });
+      s.t.forEach((t, i) => { const v = l.vv[i]; if (t < t0 || t > t1 || v == null) { pen = false; return; } d += (pen ? 'L' : 'M') + X(t).toFixed(1) + ' ' + Y(v).toFixed(1); pen = true; });
       const dash = l.t ? DASH[l.t] : (l.cid === 'DEU' ? '5 3' : '');
-      g += `<path d="${d}" fill="none" stroke="${COLOR[l.cid]}" stroke-width="1.6" ${dash ? `stroke-dasharray="${dash}"` : ''} stroke-linejoin="round"/>`;
+      g += `<path d="${d}" fill="none" stroke="${l.col || COLOR[l.cid]}" stroke-width="1.6" ${dash ? `stroke-dasharray="${dash}"` : ''} stroke-linejoin="round"/>`;
     }
     g += `</g><g class="md-x" pointer-events="none"></g>`;
     box.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(ch.title)}: Verlauf je Land">${g}</svg><div class="tip md-tip" hidden></div>`;
@@ -1669,11 +1686,12 @@ window.renderMakrodaten = async function () {
     const md = new Date(t), tm = Date.UTC(md.getUTCFullYear(), md.getUTCMonth(), 1);
     let rows = '', dots = '';
     for (const l of c.ln) {
-      const s = c.ser[l.id], i = near(s.t, tm);
+      const s = c.ser[l.id], i = near(s.t, tm), vv = l.vv || s.v;
       const ok = i >= 0 && tm - s.t[i] < 100 * 864e5 && s.v[i] != null;   // hoechstens ein Quartal alt
-      const nm = esc(label(l.cid)) + (l.t ? ' ' + esc(tenLab(c.key, l.cid, l.t)) : '');
-      if (ok) rows += `<div class="r"><span><span style="color:${COLOR[l.cid]}">&#9679;</span> ${nm}</span><b>${nf(s.v[i])}${UNIT(c.key)}</b></div>`;
-      if (ok) { const y = Math.max(T, Math.min(H - B, c.Y(s.v[i]))); dots += `<circle cx="${c.X(s.t[i]).toFixed(1)}" cy="${y.toFixed(1)}" r="3.2" fill="${COLOR[l.cid]}" stroke="${C('bg')}" stroke-width="1.2"/>`; }
+      const nm = l.lab ? esc(l.lab) : esc(label(l.cid)) + (l.t ? ' ' + esc(tenLab(c.key, l.cid, l.t)) : '');
+      const col = l.col || COLOR[l.cid];
+      if (ok && vv[i] != null) rows += `<div class="r"><span><span style="color:${col}">&#9679;</span> ${nm}</span><b>${nf(vv[i])}${UNIT(c.key)}</b></div>`;
+      if (ok && vv[i] != null) { const y = Math.max(T, Math.min(H - B, c.Y(vv[i]))); dots += `<circle cx="${c.X(s.t[i]).toFixed(1)}" cy="${y.toFixed(1)}" r="3.2" fill="${col}" stroke="${C('bg')}" stroke-width="1.2"/>`; }
     }
     // Fadenkreuz: senkrecht (Datum) und waagerecht (Prozentwert an der Fingerposition, links und rechts an der Achse)
     const lx = c.X(tm).toFixed(1), yy = Math.max(T, Math.min(H - B, yP)), yv = c.finv(c.fa + (1 - (yy - T) / (H - T - B)) * (c.fb - c.fa));

@@ -449,7 +449,7 @@ def test_makrodaten_struktur_und_plausibel():
     if not f.exists():
         pytest.skip("makro_daten.py noch nicht gelaufen")
     d = json.loads(f.read_text())
-    assert set(d["charts"]) == {"infl", "core", "rate", "real", "yld", "spread", "curve", "gdp", "unr", "ca", "debt"}
+    assert set(d["charts"]) == {"infl", "core", "rate", "real", "yld", "spread", "curve", "gdp", "unr", "ca", "cmd", "debt"}
     for k, ch in d["charts"].items():
         assert len(ch["series"]) >= (7 if k == "spread" or k == "curve" else 8), k
         for cid, s in ch["series"].items():
@@ -457,7 +457,7 @@ def test_makrodaten_struktur_und_plausibel():
             v = [x for x in s["v"] if x is not None]
             lim = {"infl": (-40, 300), "rate": (-2, 60), "real": (-300, 60), "yld": (-1.5, 25), "unr": (0, 30),
                    "core": (-15, 60), "spread": (-20, 20), "curve": (-8, 8), "gdp": (-30, 30), "ca": (-25, 25),
-                   "debt": (0, 300)}[k]
+                   "debt": (0, 300), "cmd": (-100, 100000)}[k]
             assert lim[0] <= min(v) and max(v) <= lim[1], (k, cid, min(v), max(v))
     # Renditen: je Land die 10-J-Reihe, dazu 2/5/30 J wo verfuegbar
     y = d["charts"]["yld"]["series"]
@@ -472,6 +472,12 @@ def test_makrodaten_struktur_und_plausibel():
     A, B_ = dict(zip(y["USD_10"]["d"], y["USD_10"]["v"])), dict(zip(y["USD_2"]["d"], y["USD_2"]["v"]))
     for dd, v in list(zip(cu["USD_10-2"]["d"], cu["USD_10-2"]["v"]))[-12:]:
         assert v == pytest.approx(A[dd] - B_[dd], abs=2e-3), dd
+    # Rohstoffe: Veraenderung ggue. Vorjahr passt zum Preisniveau 12 Monate vorher
+    cm = d["charts"]["cmd"]["series"]
+    lv = dict(zip(cm["OIL_BRENT_lvl"]["d"], cm["OIL_BRENT_lvl"]["v"]))
+    for dd, v in list(zip(cm["OIL_BRENT_yoy"]["d"], cm["OIL_BRENT_yoy"]["v"]))[-6:]:
+        prev = f"{int(dd[:4]) - 1}{dd[4:]}"
+        assert v == pytest.approx((lv[dd] / lv[prev] - 1) * 100, abs=0.01), dd
     infl, rate, real = (d["charts"][k]["series"]["USD"] for k in ("infl", "rate", "real"))
     i = dict(zip(infl["d"], infl["v"])); r = dict(zip(rate["d"], rate["v"]))
     for dd, v in list(zip(real["d"], real["v"]))[-24:]:

@@ -106,6 +106,24 @@ CHARTS = {
                        "Leistungen Franken kaufen, das stützt den Franken. USA rund −3 % – die USA brauchen dauerhaft Geld aus "
                        "dem Ausland, das sie über den Verkauf von Anleihen und Aktien bekommen.",
                source="OECD (Zahlungsbilanz, saisonbereinigt), Euroraum ab 2013"),
+    "cmd": dict(title="Rohstoffpreise", unit="Veränderung ggü. Vorjahr bzw. Index",
+                explain="Rohstoffpreise bewegen vor allem die Währungen von Ländern, die viel davon exportieren. "
+                        "Welche Währung woran hängt: CAD – Öl (Brent, WTI), Erdgas, Holz, Weizen. AUD – Eisenerz, Kohle, "
+                        "Kupfer, Gold, Rindfleisch, Weizen. NZD – Agrarprodukte: Lamm, Rind, Wolle, Holz und der "
+                        "Nahrungsmittel-Index (Milch, das wichtigste Exportgut, ist nicht frei verfügbar). CHF – Gold als "
+                        "sicherer Hafen. Umgekehrt leiden Länder, die Rohstoffe einführen (Japan, Euroraum), unter steigenden "
+                        "Preisen, vor allem bei Öl und Gas. "
+                        "So nutzt du die Grafik: Wähle die Rohstoffe der Währung, die dich interessiert, und vergleiche den "
+                        "Verlauf mit dem Kurs (z. B. Eisenerz mit AUD/USD im Reiter Statistik). Beispiel: Steigt Eisenerz "
+                        "gegenüber dem Vorjahr um 30 %, nimmt Australien deutlich mehr ein, der AUD wird oft stärker. "
+                        "Auch für andere Fragen nützlich: Öl und Gas wirken mit einigen Monaten Verzögerung auf die Inflation "
+                        "(siehe Grafik Inflation), Kupfer gilt als Frühindikator für die Weltkonjunktur, Gold steigt oft bei "
+                        "fallenden Realzinsen und in Krisen. "
+                        "Darstellung: „Veränderung ggü. Vorjahr“ zeigt, wie stark sich ein Preis in 12 Monaten bewegt hat. "
+                        "„Index“ setzt jeden Rohstoff zu Beginn des Zeitraums auf 100 – so lassen sich Rohstoffe mit "
+                        "verschiedenen Einheiten (Dollar je Barrel, je Tonne, je Unze) direkt vergleichen. Kein fester "
+                        "Zusammenhang: Wechselkurse hängen immer auch an Zinsen und Stimmung.",
+                source="IWF-Rohstoffpreise über FRED (Monatsdurchschnitt, USD), Gold: Yahoo Finance (Future, Monatsdurchschnitt)"),
     "debt": dict(title="Staatsverschuldung", unit="% des BIP",
                  explain="Die Staatsverschuldung setzt die Schulden des Staates ins Verhältnis zur jährlichen Wirtschaftsleistung. "
                          "Beispiel: 100 % heißt, die Schulden sind so groß wie ein ganzes Jahres-BIP. Hohe Schulden sind tragbar, "
@@ -132,7 +150,28 @@ RATINGS = [
 ]
 
 # Reihenfolge der Grafiken im Cockpit
-ORDER = ["infl", "core", "rate", "real", "yld", "spread", "curve", "gdp", "unr", "ca", "debt"]
+ORDER = ["infl", "core", "rate", "real", "yld", "spread", "curve", "gdp", "unr", "ca", "cmd", "debt"]
+# Rohstoffe: id, Name, FRED-ID (IWF), wichtig fuer, Farbe, standardmaessig an
+COMMODITIES = [
+    ("OIL_BRENT", "Öl Brent", "POILBREUSDM", "CAD", "#d95926", True),
+    ("OIL_WTI", "Öl WTI", "POILWTIUSDM", "CAD", "#b8461b", False),
+    ("GAS_US", "Erdgas USA", "PNGASUSUSDM", "CAD", "#e8a33d", False),
+    ("GAS_EU", "Erdgas Europa", "PNGASEUUSDM", "EUR (Import)", "#c98500", False),
+    ("COAL_AU", "Kohle Australien", "PCOALAUUSDM", "AUD", "#8a8f98", False),
+    ("IRON", "Eisenerz", "PIORECRUSDM", "AUD", "#e66767", True),
+    ("COPPER", "Kupfer", "PCOPPUSDM", "AUD", "#b5651d", True),
+    ("ALU", "Aluminium", "PALUMUSDM", "AUD, CAD", "#9fb3c8", False),
+    ("GOLD", "Gold", None, "AUD, CHF", "#e5c100", True),
+    ("WHEAT", "Weizen", "PWHEAMTUSDM", "AUD, CAD", "#d4b483", False),
+    ("SOY", "Sojabohnen", "PSOYBUSDM", "USD", "#7a9e3e", False),
+    ("CORN", "Mais", "PMAIZMTUSDM", "USD", "#c4c94a", False),
+    ("BEEF", "Rindfleisch", "PBEEFUSDM", "AUD, NZD", "#a83a4a", False),
+    ("LAMB", "Lammfleisch", "PLAMBUSDM", "NZD", "#9085e9", False),
+    ("WOOL", "Wolle", "PWOOLFUSDM", "NZD, AUD", "#c7b8ea", False),
+    ("LOGS", "Holz", "PLOGSKUSDM", "NZD, CAD", "#5f8a5f", False),
+    ("FOOD", "Nahrungsmittel-Index", "PFOODINDEXM", "NZD", "#199e70", True),
+    ("ALL", "Rohstoff-Gesamtindex", "PALLFNFINDEXM", "alle", "#3987e5", False),
+]
 OECD_CC = {"USD": "USA", "EUR": "EA", "JPY": "JPN", "GBP": "GBR", "CHF": "CHE", "CAD": "CAN", "AUD": "AUS", "NZD": "NZL", "DEU": "DEU"}
 BIS_TC = {"USD": "US", "EUR": "XM", "JPY": "JP", "GBP": "GB", "CHF": "CH", "CAD": "CA", "AUD": "AU", "NZD": "NZ", "DEU": "DE"}
 
@@ -382,6 +421,22 @@ def load(refresh: bool) -> tuple[dict, list]:
     except Exception as e:
         ca = {}
         missing.append(f"ca:OECD ({type(e).__name__})")
+    # Rohstoffpreise: Niveau (Monat) und Veraenderung ggue. Vorjahr
+    def gold():
+        import yfinance as yf
+        d = yf.download("GC=F", period="max", interval="1mo", auto_adjust=True, progress=False, threads=False)
+        c = d["Close"]
+        c = c.iloc[:, 0] if isinstance(c, pd.DataFrame) else c
+        c.index = pd.DatetimeIndex(c.index).tz_localize(None) if getattr(c.index, "tz", None) else pd.DatetimeIndex(c.index)
+        return monthly_mean(c)
+    for cid_, _lab, sid, *_ in COMMODITIES:
+        try:
+            lvl = gold() if sid is None else monthly_mean(ds.fred(sid, refresh))
+        except Exception as e:
+            missing.append(f"cmd:{cid_} ({type(e).__name__})")
+            continue
+        put("cmd", f"{cid_}_lvl", lambda: lvl)
+        put("cmd", f"{cid_}_yoy", lambda: lvl.pct_change(12, fill_method=None).mul(100).dropna())
     for cid, *_ in COUNTRIES:
         code = OECD_CC[cid]
         put("gdp", cid, lambda: gdp.get(code) if code in gdp else gdp.get("EA20") if cid == "EUR" else None)
@@ -401,6 +456,7 @@ def main(refresh: bool = True) -> dict:
            "countries": [{"id": c, "label": lab} for c, lab, _, _ in COUNTRIES],
            "charts": {k: dict(CHARTS[k], series={cid: pack(s) for cid, s in data[k].items()}) for k in ORDER},
            "ratings": {"asof": RATINGS_ASOF, "rows": RATINGS},
+           "commodities": [{"id": c, "label": lab, "rel": rel, "color": col, "on": on} for c, lab, _, rel, col, on in COMMODITIES],
            "missing": missing}
     OUT.mkdir(exist_ok=True)
     (OUT / "makro.json").write_text(ds.to_json(out), encoding="utf-8")
