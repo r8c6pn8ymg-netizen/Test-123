@@ -1,0 +1,153 @@
+//@version=6
+// ════════════════════════════════════════════════════════════════════════════
+// Pivotal Points (Pivotal-News-Points nach Livermore / Betschinger)
+// Ein Pivotal Point ist ein Gap-Up mit stark erhöhtem Volumen, meist ausgelöst
+// durch eine bedeutende Firmennachricht (Quartalszahlen, Zulassung, Großauftrag).
+// Definition (Trader-Zeitung): Gap-Up > 6 % und Volumen ≥ 150 % des 100-Tage-Ø.
+// Kaufsignale laut Routine:
+//   1 = Kauf am Tag des Gap-Ups
+//   2 = Kauf nach positivem Test der Pivotal Price Line
+//   3 = Kauf nach Ausbruch aus der Pivotal-Point-Base
+// Gedacht für EINZELAKTIEN auf dem TAGESCHART.
+// ════════════════════════════════════════════════════════════════════════════
+indicator("Pivotal Points", "Pivotal Points", overlay = true, max_lines_count = 200, max_boxes_count = 200, max_labels_count = 400)
+
+// ───────── Erkennung ─────────
+grpS = "Pivotal Point erkennen"
+float gapPct    = input.float(6.0, "Gap-Up mindestens (%)", minval = 1, step = 0.5, group = grpS, tooltip = "Eröffnung gegenüber dem Vortagesschluss.")
+string gapMode  = input.string("Eröffnung über Vortagesschluss", "Gap-Definition", options = ["Eröffnung über Vortagesschluss", "Echte Lücke (Tief über Vortageshoch)"], group = grpS)
+float volMult   = input.float(1.5, "Volumen mindestens (× Durchschnitt)", minval = 1, step = 0.1, group = grpS, tooltip = "1,5 = 50 % über dem Durchschnitt.")
+int   volLen    = input.int(100, "Volumen-Durchschnitt (Tage)", minval = 10, group = grpS)
+bool  needHold  = input.bool(false, "Gap muss bis Handelsschluss halten", group = grpS, tooltip = "Schlusskurs über dem Vortageshoch. Filtert Gaps, die am selben Tag wieder zulaufen.")
+bool  noVolume  = input.bool(false, "Volumen ignorieren (für Daten ohne Volumen)", group = grpS)
+
+// ───────── Base & Signale ─────────
+grpB = "Pivotal Price Line, Base & Signale"
+string lineSrc  = input.string("Tief des Gap-Tages", "Pivotal Price Line", options = ["Tief des Gap-Tages", "Vortagesschluss", "Eröffnung des Gap-Tages"], group = grpB)
+float testTol   = input.float(2.0, "Test: Annäherung an die Linie bis (%)", minval = 0, step = 0.5, group = grpB, tooltip = "Signal 2, wenn das Tagestief bis auf X % an die Linie zurückkommt und der Schlusskurs darüber bleibt.")
+int   minTest   = input.int(3, "Test frühestens nach (Tagen)", minval = 1, group = grpB)
+int   minBase   = input.int(5, "Ausbruch frühestens nach (Tagen Base)", minval = 2, group = grpB)
+int   maxBase   = input.int(60, "Base höchstens verfolgen (Tage)", minval = 10, group = grpB)
+float failPct   = input.float(3.0, "Gescheitert bei Schluss unter Linie um (%)", minval = 0, step = 0.5, group = grpB)
+
+// ───────── Anzeige ─────────
+grpA = "Anzeige"
+color colLine  = input.color(color.new(#00897b, 0), "Pivotal Price Line", group = grpA)
+color colBase  = input.color(color.new(#00897b, 88), "Base-Fläche", group = grpA)
+color colSig   = input.color(color.new(#2e7d32, 0), "Kaufsignale", group = grpA)
+color colFail  = input.color(color.new(color.gray, 0), "Gescheiterte Linie", group = grpA)
+bool  showBg   = input.bool(true, "Gap-Tag hinterlegen", group = grpA)
+bool  showTbl  = input.bool(true, "Info-Tabelle", group = grpA)
+
+// ───────── Gap-Up mit Volumen ─────────
+float avgVol  = ta.sma(volume, volLen)[1]
+float gapNow  = close[1] > 0 ? (open / close[1] - 1) * 100 : na
+bool  gapOK   = gapNow >= gapPct and (gapMode == "Eröffnung über Vortagesschluss" or low > high[1])
+float volX    = avgVol > 0 ? volume / avgVol : na
+bool  volOK   = noVolume or (not na(volX) and volX >= volMult)
+bool  holdOK  = not needHold or close > high[1]
+bool  isPP    = gapOK and volOK and holdOK and not na(close[1])
+
+// ───────── Zustand des aktuellen Pivotal Points ─────────
+var float ppLine   = na
+var float baseHigh = na
+var int   ppBar    = na
+var bool  active   = false
+var bool  tested   = false
+var bool  broke    = false
+var float ppGap    = na
+var float ppVolX   = na
+var float ppClose  = na
+var int   ppTime   = na
+var string status  = "–"
+var line  ln       = na
+var box   bx       = na
+
+bool sig1 = false
+bool sig2 = false
+bool sig3 = false
+bool fail = false
+
+if isPP
+    // vorherigen Pivotal Point abschließen
+    if not na(ln)
+        ln.set_x2(bar_index - 1)
+    if not na(bx)
+        bx.set_right(bar_index - 1)
+    ppLine   := lineSrc == "Tief des Gap-Tages" ? low : lineSrc == "Vortagesschluss" ? close[1] : open
+    baseHigh := high
+    ppBar    := bar_index
+    active   := true
+    tested   := false
+    broke    := false
+    ppGap    := gapNow
+    ppVolX   := volX
+    ppClose  := close
+    ppTime   := time
+    status   := "Neu (Signal 1)"
+    sig1     := true
+    ln := line.new(bar_index, ppLine, bar_index, ppLine, color = colLine, width = 2)
+    bx := box.new(bar_index, high, bar_index, ppLine, border_color = color.new(colLine, 60), bgcolor = colBase)
+else if active
+    int bars = bar_index - ppBar
+    if close < ppLine * (1 - failPct / 100)
+        active := false
+        fail   := true
+        status := "Gescheitert"
+        ln.set_color(colFail)
+        ln.set_style(line.style_dashed)
+        ln.set_x2(bar_index)
+        if not broke
+            bx.set_right(bar_index)
+            bx.set_bgcolor(color.new(colFail, 92))
+            bx.set_border_color(color.new(colFail, 70))
+    else
+        if not tested and bars >= minTest and low <= ppLine * (1 + testTol / 100) and close >= ppLine
+            tested := true
+            sig2   := true
+            status := "Linie getestet (Signal 2)"
+        if not broke and bars >= minBase and close > baseHigh
+            broke  := true
+            sig3   := true
+            status := "Ausbruch aus Base (Signal 3)"
+        if not broke
+            baseHigh := math.max(baseHigh, high)
+            bx.set_top(baseHigh)
+            bx.set_right(bar_index)
+        ln.set_x2(bar_index)
+        if bars >= maxBase
+            active := false
+            if status != "Ausbruch aus Base (Signal 3)" and status != "Linie getestet (Signal 2)"
+                status := "Base beendet"
+
+// ───────── Zeichnen ─────────
+bgcolor(showBg and isPP ? color.new(colSig, 85) : na, title = "Gap-Tag")
+plotshape(sig1, "Signal 1: Gap-Up-Tag", shape.labelup, location.belowbar, colSig, text = "1", textcolor = color.white, size = size.tiny)
+plotshape(sig2, "Signal 2: Test der Linie", shape.labelup, location.belowbar, colSig, text = "2", textcolor = color.white, size = size.tiny)
+plotshape(sig3, "Signal 3: Ausbruch aus Base", shape.labelup, location.belowbar, colSig, text = "3", textcolor = color.white, size = size.tiny)
+plotshape(fail, "Gescheitert", shape.xcross, location.abovebar, colFail, size = size.tiny)
+plot(gapNow, "Gap %", display = display.data_window)
+plot(volX, "Volumen × Ø", display = display.data_window)
+
+alertcondition(sig1, "Signal 1: Pivotal Point (Gap-Up)", "Pivotal Point: Gap-Up mit Volumen auf {{ticker}}")
+alertcondition(sig2, "Signal 2: Test der Pivotal Price Line", "Pivotal Point: Linie positiv getestet auf {{ticker}}")
+alertcondition(sig3, "Signal 3: Ausbruch aus der Base", "Pivotal Point: Ausbruch aus der Base auf {{ticker}}")
+alertcondition(sig1 or sig2 or sig3, "Jedes Pivotal-Signal", "Pivotal-Point-Signal auf {{ticker}}")
+
+// ───────── Tabelle ─────────
+var table tb = table.new(position.top_right, 2, 7, bgcolor = color.new(color.gray, 85), border_width = 1)
+f_row(int r, string a, string b) =>
+    tb.cell(0, r, a, text_size = size.small, text_color = chart.fg_color, text_halign = text.align_left)
+    tb.cell(1, r, b, text_size = size.small, text_color = chart.fg_color, text_halign = text.align_right)
+if showTbl and barstate.islast
+    bool has = not na(ppBar)
+    f_row(0, "Pivotal Point", has ? str.format_time(ppTime, "dd.MM.yyyy", syminfo.timezone) : "keiner gefunden")
+    f_row(1, "Gap-Up", has ? str.tostring(ppGap, "#.0") + " %" : "–")
+    f_row(2, "Volumen", has ? str.tostring(ppVolX, "#.0") + " × Ø" : "–")
+    f_row(3, "Pivotal Price Line", has ? str.tostring(ppLine, format.mintick) : "–")
+    f_row(4, "Abstand zur Linie", has ? str.tostring((close / ppLine - 1) * 100, "#.0") + " %" : "–")
+    f_row(5, "Seit Gap-Tag", has ? str.tostring((close / ppClose - 1) * 100, "#.0") + " %" : "–")
+    f_row(6, "Status", has ? status : "–")
+    if not timeframe.isdaily
+        tb.cell(0, 6, "Hinweis", text_size = size.small, text_color = color.orange, text_halign = text.align_left)
+        tb.cell(1, 6, "Für den Tageschart gebaut", text_size = size.small, text_color = color.orange)
