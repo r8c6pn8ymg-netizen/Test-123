@@ -35,7 +35,7 @@ SEC_DIR = ds.CACHE / "sec"
 SEC_UA = "makro-ml-cockpit dominikm2002@icloud.com"
 SP500_URL = "https://en.wikipedia.org/wiki/List_of_S%26P_500_companies"
 SEC_MAX_AGE_DAYS = 6
-CACHE_VERSION = 3  # Zwischenspeicher-Format (2 = mit Erstveroeffentlichung, 3 = + Basis-Aktienzahl)
+CACHE_VERSION = 4  # Zwischenspeicher-Format (2 = Erstveroeffentlichung, 3 = Basis-Aktienzahl, 4 = zusammengesetzte Posten)
 
 # Kennzahl-Bausteine: Name -> XBRL-Konzepte in Reihenfolge der Bevorzugung (je Geschaeftsjahr der erste vorhandene)
 DUR = {  # Zeitraum-Groessen (Geschaeftsjahr)
@@ -227,6 +227,29 @@ def _facts(cik: int) -> dict:
     return facts
 
 
+def _prefer(*frames: pd.DataFrame) -> pd.DataFrame:
+    """Je Geschaeftsjahr den Wert aus der ersten Tabelle, die ihn hat (Reihenfolge = Vorrang)."""
+    out = frames[0]
+    for f in frames[1:]:
+        out = pd.concat([out, f.loc[f.index.difference(out.index)]]).sort_index()
+    return out
+
+
+def _combine(a: pd.DataFrame, b: pd.DataFrame, sign: int = 1) -> pd.DataFrame:
+    """a + b (sign=1) bzw. a - b (sign=-1) je Geschaeftsjahr, nur wo beide vorliegen; bekannt ab der spaeteren Meldung."""
+    idx = a.index.intersection(b.index)
+    out = pd.DataFrame(index=idx, columns=["val", "filed", "val0", "filed0"])
+    for v, fl in (("val", "filed"), ("val0", "filed0")):
+        out[v] = a.loc[idx, v].astype(float) + sign * b.loc[idx, v].astype(float)
+        out[fl] = pd.concat([a.loc[idx, fl], b.loc[idx, fl]], axis=1).max(axis=1)
+    return out
+
+
+def _add_opt(a: pd.DataFrame, b: pd.DataFrame) -> pd.DataFrame:
+    """a + b, wo beide vorliegen; sonst der vorhandene Wert (z. B. Anlagen + separat gemeldete Bauinvestitionen)."""
+    return _prefer(_combine(a, b), a, b)
+
+
 def fundamentals(cik: int, refresh: bool) -> dict | None:
     """Jahreszahlen einer Firma (aus dem SEC-Zwischenspeicher, sonst neu von der SEC)."""
     SEC_DIR.mkdir(parents=True, exist_ok=True)
@@ -240,12 +263,26 @@ def fundamentals(cik: int, refresh: bool) -> dict | None:
     except Exception:
         return json.loads(path.read_text()) if path.exists() else None
     out = {}
+    A = lambda cs, inst=False, fy=None: _annual(facts, cs, instant=inst, fy_ends=fy)  # noqa: E731
     for k, cs in DUR.items():
-        d = _annual(facts, cs, instant=False)
-        out[k] = d
+        out[k] = A(cs)
+    # Posten, die je nach Branche aus mehreren SEC-Angaben bestehen (richtiger Posten statt eines Teilpostens):
+    # Umsatz von Banken ohne Umsatz-Summe = Zinsueberschuss + uebrige Ertraege (sonst waeren es nur die Gebuehren)
+    out["rev"] = _prefer(A(["Revenues"]), A(["RevenuesNetOfInterestExpense"]),
+                         _combine(A(["InterestIncomeExpenseNet"]), A(["NoninterestIncome"])), A(DUR["rev"]))
+    # Nettogewinn der Aktionaere: ohne Anteil Dritter, falls nur der Gesamtgewinn gemeldet ist
+    out["ni"] = _prefer(A(["NetIncomeLoss", "NetIncomeLossAvailableToCommonStockholdersBasic"]),
+                        _combine(A(["ProfitLoss"]), A(["NetIncomeLossAttributableToNoncontrollingInterest"]), -1), A(["ProfitLoss"]))
+    # Investitionen: Sachanlagen plus separat gemeldete Bauinvestitionen (v. a. Versorger)
+    out["capex"] = _add_opt(A(DUR["capex"]), A(["PaymentsForConstructionInProcess"]))
     fy_ends = set(str(x.date()) for k in ("rev", "ni") for x in out[k].index)
     for k, cs in INST.items():
-        out[k] = _annual(facts, cs, instant=True, fy_ends=fy_ends)
+        out[k] = A(cs, True, fy_ends)
+    # Eigenkapital der Aktionaere: falls nur inkl. Anteil Dritter gemeldet, diesen Anteil abziehen
+    out["equity"] = _prefer(A(["StockholdersEquity"], True, fy_ends),
+                            _combine(A(["StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest"], True, fy_ends),
+                                     A(["MinorityInterest"], True, fy_ends), -1),
+                            A(["StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest"], True, fy_ends))
     ser = {k: {"end": [str(x.date()) for x in d.index], "val": d["val"].tolist(), "filed": [str(x.date()) for x in d["filed"]],
                "val0": d["val0"].tolist(), "filed0": [str(x.date()) for x in d["filed0"]]} for k, d in out.items()}
     ser["_v"] = CACHE_VERSION
@@ -331,7 +368,8 @@ def compute(f: dict, close: pd.Series, splits: pd.Series, alt_shares: pd.Series 
     rev, ni, ebit, ocf = col("rev"), col("ni"), col("ebit"), col("ocf")
     gross = col("gross").fillna(rev - col("cogs"))
     capex = col("capex")
-    fcf = ocf - capex.fillna(0) if ocf.notna().any() else ocf
+    # Free Cashflow nur, wenn Investitionen gemeldet sind (fehlender Wert != 0, sonst viel zu hoher FCF)
+    fcf = ocf - capex
     eq, assets, ca, cl = col("equity"), col("assets"), col("ca"), col("cl")
     debt = col("ltd").fillna(col("ltd_nc").fillna(0) + col("ltd_c").fillna(0)).add(col("std").fillna(0), fill_value=0)
     debt[(col("ltd").isna()) & (col("ltd_nc").isna()) & (col("ltd_c").isna()) & (col("std").isna())] = np.nan
@@ -358,7 +396,7 @@ def compute(f: dict, close: pd.Series, splits: pd.Series, alt_shares: pd.Series 
     if len(c) and filed0.notna().any():
         fac0 = pd.Series([split_factor(splits, fd if pd.notna(fd) else e) for e, fd in zip(idx, filed0)], index=idx)
         ocf0, capex0 = col0("ocf"), col0("capex")
-        fcf0 = ocf0 - capex0.fillna(0)
+        fcf0 = ocf0 - capex0
         base = pd.DataFrame({"ni": col0("ni"), "rev": col0("rev"), "fcf": fcf0, "eq": col0("equity"), "div": col0("div").abs(),
                              "shares": checked_shares(col0("shares"), col0("ni"), col0("eps")) * fac0, "filed": filed0}).dropna(subset=["filed"])
         base = base.sort_values("filed")

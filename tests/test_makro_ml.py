@@ -653,3 +653,34 @@ def test_firmen_ersatz_aktienzahl():
     assert pe["2022-02"] == pytest.approx(100 * 2e9 / 12e9, abs=1e-3)  # neuer Wert erst ab Maerz bekannt
     assert pe["2022-03"] == pytest.approx(100 * 4e9 / 12e9, abs=1e-3)
     assert m["_mcap_shares"] is None and m["_shares_any"] is None     # SEC-Aktienzahl bewusst nicht genutzt
+
+
+def test_firmen_fcf_ohne_investitionen_leer():
+    import firmen
+    f = {k: firmen._annual(_facts(), c, instant=False) for k, c in firmen.DUR.items()}
+    f = {k: {"end": [str(x.date()) for x in d.index], "val": d["val"].tolist(), "filed": [str(x.date()) for x in d["filed"]],
+             "val0": d["val0"].tolist(), "filed0": [str(x.date()) for x in d["filed0"]]} for k, d in f.items()}
+    f["ocf"] = {"end": ["2020-12-31", "2021-12-31"], "val": [20e9, 25e9], "filed": ["2021-02-15", "2022-02-15"],
+                "val0": [20e9, 25e9], "filed0": ["2021-02-15", "2022-02-15"]}
+    f["capex"] = {"end": ["2020-12-31"], "val": [5e9], "filed": ["2021-02-15"], "val0": [5e9], "filed0": ["2021-02-15"]}
+    m = firmen.compute(f, pd.Series(100.0, index=pd.date_range("2021-01-01", "2022-06-01", freq="MS")), pd.Series(dtype=float))
+    assert m["fcf"]["d"] == ["2020-12-31"] and m["fcf"]["v"] == [15.0]    # 2021 ohne Investitionen -> kein FCF statt 25
+
+
+def test_firmen_richtiger_sec_posten():
+    import firmen
+
+    def fy(*rows):  # (Ende, Wert) -> Tabelle wie _annual
+        d = pd.DataFrame([(pd.Timestamp(e), v, pd.Timestamp("2026-02-15"), v, pd.Timestamp("2026-02-15")) for e, v in rows],
+                         columns=["end", "val", "filed", "val0", "filed0"]).set_index("end")
+        return d
+    leer = fy()
+    # Bank ohne Umsatz-Summe: Zinsueberschuss + uebrige Ertraege, nicht nur Gebuehren
+    rev = firmen._prefer(leer, leer, firmen._combine(fy(("2025-12-31", 6.9)), fy(("2025-12-31", 2.7))), fy(("2025-12-31", 1.7)))
+    assert rev["val"].tolist() == [pytest.approx(9.6)]
+    # Sachanlagen + separat gemeldete Bauinvestitionen; nur einer vorhanden -> dieser
+    cx = firmen._add_opt(fy(("2024-12-31", 3.0), ("2025-12-31", 3.5)), fy(("2025-12-31", 8.5)))
+    assert cx["val"].tolist() == [3.0, pytest.approx(12.0)]
+    # Eigenkapital inkl. Anteil Dritter minus Anteil Dritter
+    eq = firmen._prefer(leer, firmen._combine(fy(("2025-12-31", 126.5)), fy(("2025-12-31", 16.0)), -1))
+    assert eq["val"].tolist() == [pytest.approx(110.5)]
