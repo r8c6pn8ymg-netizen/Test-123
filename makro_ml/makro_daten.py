@@ -172,6 +172,13 @@ COMMODITIES = [
     ("FOOD", "Nahrungsmittel-Index", "PFOODINDEXM", "NZD", "#199e70", True),
     ("ALL", "Rohstoff-Gesamtindex", "PALLFNFINDEXM", "alle", "#3987e5", False),
 ]
+# Preiseinheit je Rohstoff (IWF-Rohstoffpreise ueber FRED, Gold Yahoo GC=F) - fuer die Anzeige im Fadenkreuz
+COMMODITY_UNITS = {
+    "OIL_BRENT": "$/Barrel", "OIL_WTI": "$/Barrel", "GAS_US": "$/MMBtu", "GAS_EU": "$/MMBtu", "COAL_AU": "$/Tonne",
+    "IRON": "$/Tonne", "COPPER": "$/Tonne", "ALU": "$/Tonne", "GOLD": "$/Feinunze", "WHEAT": "$/Tonne", "SOY": "$/Tonne",
+    "CORN": "$/Tonne", "BEEF": "US-Cent/Pfund", "LAMB": "US-Cent/Pfund", "WOOL": "US-Cent/kg", "LOGS": "$/Kubikmeter",
+    "FOOD": "Indexpunkte (2016 = 100)", "ALL": "Indexpunkte (2016 = 100)",
+}
 OECD_CC = {"USD": "USA", "EUR": "EA", "JPY": "JPN", "GBP": "GBR", "CHF": "CHE", "CAD": "CAN", "AUD": "AUS", "NZD": "NZL", "DEU": "DEU"}
 BIS_TC = {"USD": "US", "EUR": "XM", "JPY": "JP", "GBP": "GB", "CHF": "CH", "CAD": "CA", "AUD": "AU", "NZD": "NZ", "DEU": "DE"}
 
@@ -456,7 +463,8 @@ def main(refresh: bool = True) -> dict:
            "countries": [{"id": c, "label": lab} for c, lab, _, _ in COUNTRIES],
            "charts": {k: dict(CHARTS[k], series={cid: pack(s) for cid, s in data[k].items()}) for k in ORDER},
            "ratings": {"asof": RATINGS_ASOF, "rows": RATINGS},
-           "commodities": [{"id": c, "label": lab, "rel": rel, "color": col, "on": on} for c, lab, _, rel, col, on in COMMODITIES],
+           "commodities": [{"id": c, "label": lab, "rel": rel, "color": col, "on": on, "unit": COMMODITY_UNITS[c]}
+                           for c, lab, _, rel, col, on in COMMODITIES],
            "missing": missing}
     OUT.mkdir(exist_ok=True)
     (OUT / "makro.json").write_text(ds.to_json(out), encoding="utf-8")

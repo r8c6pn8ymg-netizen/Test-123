@@ -1995,7 +1995,11 @@ window.renderMakrodaten = async function () {
       const ok = i >= 0 && tm - s.t[i] < 100 * 864e5 && s.v[i] != null;   // hoechstens ein Quartal alt
       const nm = l.lab ? esc(l.lab) : esc(label(l.cid)) + (l.t ? ' ' + esc(tenLab(c.key, l.cid, l.t)) : '');
       const col = l.col || COLOR[l.cid];
-      if (ok && vv[i] != null) rows += `<div class="r"><span><span style="color:${col}">&#9679;</span> ${nm}</span><b>${nf(vv[i])}${UNIT(c.key)}</b></div>`;
+      // Rohstoffe: zusaetzlich der tatsaechliche Preis (Monatsdurchschnitt) mit Einheit
+      const ls = c.key === 'cmd' && l.cid && CMDM[l.cid] && CMDM[l.cid].unit ? c.ser[l.cid + '_lvl'] : null;
+      const li = ls ? ls.t.indexOf(s.t[i]) : -1, pv = li >= 0 ? ls.v[li] : null;
+      const px = pv != null ? `<span class="dim" style="font-weight:400"> · ${nf(pv, Math.abs(pv) >= 100 ? 0 : 2)} ${esc(CMDM[l.cid].unit)}</span>` : '';
+      if (ok && vv[i] != null) rows += `<div class="r"><span><span style="color:${col}">&#9679;</span> ${nm}</span><b>${nf(vv[i])}${UNIT(c.key)}${px}</b></div>`;
       if (ok && vv[i] != null) { const y = Math.max(T, Math.min(H - B, c.Y(vv[i]))); dots += `<circle cx="${c.X(s.t[i]).toFixed(1)}" cy="${y.toFixed(1)}" r="3.2" fill="${col}" stroke="${C('bg')}" stroke-width="1.2"/>`; }
     }
     // Fadenkreuz: senkrecht (Datum) und waagerecht (Prozentwert an der Fingerposition, links und rechts an der Achse)
