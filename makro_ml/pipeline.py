@@ -549,6 +549,22 @@ def main(refresh: bool = True):
     except Exception as e:
         failed.append("Makrodaten")
         print(f"  ! Makrodaten fehlgeschlagen (makro.json ist NICHT aktualisiert): {e}", file=sys.stderr)
+    # Unternehmensbewertung (Mikro): Kennzahlen der S&P-500-Firmen aus SEC-Jahresberichten, nur Anzeige
+    try:
+        import firmen
+        if firmen.main(refresh):
+            raise RuntimeError("zu wenige Firmen geladen")
+    except Exception as e:
+        failed.append("Unternehmen")
+        print(f"  ! Unternehmen fehlgeschlagen (firmen_index.json ggf. NICHT aktualisiert): {e}", file=sys.stderr)
+    # Kurscharts je Firma (1 Minute bis 12 Monate), nur Anzeige
+    try:
+        import kurse
+        if kurse.main():
+            raise RuntimeError("zu wenige Firmen mit Kursen")
+    except Exception as e:
+        failed.append("Kurscharts")
+        print(f"  ! Kurscharts fehlgeschlagen (kurse_index.json ggf. NICHT aktualisiert): {e}", file=sys.stderr)
     print("Vergleich FRED vs. ALFRED (Ø DA aller Kandidaten | bestanden | Ø DA Schlusstest):")
     for c in comp:
         print(f"  {c['basis']:9s} FRED {c['da_fred']:5.1f} | {c['pass_fred']:3d} | {c['post_fred']}   "

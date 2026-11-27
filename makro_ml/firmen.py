@@ -1,0 +1,462 @@
+"""Reiter "Unternehmensbewertung (Mikro)": Kennzahlen aller S&P-500-Firmen aus den offiziellen SEC-Daten (XBRL).
+
+Quellen:
+  * S&P-500-Liste mit Branche und CIK: Wikipedia "List of S&P 500 companies"
+  * Geschaeftszahlen: SEC (data.sec.gov companyfacts), nur Jahresberichte (10-K), je Geschaeftsjahr der zuletzt
+    eingereichte Wert. Die SEC verlangt eine Kennung mit Kontaktadresse (SEC_UA).
+  * Kurse und Aktiensplits: Yahoo Finance (yfinance), Monatsschlusskurse (split-bereinigt, nicht dividenden-bereinigt)
+
+Gegen Fehler:
+  * Bewertungskennzahlen (KGV usw.) nutzen eine Jahreszahl erst ab dem Einreichungsdatum des Berichts (kein Blick in
+    die Zukunft).
+  * Aktienzahlen werden mit den Splits NACH dem Einreichungsdatum auf die heutige Aktienzahl umgerechnet, damit
+    Kurs und Aktienzahl zusammenpassen.
+  * Fehlt eine Kennzahl (z. B. Bruttomarge bei Banken), bleibt sie leer statt geschaetzt.
+
+Ausgabe: output/firmen_index.json und output/firmen/<Buchstabe>.json
+Aufruf aus makro_ml/:  python3 firmen.py [--cache]    (--cache: SEC-Daten nur neu laden, wenn aelter als 6 Tage)
+"""
+from __future__ import annotations
+
+import io
+import json
+import sys
+import time
+import urllib.request
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+import data_sources as ds
+
+OUT = Path(__file__).parent / "output"
+SEC_DIR = ds.CACHE / "sec"
+SEC_UA = "makro-ml-cockpit dominikm2002@icloud.com"
+SP500_URL = "https://en.wikipedia.org/wiki/List_of_S%26P_500_companies"
+SEC_MAX_AGE_DAYS = 6
+CACHE_VERSION = 3  # Zwischenspeicher-Format (2 = mit Erstveroeffentlichung, 3 = + Basis-Aktienzahl)
+
+# Kennzahl-Bausteine: Name -> XBRL-Konzepte in Reihenfolge der Bevorzugung (je Geschaeftsjahr der erste vorhandene)
+DUR = {  # Zeitraum-Groessen (Geschaeftsjahr)
+    "rev": ["Revenues", "RevenueFromContractWithCustomerExcludingAssessedTax", "RevenueFromContractWithCustomerIncludingAssessedTax",
+            "SalesRevenueNet", "SalesRevenueGoodsNet", "SalesRevenueServicesNet", "RevenuesNetOfInterestExpense"],
+    "cogs": ["CostOfRevenue", "CostOfGoodsAndServicesSold", "CostOfGoodsSold", "CostOfServices"],
+    "gross": ["GrossProfit"],
+    "ebit": ["OperatingIncomeLoss"],
+    "ni": ["NetIncomeLoss", "NetIncomeLossAvailableToCommonStockholdersBasic", "ProfitLoss"],
+    "eps": ["EarningsPerShareDiluted", "EarningsPerShareBasicAndDiluted", "EarningsPerShareBasic"],
+    "ocf": ["NetCashProvidedByUsedInOperatingActivities", "NetCashProvidedByUsedInOperatingActivitiesContinuingOperations"],
+    "capex": ["PaymentsToAcquirePropertyPlantAndEquipment", "PaymentsToAcquireProductiveAssets"],
+    "div": ["PaymentsOfDividends", "PaymentsOfDividendsCommonStock"],
+    "shares": ["WeightedAverageNumberOfDilutedSharesOutstanding", "WeightedAverageNumberOfShareOutstandingBasicAndDiluted",
+               "WeightedAverageNumberOfSharesOutstandingBasic"],
+}
+INST = {  # Stichtags-Groessen (Bilanz am Geschaeftsjahresende)
+    "equity": ["StockholdersEquity", "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest"],
+    "assets": ["Assets"],
+    "ca": ["AssetsCurrent"],
+    "cl": ["LiabilitiesCurrent"],
+    "ltd": ["LongTermDebt"],
+    "ltd_nc": ["LongTermDebtNoncurrent"],
+    "ltd_c": ["LongTermDebtCurrent", "DebtCurrent"],
+    "std": ["ShortTermBorrowings", "CommercialPaper"],
+    "cash": ["CashAndCashEquivalentsAtCarryingValue", "CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents"],
+}
+
+# Angezeigte Kennzahlen: id, Titel, Einheit, Art (jahr = je Geschaeftsjahr, monat = Bewertung mit Monatskurs), Erklaerung
+METRICS = [
+    ("rev", "Umsatz", "Mrd. $", "jahr",
+     "Der Umsatz ist alles, was das Unternehmen im Geschäftsjahr mit seinen Produkten und Leistungen eingenommen hat. "
+     "Berechnung: Umsatzerlöse laut Jahresbericht (10-K). Beispiel: 400 Mrd. $ heißt, Kunden haben in dem Jahr Waren und "
+     "Dienste für 400 Mrd. $ gekauft. Wichtig ist der Trend: stetig wachsender Umsatz zeigt eine wachsende Nachfrage."),
+    ("rev_g", "Umsatzwachstum", "%", "jahr",
+     "Wie stark der Umsatz gegenüber dem Vorjahr gewachsen ist. Berechnung: Umsatz ÷ Umsatz Vorjahr − 1. Beispiel: von 100 "
+     "auf 110 Mrd. $ = +10 %. Hohes, stabiles Wachstum rechtfertigt meist eine höhere Bewertung."),
+    ("gm", "Bruttomarge", "%", "jahr",
+     "Anteil des Umsatzes, der nach den direkten Herstellkosten übrig bleibt. Berechnung: (Umsatz − Herstellkosten) ÷ Umsatz. "
+     "Beispiel: 45 % heißt, von 100 $ Umsatz bleiben 45 $ für Forschung, Vertrieb, Verwaltung und Gewinn. Hohe Bruttomargen "
+     "deuten auf Preissetzungsmacht hin (z. B. Software). Bei Banken und Versicherungen nicht sinnvoll, dann leer."),
+    ("om", "Operative Marge", "%", "jahr",
+     "Anteil des Umsatzes, der als Gewinn aus dem laufenden Geschäft übrig bleibt (vor Zinsen und Steuern). Berechnung: "
+     "operatives Ergebnis ÷ Umsatz. Beispiel: 30 % heißt, 30 $ von 100 $ Umsatz sind operativer Gewinn. Steigende Marge = "
+     "das Geschäft wird effizienter."),
+    ("nm", "Nettomarge", "%", "jahr",
+     "Anteil des Umsatzes, der am Ende als Gewinn bleibt (nach Zinsen und Steuern). Berechnung: Nettogewinn ÷ Umsatz. "
+     "Beispiel: 25 % heißt, von 100 $ Umsatz bleiben 25 $ Gewinn für die Aktionäre."),
+    ("ni", "Nettogewinn", "Mrd. $", "jahr",
+     "Der Gewinn nach allen Kosten, Zinsen und Steuern im Geschäftsjahr. Berechnung: Jahresüberschuss laut 10-K. "
+     "Negative Werte sind Verluste."),
+    ("eps", "Gewinn je Aktie (EPS)", "$", "jahr",
+     "Nettogewinn geteilt durch die Zahl der Aktien (verwässert, also inklusive möglicher Aktien aus Optionen). Hier auf die "
+     "heutige Aktienzahl umgerechnet (split-bereinigt), damit alte Jahre vergleichbar sind. Beispiel: EPS 6 $ und Kurs 180 $ "
+     "ergibt ein KGV von 30."),
+    ("fcf", "Free Cashflow", "Mrd. $", "jahr",
+     "Das Geld, das nach den Investitionen in Anlagen übrig bleibt und für Dividenden, Aktienrückkäufe oder Schuldenabbau "
+     "frei ist. Berechnung: operativer Cashflow − Investitionen in Sachanlagen (Capex). Aussagekräftiger als der Gewinn, "
+     "weil Buchhaltungseffekte herausfallen."),
+    ("fcf_m", "Free-Cashflow-Marge", "%", "jahr",
+     "Anteil des Umsatzes, der als freies Geld übrig bleibt. Berechnung: Free Cashflow ÷ Umsatz. Beispiel: 20 % heißt, "
+     "aus 100 $ Umsatz bleiben 20 $ frei verfügbar."),
+    ("roe", "Eigenkapitalrendite (ROE)", "%", "jahr",
+     "Wie viel Gewinn das Unternehmen auf das Geld der Aktionäre erwirtschaftet. Berechnung: Nettogewinn ÷ Eigenkapital "
+     "(Jahresende). Beispiel: 20 % = 20 $ Gewinn auf 100 $ Eigenkapital. Vorsicht: Durch Aktienrückkäufe kann das "
+     "Eigenkapital sehr klein oder negativ werden, dann ist der Wert verzerrt bzw. leer."),
+    ("roa", "Gesamtkapitalrendite (ROA)", "%", "jahr",
+     "Gewinn im Verhältnis zu allem, was dem Unternehmen gehört (Bilanzsumme). Berechnung: Nettogewinn ÷ Bilanzsumme. "
+     "Robuster als die ROE, weil Schulden die Zahl nicht aufblähen. Banken haben typisch nur 1 %."),
+    ("de", "Verschuldungsgrad", "x", "jahr",
+     "Schulden im Verhältnis zum Eigenkapital. Berechnung: Finanzschulden (lang- und kurzfristig) ÷ Eigenkapital. Beispiel: "
+     "1,5 heißt, auf 1 $ Eigenkapital kommen 1,50 $ Schulden. Bei negativem Eigenkapital leer."),
+    ("cr", "Liquidität (Current Ratio)", "x", "jahr",
+     "Ob kurzfristige Schulden durch kurzfristige Mittel gedeckt sind. Berechnung: Umlaufvermögen ÷ kurzfristige "
+     "Verbindlichkeiten. Über 1 = gedeckt. Bei Banken nicht ausgewiesen, dann leer."),
+    ("shares", "Aktienanzahl (verwässert)", "Mrd.", "jahr",
+     "Durchschnittliche Zahl der Aktien im Jahr, auf heutige Splits umgerechnet. Sinkt die Zahl, kauft das Unternehmen "
+     "eigene Aktien zurück – jeder Aktionär besitzt dann einen größeren Anteil."),
+    ("payout", "Ausschüttungsquote", "%", "jahr",
+     "Welcher Teil des Gewinns als Dividende ausgezahlt wird. Berechnung: gezahlte Dividenden ÷ Nettogewinn. Beispiel: 40 % "
+     "heißt, 40 $ von 100 $ Gewinn gehen als Dividende an die Aktionäre. Über 100 % = Dividende größer als der Gewinn."),
+    ("pe", "KGV (Kurs-Gewinn-Verhältnis)", "x", "monat",
+     "Wie viele Jahresgewinne der Aktienkurs kostet. Berechnung: Börsenwert ÷ Nettogewinn des zuletzt veröffentlichten "
+     "Geschäftsjahres (Börsenwert = Kurs × Aktienanzahl). Beispiel: KGV 25 = Anleger zahlen das 25-Fache des Jahresgewinns. "
+     "Im Vergleich zur eigenen Bandbreite: oben = historisch teuer, unten = historisch günstig. Bei Verlust leer."),
+    ("ps", "KUV (Kurs-Umsatz-Verhältnis)", "x", "monat",
+     "Börsenwert im Verhältnis zum Jahresumsatz. Berechnung: Börsenwert ÷ Umsatz des letzten Geschäftsjahres. Nützlich, wenn "
+     "der Gewinn schwankt oder negativ ist."),
+    ("fcf_y", "Free-Cashflow-Rendite", "%", "monat",
+     "Wie viel freies Geld das Unternehmen im Verhältnis zu seinem Börsenwert erwirtschaftet – wie eine Verzinsung. "
+     "Berechnung: Free Cashflow ÷ Börsenwert. Beispiel: 4 % heißt, für 100 $ Börsenwert fallen 4 $ freies Geld im Jahr an. "
+     "Höher = günstiger bewertet."),
+    ("pb", "KBV (Kurs-Buchwert-Verhältnis)", "x", "monat",
+     "Börsenwert im Verhältnis zum Eigenkapital laut Bilanz. Berechnung: Börsenwert ÷ Eigenkapital. Wichtig vor allem bei "
+     "Banken und Versicherungen. Bei negativem Eigenkapital leer."),
+    ("dy", "Dividendenrendite", "%", "monat",
+     "Gezahlte Dividenden im Verhältnis zum Börsenwert. Berechnung: Dividenden des letzten Geschäftsjahres ÷ Börsenwert. "
+     "Beispiel: 2 % = 2 $ Dividende je 100 $ angelegtem Geld pro Jahr."),
+]
+
+
+# ------------------------------------------------------------------ Abruf
+def _get(url: str, ua: str, timeout: int = 60) -> bytes:
+    req = urllib.request.Request(url, headers={"User-Agent": ua, "Accept-Encoding": "identity"})
+    for i in range(4):
+        try:
+            return urllib.request.urlopen(req, timeout=timeout).read()
+        except Exception:
+            if i == 3:
+                raise
+            time.sleep(2 * (i + 1))
+    raise RuntimeError(url)
+
+
+def sp500(refresh: bool) -> pd.DataFrame:
+    path = ds.CACHE / "sp500_wiki.html"
+    if refresh or not path.exists() or time.time() - path.stat().st_mtime > 86400:
+        try:
+            path.write_bytes(_get(SP500_URL, "Mozilla/5.0 (compatible; makro-ml-cockpit)"))
+        except Exception:
+            if not path.exists():
+                raise
+    t = pd.read_html(io.StringIO(path.read_text(encoding="utf-8")), attrs={"id": "constituents"})[0]
+    t = t.rename(columns={"Symbol": "ticker", "Security": "name", "GICS Sector": "sector", "GICS Sub-Industry": "industry"})
+    t["cik"] = t["CIK"].astype(int)
+    return t[["ticker", "name", "sector", "industry", "cik"]]
+
+
+def _annual(facts: dict, concepts: list[str], instant: bool, fy_ends: set | None = None) -> pd.DataFrame:
+    """Je Geschaeftsjahresende (end) ein Wert aus 10-K, Dauer ~1 Jahr (bzw. Stichtag); Konzepte nach Bevorzugung.
+    Spalten: val/filed = zuletzt eingereichter (ggf. korrigierter) Wert, val0/filed0 = Wert der ERSTVEROEFFENTLICHUNG
+    (fuer die Bewertung ueber die Zeit: nur das, was Anleger damals wissen konnten)."""
+    rows = {}
+    g = facts.get("us-gaap", {})
+    for prio, c in enumerate(concepts):
+        if c not in g:
+            continue
+        for unit, vals in g[c]["units"].items():
+            if unit not in ("USD", "USD/shares", "shares"):
+                continue
+            for x in vals:
+                if not str(x.get("form", "")).startswith("10-K"):
+                    continue
+                end = x.get("end")
+                if instant:
+                    if fy_ends is not None and end not in fy_ends:
+                        continue
+                else:
+                    if not x.get("start"):
+                        continue
+                    days = (pd.Timestamp(end) - pd.Timestamp(x["start"])).days
+                    if not 340 <= days <= 380:
+                        continue
+                fl, val = x["filed"], float(x["val"])
+                cur = rows.get(end)
+                if cur is None or prio < cur["p"]:  # bevorzugtes Konzept ersetzt schlechteres
+                    rows[end] = {"p": prio, "filed": fl, "val": val, "filed0": fl, "val0": val}
+                elif prio == cur["p"]:
+                    if fl > cur["filed"]:
+                        cur["filed"], cur["val"] = fl, val
+                    if fl < cur["filed0"]:
+                        cur["filed0"], cur["val0"] = fl, val
+    if not rows:
+        return pd.DataFrame(columns=["val", "filed", "val0", "filed0"])
+    d = pd.DataFrame([(k, v["val"], v["filed"], v["val0"], v["filed0"]) for k, v in rows.items()],
+                     columns=["end", "val", "filed", "val0", "filed0"]).set_index("end").sort_index()
+    d.index = pd.to_datetime(d.index)
+    d["filed"] = pd.to_datetime(d["filed"])
+    d["filed0"] = pd.to_datetime(d["filed0"])
+    return d
+
+
+# Neue Holding mit neuer SEC-Nummer: die Jahresberichte davor stehen unter der alten Nummer (wird zusammengefuehrt)
+# Firmen, deren Aktienzahl/EPS sich auf eine andere Aktiengattung bezieht als der Kurs -> keine Bewertung (KGV usw.)
+NO_VALUATION = {"BRK.B": "Aktienzahl und EPS beziehen sich auf die A-Aktie, der Kurs auf die B-Aktie"}
+PREDECESSOR = {2115436: 34088}  # ExxonMobil Holdings Corp (2026) <- Exxon Mobil Corp
+
+
+def _facts(cik: int) -> dict:
+    facts = json.loads(_get(f"https://data.sec.gov/api/xbrl/companyfacts/CIK{cik:010d}.json", SEC_UA))["facts"]
+    if cik in PREDECESSOR:
+        old = json.loads(_get(f"https://data.sec.gov/api/xbrl/companyfacts/CIK{PREDECESSOR[cik]:010d}.json", SEC_UA))["facts"]
+        g = facts.setdefault("us-gaap", {})
+        for c, v in old.get("us-gaap", {}).items():
+            tgt = g.setdefault(c, {"units": {}})["units"]
+            for unit, vals in v["units"].items():
+                tgt.setdefault(unit, []).extend(vals)
+    return facts
+
+
+def fundamentals(cik: int, refresh: bool) -> dict | None:
+    """Jahreszahlen einer Firma (aus dem SEC-Zwischenspeicher, sonst neu von der SEC)."""
+    SEC_DIR.mkdir(parents=True, exist_ok=True)
+    path = SEC_DIR / f"{cik}.json"
+    if path.exists() and time.time() - path.stat().st_mtime < SEC_MAX_AGE_DAYS * 86400 and not refresh:
+        cached = json.loads(path.read_text())
+        if cached.get("_v") == CACHE_VERSION:
+            return cached
+    try:
+        facts = _facts(cik)
+    except Exception:
+        return json.loads(path.read_text()) if path.exists() else None
+    out = {}
+    for k, cs in DUR.items():
+        d = _annual(facts, cs, instant=False)
+        out[k] = d
+    fy_ends = set(str(x.date()) for k in ("rev", "ni") for x in out[k].index)
+    for k, cs in INST.items():
+        out[k] = _annual(facts, cs, instant=True, fy_ends=fy_ends)
+    ser = {k: {"end": [str(x.date()) for x in d.index], "val": d["val"].tolist(), "filed": [str(x.date()) for x in d["filed"]],
+               "val0": d["val0"].tolist(), "filed0": [str(x.date()) for x in d["filed0"]]} for k, d in out.items()}
+    ser["_v"] = CACHE_VERSION
+    path.write_text(json.dumps(ser))
+    time.sleep(0.15)  # SEC: hoechstens 10 Abfragen je Sekunde
+    return ser
+
+
+def prices(tickers: list[str]) -> tuple[pd.DataFrame, pd.DataFrame, pd.Series, pd.Series]:
+    """Monatsschlusskurse (split-bereinigt), Splits je Tag, letzter Tageskurs und dessen Datum."""
+    import yfinance as yf
+    yt = [t.replace(".", "-") for t in tickers]
+    m = yf.download(yt, period="max", interval="1mo", auto_adjust=False, actions=True, progress=False, threads=True, group_by="column")
+    close = m["Close"].copy()
+    splits = m["Stock Splits"].copy() if "Stock Splits" in m else pd.DataFrame(index=close.index, columns=close.columns)
+    dly = yf.download(yt, period="10d", interval="1d", auto_adjust=False, progress=False, threads=True, group_by="column")["Close"]
+    last = dly.ffill().iloc[-1]
+    last_d = dly.apply(lambda c: c.last_valid_index())
+    for f in (close, splits):
+        f.columns = [c.replace("-", ".") for c in f.columns]
+        f.index = pd.DatetimeIndex(f.index).tz_localize(None) if getattr(f.index, "tz", None) else pd.DatetimeIndex(f.index)
+    last.index = [c.replace("-", ".") for c in last.index]
+    last_d.index = [c.replace("-", ".") for c in last_d.index]
+    return close, splits, last, last_d
+
+
+# ------------------------------------------------------------------ Kennzahlen
+def _s(f: dict, k: str) -> pd.DataFrame:
+    x = f.get(k) or {"end": [], "val": [], "filed": [], "val0": [], "filed0": []}
+    d = pd.DataFrame({"val": x["val"], "filed": pd.to_datetime(x["filed"]), "val0": x.get("val0", x["val"]),
+                      "filed0": pd.to_datetime(x.get("filed0", x["filed"]))}, index=pd.to_datetime(x["end"]))
+    return d[~d.index.duplicated(keep="last")].sort_index()
+
+
+def split_factor(splits: pd.Series, after: pd.Timestamp) -> float:
+    """Produkt der Splits NACH einem Datum (z. B. 4:1 -> 4). Aktienzahl x Faktor = heutige Aktienbasis."""
+    if splits is None or not len(splits):
+        return 1.0
+    s = splits[(splits.index > after) & (splits > 0)]
+    return float(np.prod(s.values)) if len(s) else 1.0
+
+
+def checked_shares(shares: pd.Series, ni: pd.Series, eps: pd.Series) -> pd.Series:
+    """Aktienzahl gegen Nettogewinn / EPS pruefen: fehlt sie oder weicht sie um mehr als Faktor 2 ab
+    (z. B. falsche Einheit in der SEC-Meldung), wird Nettogewinn / EPS verwendet."""
+    implied = (ni / eps.where(eps.abs() >= 0.01)).where(lambda x: x > 0)
+    ratio = shares / implied
+    bad = shares.isna() | (shares <= 0) | ((ratio < 0.5) | (ratio > 2)).fillna(False)
+    return shares.where(~bad, implied)
+
+
+def compute(f: dict, close: pd.Series, splits: pd.Series) -> dict:
+    v = {k: _s(f, k) for k in list(DUR) + list(INST)}
+    ends = sorted(set(v["rev"].index) | set(v["ni"].index))
+    if not ends:
+        return {}
+    idx = pd.DatetimeIndex(ends)
+    col = lambda k: v[k]["val"].reindex(idx)  # noqa: E731
+    filed = pd.concat([v[k]["filed"].reindex(idx) for k in ("rev", "ni")], axis=1).max(axis=1)
+    rev, ni, ebit, ocf = col("rev"), col("ni"), col("ebit"), col("ocf")
+    gross = col("gross").fillna(rev - col("cogs"))
+    capex = col("capex")
+    fcf = ocf - capex.fillna(0) if ocf.notna().any() else ocf
+    eq, assets, ca, cl = col("equity"), col("assets"), col("ca"), col("cl")
+    debt = col("ltd").fillna(col("ltd_nc").fillna(0) + col("ltd_c").fillna(0)).add(col("std").fillna(0), fill_value=0)
+    debt[(col("ltd").isna()) & (col("ltd_nc").isna()) & (col("ltd_c").isna()) & (col("std").isna())] = np.nan
+    # Split-Umrechnung je Geschaeftsjahr: Splits nach dem Einreichungsdatum
+    fac = pd.Series([split_factor(splits, fd if pd.notna(fd) else e) for e, fd in zip(idx, filed)], index=idx)
+    shares = checked_shares(col("shares"), ni, col("eps")) * fac
+    eps = col("eps") / fac
+    div = col("div").abs()
+    pos = lambda s: s.where(s > 0)  # noqa: E731
+    yearly = {
+        "rev": rev / 1e9, "rev_g": rev.pct_change(fill_method=None) * 100, "gm": gross / pos(rev) * 100, "om": ebit / pos(rev) * 100,
+        "nm": ni / pos(rev) * 100, "ni": ni / 1e9, "eps": eps, "fcf": fcf / 1e9, "fcf_m": fcf / pos(rev) * 100,
+        "roe": ni / pos(eq) * 100, "roa": ni / pos(assets) * 100, "de": debt / pos(eq), "cr": ca / pos(cl),
+        "shares": shares / 1e9, "payout": div / pos(ni) * 100,
+    }
+    # Umsatzwachstum nur zwischen aufeinanderfolgenden Geschaeftsjahren (~1 Jahr Abstand)
+    gap = pd.Series(idx, index=idx).diff().dt.days
+    yearly["rev_g"] = yearly["rev_g"].where(gap.between(330, 400))
+    # Bewertung je Monat: Werte der ERSTVEROEFFENTLICHUNG, gueltig ab deren Einreichungsdatum (kein Blick in die Zukunft)
+    monthly = {}
+    c = close.dropna()
+    col0 = lambda k: v[k]["val0"].reindex(idx)  # noqa: E731
+    filed0 = pd.concat([v[k]["filed0"].reindex(idx) for k in ("rev", "ni")], axis=1).min(axis=1)
+    if len(c) and filed0.notna().any():
+        fac0 = pd.Series([split_factor(splits, fd if pd.notna(fd) else e) for e, fd in zip(idx, filed0)], index=idx)
+        ocf0, capex0 = col0("ocf"), col0("capex")
+        fcf0 = ocf0 - capex0.fillna(0)
+        base = pd.DataFrame({"ni": col0("ni"), "rev": col0("rev"), "fcf": fcf0, "eq": col0("equity"), "div": col0("div").abs(),
+                             "shares": checked_shares(col0("shares"), col0("ni"), col0("eps")) * fac0, "filed": filed0}).dropna(subset=["filed"])
+        base = base.sort_values("filed")
+        m_idx = c.index
+        pos_ = base["filed"].searchsorted(m_idx + pd.offsets.MonthEnd(0), side="right") - 1
+        rows = [base.iloc[p] if p >= 0 else None for p in pos_]
+        ok = [r is not None for r in rows]
+        if any(ok):
+            mi = m_idx[ok]
+            r = pd.DataFrame([x for x in rows if x is not None], index=mi)
+            # Aktienzahl der Jahresmeldung, umgerechnet auf heutige Splits -> mit split-bereinigtem Kurs multiplizierbar
+            mcap = c.reindex(mi) * r["shares"]
+            monthly = {
+                "pe": mcap / pos(r["ni"]), "ps": mcap / pos(r["rev"]), "fcf_y": r["fcf"] / mcap * 100,
+                "pb": mcap / pos(r["eq"]), "dy": r["div"] / mcap * 100,
+            }
+            monthly["dy"] = monthly["dy"].where(r["div"].notna())
+    out = {}
+    for k, s in yearly.items():
+        s = s.replace([np.inf, -np.inf], np.nan).dropna()
+        out[k] = {"d": [str(x.date()) for x in s.index], "v": [round(float(x), 4) for x in s.values]}
+    for k, s in monthly.items():
+        s = s.replace([np.inf, -np.inf], np.nan).dropna()
+        out[k] = {"d": [str(x.date())[:7] for x in s.index], "v": [round(float(x), 4) for x in s.values]}
+    # aktuelle Bewertung mit dem heutigen Kurs
+    # heutige Bewertung nur mit der Aktienzahl des letzten Geschaeftsjahres (sonst veraltet)
+    last_shares = shares.dropna()
+    out["_mcap_shares"] = float(last_shares.iloc[-1]) if len(last_shares) and last_shares.index[-1] == idx[-1] else None
+    out["_last"] = {k: (float(s.dropna().iloc[-1]) if s.dropna().size else None) for k, s in
+                    (("ni", ni), ("rev", rev), ("fcf", fcf), ("eq", eq), ("div", div))}
+    out["_fy"] = str(idx[-1].date())
+    return out
+
+
+def _sig(x, n: int = 4):
+    """Auf n signifikante Stellen runden (Anzeige braucht nicht mehr; spart Platz)."""
+    return None if x is None or not np.isfinite(x) else float(f"{x:.{n}g}")
+
+
+def pack(m: dict, kinds: dict) -> dict:
+    """Ausgabeformat: Jahresreihen mit Datum je Wert (d, v); Monatsreihen kompakt als Startmonat m0 und
+    lueckenlose Werteliste v (fehlende Monate = null)."""
+    out = {}
+    for k, s in m.items():
+        if not s["d"]:
+            continue
+        if kinds.get(k) == "monat":
+            per = pd.PeriodIndex(s["d"], freq="M")
+            full = pd.period_range(per[0], per[-1], freq="M")
+            vals = pd.Series(s["v"], index=per)
+            vals = vals[~vals.index.duplicated(keep="last")].reindex(full)
+            out[k] = {"m0": str(full[0]), "v": [None if pd.isna(x) else _sig(x) for x in vals]}
+        else:
+            out[k] = {"d": s["d"], "v": [_sig(x) for x in s["v"]]}
+    return out
+
+
+def main(refresh: bool = True) -> int:
+    t0 = time.time()
+    sp = sp500(refresh)
+    close, splits, last, last_d = prices(sp["ticker"].tolist())
+    index, chunks, failed = [], {}, []
+    KINDS = {k: kind for k, _t, _u, kind, _e in METRICS}
+    for i, r in enumerate(sp.itertuples()):
+        try:
+            f = fundamentals(r.cik, refresh=False)  # Zwischenspeicher bis 6 Tage, danach neu (s. fundamentals)
+            if f is None:
+                raise ValueError("keine SEC-Daten")
+            cs = close[r.ticker] if r.ticker in close else pd.Series(dtype=float)
+            sps = splits[r.ticker].fillna(0) if r.ticker in splits else pd.Series(dtype=float)
+            sps = sps[sps > 0]
+            m = compute(f, cs, sps)
+            if r.ticker in NO_VALUATION:
+                for k in ("pe", "ps", "fcf_y", "pb", "dy", "eps", "shares"):
+                    m.pop(k, None)
+                m["_mcap_shares"] = None
+            if not m:
+                raise ValueError("keine Jahreszahlen")
+            px = float(last.get(r.ticker)) if pd.notna(last.get(r.ticker)) else None
+            sh = m.pop("_mcap_shares")
+            lastv = m.pop("_last")
+            fy = m.pop("_fy")
+            mcap = px * sh if px and sh else None
+            now = {}
+            if mcap:
+                now = {"pe": mcap / lastv["ni"] if lastv["ni"] and lastv["ni"] > 0 else None,
+                       "ps": mcap / lastv["rev"] if lastv["rev"] and lastv["rev"] > 0 else None,
+                       "fcf_y": lastv["fcf"] / mcap * 100 if lastv["fcf"] is not None else None,
+                       "pb": mcap / lastv["eq"] if lastv["eq"] and lastv["eq"] > 0 else None,
+                       "dy": lastv["div"] / mcap * 100 if lastv["div"] is not None else None}
+            rec = {"t": r.ticker, "n": r.name, "s": r.sector, "i": r.industry, "px": _sig(px, 6) if px else None,
+                   "pxd": str(last_d.get(r.ticker).date()) if pd.notna(last_d.get(r.ticker)) else None,
+                   "mcap": _sig(mcap / 1e9) if mcap else None, "fy": fy, "now": {k: _sig(v) for k, v in now.items()},
+                   "hint": NO_VALUATION.get(r.ticker) or (None if now else "keine aktuelle Aktienzahl im letzten Jahresbericht – ohne Börsenwert und Bewertung"),
+                   "m": pack(m, KINDS)}
+            ch = r.ticker[0].upper()
+            chunks.setdefault(ch, []).append(rec)
+            index.append({"t": r.ticker, "n": r.name, "s": r.sector, "c": ch, "fy": fy, "mcap": rec["mcap"]})
+        except Exception as e:
+            failed.append(f"{r.ticker} ({type(e).__name__})")
+            # trotzdem in die Liste (Kurschart ist da); Kennzahlen folgen mit dem ersten Jahresbericht
+            px = float(last.get(r.ticker)) if pd.notna(last.get(r.ticker)) else None
+            rec = {"t": r.ticker, "n": r.name, "s": r.sector, "i": r.industry, "px": _sig(px, 6) if px else None,
+                   "pxd": str(last_d.get(r.ticker).date()) if pd.notna(last_d.get(r.ticker)) else None,
+                   "mcap": None, "fy": None, "now": {}, "m": {},
+                   "hint": "noch kein Jahresbericht (10-K) bei der SEC, z. B. weil neu abgespalten oder neu gelistet – "
+                           "Kennzahlen erscheinen automatisch mit dem ersten Jahresbericht"}
+            ch = r.ticker[0].upper()
+            chunks.setdefault(ch, []).append(rec)
+            index.append({"t": r.ticker, "n": r.name, "s": r.sector, "c": ch, "fy": None, "mcap": None})
+        if i % 50 == 0:
+            print(f"  {i}/{len(sp)} … {time.time() - t0:.0f} s", flush=True)
+    (OUT / "firmen").mkdir(parents=True, exist_ok=True)
+    for ch, recs in chunks.items():
+        (OUT / "firmen" / f"{ch}.json").write_text(ds.to_json({"firms": recs}), encoding="utf-8")
+    meta = {"generated": pd.Timestamp.now(tz="UTC").strftime("%Y-%m-%dT%H:%MZ"), "firms": index, "failed": failed,
+            "metrics": [{"id": k, "title": t, "unit": u, "kind": kind, "explain": e} for k, t, u, kind, e in METRICS],
+            "sources": "SEC (Jahresberichte 10-K, XBRL), Kurse Yahoo Finance, S&P-500-Liste Wikipedia"}
+    (OUT / "firmen_index.json").write_text(ds.to_json(meta), encoding="utf-8")
+    print(f"{len(index)} Firmen, {len(failed)} ohne Daten" + (f": {', '.join(failed)}" if failed else "") + f" · {time.time() - t0:.0f} s")
+    return 1 if len(index) - len(failed) < 450 else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(refresh="--cache" not in sys.argv))

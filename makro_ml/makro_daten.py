@@ -150,7 +150,7 @@ RATINGS = [
 ]
 
 # Reihenfolge der Grafiken im Cockpit
-ORDER = ["infl", "core", "rate", "real", "yld", "spread", "curve", "gdp", "unr", "ca", "cmd", "debt"]
+ORDER = ["infl", "core", "rate", "real", "yld", "spread", "curve", "gdp", "unr", "ca", "debt", "cmd"]
 # Rohstoffe: id, Name, FRED-ID (IWF), wichtig fuer, Farbe, standardmaessig an
 COMMODITIES = [
     ("OIL_BRENT", "Öl Brent", "POILBREUSDM", "CAD", "#d95926", True),

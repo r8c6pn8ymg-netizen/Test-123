@@ -8,7 +8,7 @@ const ROOT = __dirname + path.sep;
 (async () => {
   const b = await chromium.launch();
   let bad = 0;
-  for (const tab of ['alfred', 'fred', 'faktoren', 'termine', 'statistik', 'makrodaten']) {
+  for (const tab of ['alfred', 'fred', 'faktoren', 'termine', 'statistik', 'makrodaten', 'firmen']) {
     for (const [name, vp] of [['Desktop', { width: 1300, height: 900 }], ['Handy', { width: 390, height: 900 }]]) {
       const p = await b.newPage({ viewport: vp });
       const errs = [];
@@ -20,7 +20,7 @@ const ROOT = __dirname + path.sep;
         r.fulfill({ body: fs.readFileSync(file), contentType: f.endsWith('.json') ? 'application/json' : f.endsWith('.js') ? 'text/javascript' : 'text/html; charset=utf-8' });
       });
       await p.goto('http://cockpit.test/index.html#' + tab);
-      await p.waitForTimeout(tab === 'statistik' ? 4000 : 1500);
+      await p.waitForTimeout(tab === 'statistik' ? 4000 : tab === 'firmen' ? 2500 : 1500);
       const w = await p.evaluate(() => document.documentElement.scrollWidth);
       if (tab === 'statistik') {  // Inhalt muss da sein: Kennzahlen-Spalte, Histogramm, Backtest-Ergebnis
         const filled = await p.evaluate(() => ['#sSide', '#sChart', '#btOut', '#sTabBody'].every(s => (document.querySelector(s) || {}).innerHTML.length > 200));
@@ -29,6 +29,12 @@ const ROOT = __dirname + path.sep;
       if (tab === 'makrodaten') {  // jede Grafik mit mindestens einer Linie
         const [n, all] = await p.evaluate(() => { const b = [...document.querySelectorAll('#mdCharts .chartbox[data-md]')]; return [b.filter(x => x.querySelector('svg path[d^="M"]')).length, b.length]; });
         if (all < 11 || n < all) errs.push(`Makrodaten: nur ${n} von ${all} Grafiken mit Linien`);
+      }
+      if (tab === 'firmen') {  // gewaehlte Firma: mindestens 15 Kennzahl-Grafiken mit Linie
+        const [n, all] = await p.evaluate(() => { const b = [...document.querySelectorAll('#fiCharts .chartbox[data-fi]')]; return [b.filter(x => x.querySelector('svg path[d^="M"]')).length, b.length]; });
+        if (all < 15 || n < all) errs.push(`Unternehmen: nur ${n} von ${all} Grafiken mit Linien`);
+        const px = await p.evaluate(() => !!document.querySelector('#fi_px svg path[d^="M"]'));
+        if (!px) errs.push('Unternehmen: Kurschart fehlt');
       }
       const ok = !errs.length && w <= vp.width;
       if (!ok) bad++;

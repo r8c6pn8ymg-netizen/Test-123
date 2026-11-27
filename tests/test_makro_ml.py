@@ -489,3 +489,133 @@ def test_makrodaten_monatswert_ein_wert_je_monat():
     s = pd.Series([1.0, 2.0, 3.0], index=pd.to_datetime(["2026-01-05", "2026-01-31", "2026-02-15"]))
     m = md.monthly_end(s)
     assert list(m.index) == [pd.Timestamp("2026-01-01"), pd.Timestamp("2026-02-01")] and list(m) == [2.0, 3.0]
+
+
+# --- Unternehmensbewertung (firmen.py) -------------------------------------------------------------
+def _fact(start, end, val, filed, form="10-K"):
+    return {"start": start, "end": end, "val": val, "filed": filed, "form": form}
+
+
+def _facts():
+    """Kuenstliche SEC-Daten: GJ 2020 und 2021, GJ 2020 wird im Bericht 2021 korrigiert."""
+    rev = [_fact("2020-01-01", "2020-12-31", 100e9, "2021-02-15"), _fact("2020-01-01", "2020-12-31", 105e9, "2022-02-15"),
+           _fact("2021-01-01", "2021-12-31", 120e9, "2022-02-15"), _fact("2021-01-01", "2021-03-31", 30e9, "2021-05-01", "10-Q")]
+    ni = [_fact("2020-01-01", "2020-12-31", 10e9, "2021-02-15"), _fact("2021-01-01", "2021-12-31", 12e9, "2022-02-15")]
+    sh = [_fact("2020-01-01", "2020-12-31", 1e9, "2021-02-15"), _fact("2021-01-01", "2021-12-31", 1e9, "2022-02-15")]
+    eq = [{"end": "2020-12-31", "val": 50e9, "filed": "2021-02-15", "form": "10-K"},
+          {"end": "2021-12-31", "val": 60e9, "filed": "2022-02-15", "form": "10-K"}]
+    u = lambda xs, unit="USD": {"units": {unit: xs}}  # noqa: E731
+    return {"us-gaap": {"Revenues": u(rev), "NetIncomeLoss": u(ni),
+                        "WeightedAverageNumberOfDilutedSharesOutstanding": u(sh, "shares"),
+                        "StockholdersEquity": u(eq)}}
+
+
+def test_firmen_jahreswerte_und_erstveroeffentlichung():
+    import firmen
+    d = firmen._annual(_facts(), ["Revenues"], instant=False)
+    assert list(d.index.year) == [2020, 2021]                     # Quartalswert (10-Q, 3 Monate) ignoriert
+    assert d.loc["2020-12-31", "val"] == 105e9                    # zuletzt korrigierter Wert fuer Jahresgrafik
+    assert d.loc["2020-12-31", "val0"] == 100e9                   # Erstveroeffentlichung fuer Bewertung
+    assert str(d.loc["2020-12-31", "filed0"].date()) == "2021-02-15"
+
+
+def test_firmen_split_faktor():
+    import firmen
+    sp = pd.Series([4.0, 7.0], index=pd.to_datetime(["2020-08-31", "2014-06-09"]))
+    assert firmen.split_factor(sp, pd.Timestamp("2013-01-01")) == 28.0
+    assert firmen.split_factor(sp, pd.Timestamp("2018-01-01")) == 4.0
+    assert firmen.split_factor(sp, pd.Timestamp("2021-01-01")) == 1.0
+    assert firmen.split_factor(pd.Series(dtype=float), pd.Timestamp("2021-01-01")) == 1.0
+
+
+def test_firmen_bewertung_ohne_blick_in_die_zukunft():
+    import firmen
+    f = {k: firmen._annual(_facts(), c, instant=False) for k, c in firmen.DUR.items()}
+    fy = set(str(x.date()) for x in f["rev"].index)
+    f.update({k: firmen._annual(_facts(), c, instant=True, fy_ends=fy) for k, c in firmen.INST.items()})
+    f = {k: {"end": [str(x.date()) for x in d.index], "val": d["val"].tolist(), "filed": [str(x.date()) for x in d["filed"]],
+             "val0": d["val0"].tolist(), "filed0": [str(x.date()) for x in d["filed0"]]} for k, d in f.items()}
+    close = pd.Series(100.0, index=pd.date_range("2020-06-01", "2022-06-01", freq="MS"))
+    m = firmen.compute(f, close, pd.Series(dtype=float))
+    pe = dict(zip(m["pe"]["d"], m["pe"]["v"]))
+    assert "2021-01" not in pe                                    # GJ 2020 erst ab 15.02.2021 bekannt
+    assert pe["2021-02"] == pytest.approx(100 * 1e9 / 10e9)       # ab Februar: Gewinn GJ 2020
+    assert pe["2022-01"] == pytest.approx(10.0)                    # GJ 2021 noch nicht veroeffentlicht
+    assert pe["2022-02"] == pytest.approx(100 * 1e9 / 12e9, abs=1e-3)
+    assert m["rev"]["v"] == [105.0, 120.0]                         # Jahresgrafik mit korrigiertem Wert
+    assert m["rev_g"]["v"] == [pytest.approx(120 / 105 * 100 - 100, abs=1e-3)]
+    assert m["nm"]["v"] == [pytest.approx(10 / 105 * 100, abs=1e-3), pytest.approx(10.0)]
+    assert m["roe"]["v"] == [pytest.approx(20.0), pytest.approx(20.0)]
+
+
+def test_firmen_ausgabe_struktur():
+    out = Path(__file__).resolve().parents[1] / "makro_ml" / "output"
+    if not (out / "firmen_index.json").exists():
+        pytest.skip("firmen_index.json noch nicht erzeugt")
+    import json
+    idx = json.loads((out / "firmen_index.json").read_text())
+    assert len(idx["firms"]) >= 450 and len(idx["metrics"]) >= 15
+    ids = {m["id"] for m in idx["metrics"]}
+    for c in sorted({f["c"] for f in idx["firms"]})[:5]:
+        for rec in json.loads((out / "firmen" / f"{c}.json").read_text())["firms"]:
+            assert set(rec["m"]) <= ids
+            for s in rec["m"].values():
+                if "m0" in s:                                    # Monatsreihe: Startmonat + Werte
+                    assert len(s["m0"]) == 7 and s["v"][0] is not None and s["v"][-1] is not None
+                else:
+                    assert len(s["d"]) == len(s["v"]) and s["d"] == sorted(s["d"])
+
+
+def test_firmen_aktienzahl_gegenpruefung():
+    import firmen
+    sh = pd.Series([1e9, 716.0, np.nan, 1.1e9])        # 2. Wert falsche Einheit, 3. fehlt
+    ni = pd.Series([10e9, 8e9, 9e9, 11e9])
+    eps = pd.Series([10.0, 11.2, 12.5, 10.0])
+    out = firmen.checked_shares(sh, ni, eps)
+    assert out[0] == 1e9 and out[3] == 1.1e9            # passende Werte bleiben
+    assert out[1] == pytest.approx(8e9 / 11.2) and out[2] == pytest.approx(9e9 / 12.5)
+
+
+def test_firmen_kompaktformat():
+    import firmen
+    m = {"pe": {"d": ["2020-01", "2020-02", "2020-04", "2020-04"], "v": [10.123456, 11.0, 12.0, 13.0]},
+         "rev": {"d": ["2019-12-31", "2020-12-31"], "v": [100.04999, 110.0]}, "eps": {"d": [], "v": []}}
+    out = firmen.pack(m, {"pe": "monat", "rev": "jahr"})
+    assert out["pe"] == {"m0": "2020-01", "v": [10.12, 11.0, None, 13.0]}   # Luecke Maerz, doppelter April -> letzter
+    assert out["rev"] == {"d": ["2019-12-31", "2020-12-31"], "v": [100.0, 110.0]}
+    assert "eps" not in out
+
+
+# --- Kurscharts (kurse.py) ---------------------------------------------------------------------------
+def test_kurse_kodierung_verlustfrei():
+    import kurse
+    s = pd.Series([np.nan, np.nan, 100.0, 101.25, np.nan, 99.99, 3500.5])
+    e = kurse.encode(s, len(s))
+    assert e["o"] == 2 and e["a"] == 10000
+    assert kurse.decode(e) == [100.0, 101.25, 101.25, 99.99, 3500.5]   # Luecke mit letztem Kurs aufgefuellt
+    assert kurse.encode(pd.Series([np.nan, np.nan]), 2) is None
+    fein = kurse.encode(pd.Series([0.0985, 0.1012, 0.1250]), 3)          # alte, split-bereinigte Kurse
+    assert fein["p"] == 5 and kurse.decode(fein) == [0.0985, 0.1012, 0.125]
+
+
+def test_kurse_buendelung_intraday_ab_handelsbeginn():
+    import kurse
+    idx = pd.date_range("2026-11-24 09:30", "2026-11-24 15:59", freq="1min", tz="America/New_York")
+    c = pd.DataFrame({"X": np.arange(len(idx), dtype=float)}, index=idx)
+    h4 = kurse.bundle_intraday(c, 240)
+    assert [t.strftime("%H:%M") for t in h4.index.tz_convert("America/New_York")] == ["09:30", "13:30"]
+    assert h4["X"].tolist() == [239.0, float(len(idx) - 1)]        # letzter Kurs je Kerze
+    m30 = kurse.bundle_intraday(c, 30)
+    assert len(m30) == 13 and m30.index[1].tz_convert("America/New_York").strftime("%H:%M") == "10:00"
+
+
+def test_kurse_buendelung_kalender():
+    import kurse
+    idx = pd.bdate_range("2025-01-02", "2026-12-31")
+    c = pd.DataFrame({"X": np.arange(len(idx), dtype=float)}, index=idx)
+    y = kurse.bundle_calendar(c, "Y")
+    assert [str(t.date()) for t in y.index] == ["2025-01-02", "2026-01-01"] and y["X"].iloc[0] == idx.get_loc(pd.Timestamp("2025-12-31"))
+    h = kurse.bundle_calendar(c, "6M")
+    assert len(h) == 4 and str(h.index[1].date()) == "2025-07-01"
+    w = kurse.bundle_calendar(c, "W")
+    assert all(t.weekday() == 0 for t in w.index[1:])               # Woche beginnt am Montag

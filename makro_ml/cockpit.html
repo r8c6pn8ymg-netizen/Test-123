@@ -80,6 +80,24 @@ label.chk.off { opacity: .45; }
 .chartbox svg { width: 100%; height: auto; display: block; }
 #statView .chartbox svg { touch-action: pan-y; }
 #mdView .chartbox svg { touch-action: pan-y; }
+#fiView .chartbox svg { touch-action: pan-y; }
+.fi-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+@media (max-width: 900px) { .fi-grid { grid-template-columns: minmax(0, 1fr); } }
+.fi-search { background: var(--panel-2); color: var(--fg); border: 1px solid var(--line-2); border-radius: 7px; padding: 9px 12px; font: 500 14px var(--sans); width: min(460px, 100%); }
+.fi-all summary { cursor: pointer; color: var(--accent); font-size: 13px; font-weight: 600; padding: 4px 0; }
+.fi-list { max-height: 380px; overflow: auto; margin-top: 8px; border: 1px solid var(--line); border-radius: 8px; }
+.fi-list table.rc td, .fi-list table.rc th { white-space: nowrap; }
+.fi-list tr.fi-row { cursor: pointer; }
+.fi-list tr.fi-row:hover td, .fi-list tr.fi-row.sel td { background: var(--accent-bg); }
+.fi-head { display: flex; flex-wrap: wrap; gap: 10px 22px; align-items: baseline; }
+.fi-head .big { font: 600 20px var(--sans); color: var(--fg); }
+.fi-kv { display: flex; flex-wrap: wrap; gap: 8px; }
+.fi-kv .pill b { color: var(--fg); }
+.fi-iv { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.fi-iv button { min-width: 0; padding: 5px 9px; }
+.fi-px { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 16px; margin-bottom: 6px; }
+.fi-px .big { font: 600 22px var(--mono); color: var(--fg); }
+.fi-up { color: var(--bull); } .fi-dn { color: var(--bear); }
 .mdc { display: inline-flex; align-items: center; gap: 6px; font: 500 12px var(--sans); padding: 5px 11px; border-radius: 999px; border: 1px solid var(--line-2); background: none; color: var(--fg); cursor: pointer; }
 .md-explain { color: var(--fg-2); font-size: 13px; line-height: 1.55; max-width: 95ch; background: var(--accent-bg); border-left: 3px solid var(--accent); padding: 8px 12px; border-radius: 0 8px 8px 0; }
 .md-explain b { color: var(--fg); }
@@ -256,6 +274,7 @@ textarea { width: 100%; resize: vertical; }
         <button type="button" data-m="termine" aria-pressed="false" title="US-Datentermine und Zinsentscheide der 8 Notenbanken">Termine</button>
         <button type="button" data-m="statistik" aria-pressed="false" title="Rendite-Statistik, Walk-Forward und Strategie-Tester für Aktien, Anleihen, Rohstoffe, Währungen, Krypto">Statistik</button>
         <button type="button" data-m="makrodaten" aria-pressed="false" title="Lange Historie: Inflation, Leitzins, Realzins, 10-jährige Renditen, Arbeitslosenquote je Währungsraum">Makrodaten</button>
+        <button type="button" data-m="firmen" aria-pressed="false" title="Kennzahlen und Bewertung aller S&amp;P-500-Firmen aus den SEC-Jahresberichten">Unternehmensbewertung (Mikro)</button>
       </div>
       <div class="stamp" id="stamp"><span class="pill">Lade Daten …</span></div>
     </div>
@@ -508,6 +527,19 @@ textarea { width: 100%; resize: vertical; }
       <div class="ph"><span>Woher die Termine kommen</span></div>
       <div class="pb note" style="max-width:none;display:grid;gap:8px" id="tNote"></div>
     </section>
+  </div>
+
+  <div id="fiView" class="view" hidden>
+    <section class="panel">
+      <div class="ph"><span>Firmen des S&amp;P 500</span><span class="eyebrow" id="fiStamp"></span></div>
+      <div class="pb">
+        <div class="fld"><label for="fiSearch">Ticker oder Name eingeben</label><input id="fiSearch" class="fi-search" list="fiList" autocomplete="off" placeholder="z. B. AAPL oder Apple"><datalist id="fiList"></datalist></div>
+        <details class="fi-all" id="fiAll"><summary>Alle Firmen anzeigen und auswählen</summary><div class="fi-list" id="fiTable"></div></details>
+      </div>
+    </section>
+    <div id="fiHead"></div>
+    <div id="fiPrice"></div>
+    <div id="fiCharts" class="fi-grid"></div>
   </div>
 
   <div id="mdView" class="view" hidden>
@@ -1520,6 +1552,279 @@ body{margin:0} .rep{max-width:1200px;margin:0 auto;padding:24px 16px;display:gri
 </script>
 
 <script>
+// Reiter "Unternehmensbewertung (Mikro)": Kennzahlen je S&P-500-Firma aus firmen.py (SEC-Jahresberichte, Kurse Yahoo).
+window.renderFirmen = async function () {
+  const $ = s => document.querySelector(s);
+  const IDX = await (await fetch('firmen_index.json', { cache: 'no-store' })).json();
+  const css = getComputedStyle(document.documentElement);
+  const C = n => css.getPropertyValue('--' + n).trim();
+  const esc = v => String(v ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const nf = (v, d = 2) => (v == null || !isFinite(v) ? '–' : Number(v).toLocaleString('de-DE', { minimumFractionDigits: d, maximumFractionDigits: d }));
+  const store = { get(k, d) { try { const v = localStorage.getItem('mlc_fi_' + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
+                  set(k, v) { try { localStorage.setItem('mlc_fi_' + k, JSON.stringify(v)); } catch (e) {} } };
+  const MET = IDX.metrics, byT = Object.fromEntries(IDX.firms.map(f => [f.t, f]));
+  const dec = u => u === '%' ? 1 : u === '$' ? 2 : u === 'x' ? 1 : 2;
+  const fmtU = (v, u) => v == null || !isFinite(v) ? '–' : nf(v, u === 'Mrd. $' && Math.abs(v) >= 100 ? 0 : dec(u)) + (u === '%' ? ' %' : u === 'x' ? 'x' : u === '$' ? ' $' : ' ' + u);
+  $('#stamp').innerHTML = window.freshPill ? window.freshPill(IDX.generated) : '';
+  $('#fiStamp').textContent = `${IDX.firms.length} Firmen · Stand ${IDX.generated.slice(0, 10).split('-').reverse().join('.')}`;
+  // Auswahl: Eingabe mit Vorschlaegen und aufklappbare Liste aller Firmen
+  const sorted = [...IDX.firms].sort((a, b) => a.t.localeCompare(b.t));
+  $('#fiList').innerHTML = sorted.map(f => `<option value="${esc(f.t)}">${esc(f.n)}</option>`).join('');
+  $('#fiTable').innerHTML = `<table class="rc" style="min-width:0"><thead><tr><th>Ticker</th><th style="text-align:left">Name</th><th style="text-align:left">Branche</th><th>Börsenwert</th></tr></thead><tbody>
+    ${sorted.map(f => `<tr class="fi-row" data-t="${esc(f.t)}"><td><b>${esc(f.t)}</b></td><td style="text-align:left">${esc(f.n)}</td><td style="text-align:left" class="dim">${esc(f.s)}</td><td>${f.mcap ? nf(f.mcap, 0) + ' Mrd. $' : '–'}</td></tr>`).join('')}</tbody></table>`;
+  const cache = new Map();
+  const chunk = c => { if (!cache.has(c)) cache.set(c, fetch(`firmen/${c}.json`, { cache: 'no-store' }).then(r => { if (!r.ok) throw new Error(c); return r.json(); })); return cache.get(c); };
+  const ST = store.get('state', { t: byT.AAPL ? 'AAPL' : sorted[0].t, per: {} });
+  const pick = q => {
+    const s = String(q || '').trim().toUpperCase(); if (!s) return null;
+    if (byT[s]) return s;
+    const hit = sorted.find(f => f.n.toUpperCase() === s) || sorted.find(f => f.n.toUpperCase().startsWith(s)) || sorted.find(f => f.t.startsWith(s));
+    return hit ? hit.t : null;
+  };
+  $('#fiSearch').addEventListener('change', e => { const t = pick(e.target.value); if (t) select(t); });
+  $('#fiSearch').addEventListener('keydown', e => { if (e.key === 'Enter') { const t = pick(e.target.value); if (t) select(t); } });
+  $('#fiTable').addEventListener('click', e => { const tr = e.target.closest('tr.fi-row'); if (tr) { select(tr.dataset.t); $('#fiAll').open = false; window.scrollTo({ top: $('#fiHead').offsetTop - 10, behavior: 'smooth' }); } });
+
+  // Grafik je Kennzahl: Verlauf, Bandbreite (Min–Max, Median) im gewaehlten Zeitraum, Fadenkreuz
+  const L = 58, R = 58, T = 12, B = 24, CH = {};
+  const toT = d => Date.UTC(+d.slice(0, 4), +(d.slice(5, 7) || 1) - 1, +(d.slice(8, 10) || 15));
+  function ticks(lo, hi, n) {
+    const span = hi - lo, s0 = span / n, mag = 10 ** Math.floor(Math.log10(s0)), e = s0 / mag;
+    const step = (e >= 7.5 ? 10 : e >= 3.5 ? 5 : e >= 1.5 ? 2 : 1) * mag;
+    const out = []; for (let v = Math.ceil(lo / step) * step; v <= hi + step * 1e-9; v += step) out.push(+v.toFixed(10) || 0);
+    return { out, step };
+  }
+  const median = a => { const b = [...a].sort((x, y) => x - y), m = b.length >> 1; return b.length % 2 ? b[m] : (b[m - 1] + b[m]) / 2; };
+  function draw(key) {
+    const c0 = CH[key]; if (!c0) return;
+    const { m, s, now, pxd } = c0, box = $(`#fi_${key}`);
+    const per = ST.per[key] || 'max';
+    let t = s.d.map(toT), v = [...s.v];
+    if (m.kind === 'monat' && now != null && pxd) { t.push(toT(pxd)); v.push(now); }   // heutiger Kurs als letzter Punkt
+    const tEnd = t[t.length - 1];
+    const tStart = per === 'max' ? t[0] : Date.UTC(new Date(tEnd).getUTCFullYear() - +per, new Date(tEnd).getUTCMonth(), 1);
+    const keep = t.map(x => x >= tStart);
+    t = t.filter((_, i) => keep[i]); v = v.filter((_, i) => keep[i]);
+    const W = Math.max(320, Math.min(900, Math.round(box.clientWidth || 600))), H = W < 520 ? 280 : 330;
+    if (v.length < 2) { box.innerHTML = `<svg viewBox="0 0 ${W} ${H}"><text x="${W / 2}" y="${H / 2}" text-anchor="middle" fill="${C('muted')}">Zu wenig Daten in diesem Zeitraum</text></svg>`; c0.ok = false; return; }
+    const mn = Math.min(...v), mx = Math.max(...v), md = median(v);
+    let lo = Math.min(mn, 0 < mn && mn / (mx || 1) < 0.35 ? 0 : mn), hi = mx; if (hi - lo < 1e-9) { hi += 1; lo -= 1; }
+    const pad = (hi - lo) * 0.08; lo -= pad; hi += pad;
+    const t0 = t[0], t1 = t[t.length - 1] === t0 ? t0 + 864e5 : t[t.length - 1];
+    const X = x => L + (x - t0) / (t1 - t0) * (W - L - R), Y = y => T + (1 - (y - lo) / (hi - lo)) * (H - T - B);
+    const { out: yt, step } = ticks(lo, hi, 5);
+    const ad = Math.max(0, Math.min(3, -Math.floor(Math.log10(step) + 1e-9)));   // Nachkommastellen nach Teilstrichabstand
+    const axLab = y => nf(y, ad) + (m.unit === '%' ? ' %' : m.unit === 'x' ? 'x' : m.unit === '$' ? ' $' : '');
+    let g = `<rect x="${L}" y="${Y(mx).toFixed(1)}" width="${W - L - R}" height="${(Y(mn) - Y(mx)).toFixed(1)}" fill="${C('accent')}" opacity=".07"/>`;
+    for (const y of yt) { const yy = Y(y).toFixed(1); g += `<line x1="${L}" x2="${W - R}" y1="${yy}" y2="${yy}" stroke="${y === 0 ? C('line-2') : C('line')}"/><text x="${L - 6}" y="${+yy + 4}" text-anchor="end" fill="${C('muted')}" font-family="var(--mono)" font-size="10.5">${axLab(y)}</text>`; }
+    const y0 = new Date(t0).getUTCFullYear(), y1 = new Date(t1).getUTCFullYear(), pxY = (W - L - R) / Math.max(1, (t1 - t0) / 3.156e10);
+    const st = [1, 2, 5, 10, 20].find(k => pxY * k >= 40) || 25;   // Jahresbeschriftung ohne Ueberlappung
+    for (let y = Math.ceil(y0 / st) * st; y <= y1; y += st) { const x = X(Date.UTC(y, 0, 1)); if (x < L || x > W - R) continue; g += `<text x="${x.toFixed(1)}" y="${H - 6}" text-anchor="middle" fill="${C('muted')}" font-family="var(--mono)" font-size="10.5">${y}</text>`; }
+    for (const [val, lab, dash] of [[mx, 'Max', '4 3'], [md, 'Median', '2 3'], [mn, 'Min', '4 3']]) {
+      const yy = Y(val).toFixed(1);
+      g += `<line x1="${L}" x2="${W - R}" y1="${yy}" y2="${yy}" stroke="${C('accent')}" stroke-dasharray="${dash}" opacity=".8"/><text x="${W - R + 4}" y="${+yy + 4}" fill="${C('accent')}" font-family="var(--mono)" font-size="10">${lab}</text>`;
+    }
+    let d = ''; t.forEach((x, i) => { d += (i ? 'L' : 'M') + X(x).toFixed(1) + ' ' + Y(v[i]).toFixed(1); });
+    g += `<path d="${d}" fill="none" stroke="${C('fg')}" stroke-width="1.7" stroke-linejoin="round"/>`;
+    if (m.kind === 'jahr') g += t.map((x, i) => `<circle cx="${X(x).toFixed(1)}" cy="${Y(v[i]).toFixed(1)}" r="2.6" fill="${C('fg')}"/>`).join('');
+    g += `<g class="fi-x" pointer-events="none"></g>`;
+    box.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(m.title)}">${g}</svg><div class="tip fi-tip" hidden></div>`;
+    Object.assign(c0, { ok: true, t, v, X, Y, lo, hi, W, H, mn, mx, md });
+    const sec = box.closest('section');
+    sec.querySelector('.fi-band').innerHTML = `Bandbreite im Zeitraum: Min <b>${fmtU(mn, m.unit)}</b> · Median <b>${fmtU(md, m.unit)}</b> · Max <b>${fmtU(mx, m.unit)}</b> · ${v.length} Werte`;
+  }
+  function placeTip(box, tip, px) {   // Handy: unter der Grafik, sonst neben dem Fadenkreuz
+    const bw = box.clientWidth;
+    if (bw < 520) { Object.assign(tip.style, { position: 'static', left: '', top: '', marginTop: '6px', maxWidth: 'none' }); return; }
+    Object.assign(tip.style, { position: '', marginTop: '' });
+    const w = tip.offsetWidth; let left = px + 12; if (left + w > bw) left = px - w - 12;
+    tip.style.left = Math.max(4, left) + 'px'; tip.style.top = '6px';
+  }
+  function hide(box) { const g = box && box.querySelector('g.fi-x'); if (g) g.innerHTML = ''; const tp = box && box.querySelector('.fi-tip'); if (tp) tp.hidden = true; }
+  function hover(ev) {
+    const box = ev.target.closest && ev.target.closest('.chartbox[data-fi]'); if (!box) return;
+    const c = CH[box.dataset.fi], svg = box.querySelector('svg'); if (!c || !c.ok || !svg) return;
+    const r = svg.getBoundingClientRect(), k = c.W / r.width, x = (ev.clientX - r.left) * k, yP = (ev.clientY - r.top) * k;
+    if (x < L || x > c.W - R) { hide(box); return; }
+    let i = 0, best = Infinity; c.t.forEach((tt, j) => { const dd = Math.abs(c.X(tt) - x); if (dd < best) { best = dd; i = j; } });
+    const yy = Math.max(T, Math.min(c.H - B, yP)), yv = c.lo + (1 - (yy - T) / (c.H - T - B)) * (c.hi - c.lo);
+    const lx = c.X(c.t[i]).toFixed(1), lab = fmtU(yv, c.m.unit), bw0 = 8 + lab.length * 6.2;
+    svg.querySelector('g.fi-x').innerHTML = `<line x1="${lx}" x2="${lx}" y1="${T}" y2="${c.H - B}" stroke="${C('fg-2')}" stroke-dasharray="3 3"/><line x1="${L}" x2="${c.W - R}" y1="${yy.toFixed(1)}" y2="${yy.toFixed(1)}" stroke="${C('fg-2')}" stroke-dasharray="3 3"/>`
+      + `<rect x="${Math.max(0, L - bw0 - 2)}" y="${(yy - 9).toFixed(1)}" width="${bw0}" height="18" rx="4" fill="${C('fg')}"/><text x="${L - 6}" y="${(yy + 4).toFixed(1)}" text-anchor="end" fill="${C('bg')}" font-family="var(--mono)" font-size="10.5" font-weight="600">${lab}</text>`
+      + `<circle cx="${lx}" cy="${c.Y(c.v[i]).toFixed(1)}" r="4" fill="${C('accent')}" stroke="${C('bg')}" stroke-width="1.4"/>`;
+    const dt = new Date(c.t[i]), isNow = c.m.kind === 'monat' && i === c.t.length - 1 && c.now != null;
+    const dl = c.m.kind === 'jahr' ? `Geschäftsjahr bis ${String(dt.getUTCDate()).padStart(2, '0')}.${String(dt.getUTCMonth() + 1).padStart(2, '0')}.${dt.getUTCFullYear()}` : isNow ? `heute (${c.pxd.split('-').reverse().join('.')})` : `${String(dt.getUTCMonth() + 1).padStart(2, '0')}.${dt.getUTCFullYear()}`;
+    const rank = c.mx > c.mn ? Math.round((c.v[i] - c.mn) / (c.mx - c.mn) * 100) : 50;
+    const tip = box.querySelector('.fi-tip');
+    tip.innerHTML = `<div class="t">${dl}</div><div class="r"><span>${esc(c.m.title)}</span><b>${fmtU(c.v[i], c.m.unit)}</b></div><div class="r"><span>Lage in der Bandbreite</span><b>${rank} %</b></div><div class="r"><span>Median Zeitraum</span><b>${fmtU(c.md, c.m.unit)}</b></div>`;
+    tip.hidden = false;
+    placeTip(box, tip, lx / k);
+  }
+  $('#fiView').addEventListener('pointermove', hover);
+  $('#fiView').addEventListener('pointerdown', hover);
+  $('#fiView').addEventListener('pointermove', e => hoverPrice(e));
+  $('#fiView').addEventListener('pointerdown', e => hoverPrice(e));
+  $('#fiView').addEventListener('pointerout', ev => { if (ev.pointerType === 'touch') return; const box = ev.target.closest && ev.target.closest('.chartbox[data-fi], #fi_px'); if (box && !(ev.relatedTarget && box.contains(ev.relatedTarget))) hide(box); });
+  document.addEventListener('pointerdown', ev => { const own = ev.target.closest && ev.target.closest('.chartbox[data-fi], #fi_px'); document.querySelectorAll('#fiView .chartbox[data-fi], #fi_px').forEach(b => { if (b !== own) hide(b); }); });
+
+  function noDataWhy(id) {
+    if (!CUR.fy) return 'Noch kein Jahresbericht bei der SEC – die Kennzahl erscheint automatisch mit dem ersten Jahresbericht.';
+    if (['gm', 'cr'].includes(id)) return 'Diese Firma meldet die nötigen Posten nicht (z. B. haben Banken und Versicherungen keine Herstellkosten und keine Trennung in kurz- und langfristige Bilanzposten). Bei anderen Firmen erscheint hier die Grafik.';
+    if (['pe', 'ps', 'fcf_y', 'pb', 'dy', 'eps', 'shares'].includes(id) && CUR.hint) return 'Keine Bewertung: ' + CUR.hint + '.';
+    return 'Die Firma meldet diese Angabe in ihren Jahresberichten nicht in der von der SEC auswertbaren Form (oder es gab z. B. nie eine Dividende).';
+  }
+  let CUR = {};
+  // ---- Kurschart (Yahoo, Tagesaktualisierung): Zeiteinheiten 1 Min bis 12 Monate, x-Achse nach Kerzen (ohne Nacht/Wochenende)
+  let KIDX = null, PX = null;
+  const kChunks = new Map();
+  const kChunk = c => { if (!kChunks.has(c)) kChunks.set(c, fetch(`kurse/${c}.json`, { cache: 'no-store' }).then(r => r.ok ? r.json() : {}).catch(() => ({}))); return kChunks.get(c); };
+  async function renderPrice(t, c) {
+    const box = $('#fiPrice');
+    try { KIDX = KIDX || await (await fetch('kurse_index.json', { cache: 'no-store' })).json(); }
+    catch (e) { box.innerHTML = '<section class="panel"><div class="pb note">Kursdaten konnten nicht geladen werden.</div></section>'; PX = null; return; }
+    const rec = (await kChunk(c))[t];
+    if (CUR.t !== t) return;                               // inzwischen andere Firma gewaehlt
+    if (!rec) { box.innerHTML = '<section class="panel"><div class="pb note">Für diese Aktie liegen keine Kursdaten vor.</div></section>'; PX = null; return; }
+    if (!ST.iv || !rec[ST.iv]) ST.iv = rec['1D'] ? '1D' : Object.keys(rec)[0];
+    box.innerHTML = `<section class="panel"><div class="ph"><span>Kurschart ${esc(t)}</span><span class="eyebrow">Stand ${KIDX.generated.slice(0, 10).split('-').reverse().join('.')} · Yahoo</span></div><div class="pb">
+      <div class="seg fi-iv" id="fiIv">${KIDX.intervals.filter(iv => rec[iv.id]).map(iv => `<button type="button" data-v="${iv.id}" aria-pressed="${iv.id === ST.iv}">${esc(iv.label)}</button>`).join('')}</div>
+      <div class="seg fi-iv" id="fiSc"><button type="button" data-v="lin" aria-pressed="${!ST.lg}">Linear</button><button type="button" data-v="log" aria-pressed="${!!ST.lg}" title="Gleiche prozentuale Bewegung = gleiche Höhe (sinnvoll für lange Zeiträume)">Logarithmisch</button></div>
+      <div class="fi-px" id="fiPxHead"></div>
+      <div class="chartbox" id="fi_px" data-fipx="1"></div>
+      <div class="note">Schlusskurs je Kerze in US-Dollar, reguläre Handelszeit, split-bereinigt (wie bei TradingView ohne Dividendenbereinigung). Uhrzeiten in New-Yorker Börsenzeit. Nächte und Wochenenden sind ausgelassen. Aktualisiert jeden Morgen mit dem US-Schlusskurs des Vortags – kein Echtzeitkurs.</div>
+    </div></section>`;
+    PX = { t, rec };
+    box.querySelectorAll('#fiSc button').forEach(b => b.addEventListener('click', () => {
+      ST.lg = b.dataset.v === 'log'; store.set('state', ST);
+      box.querySelectorAll('#fiSc button').forEach(x => x.setAttribute('aria-pressed', String(x === b))); drawPrice();
+    }));
+    box.querySelectorAll('#fiIv button').forEach(b => b.addEventListener('click', () => {
+      ST.iv = b.dataset.v; store.set('state', ST);
+      box.querySelectorAll('#fiIv button').forEach(x => x.setAttribute('aria-pressed', String(x === b))); drawPrice();
+    }));
+    drawPrice();
+  }
+  const fmtT = (sec, daily, span) => {
+    const d = new Date(sec * 1000);
+    if (daily) {
+      const o = { timeZone: 'UTC' };
+      return span > 6 * 365 * 864e2 ? d.toLocaleDateString('de-DE', { ...o, year: 'numeric' }) : span > 150 * 864e2 ? d.toLocaleDateString('de-DE', { ...o, month: '2-digit', year: '2-digit' }) : d.toLocaleDateString('de-DE', { ...o, day: '2-digit', month: '2-digit' }) + '.';
+    }
+    const o = { timeZone: 'America/New_York' };
+    return span > 2 * 864e2 ? d.toLocaleDateString('de-DE', { ...o, day: '2-digit', month: '2-digit' }) + '.' : d.toLocaleTimeString('de-DE', { ...o, hour: '2-digit', minute: '2-digit' });
+  };
+  const fmtFull = (sec, daily, id) => {
+    const d = new Date(sec * 1000);
+    if (daily) {
+      const o = { timeZone: 'UTC' };
+      const y = d.getUTCFullYear(), mo = d.getUTCMonth();
+      if (id === '12M') return 'Jahr ' + y;
+      if (id === '6M') return (mo < 6 ? '1.' : '2.') + ' Halbjahr ' + y;
+      if (id === '3M') return (Math.floor(mo / 3) + 1) + '. Quartal ' + y;
+      if (id === '1M') return d.toLocaleDateString('de-DE', { ...o, month: 'long', year: 'numeric' });
+      return (id === '1W' ? 'Woche ab ' : '') + d.toLocaleDateString('de-DE', { ...o, weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric' });
+    }
+    return d.toLocaleString('de-DE', { timeZone: 'America/New_York', weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) + ' New York';
+  };
+  function drawPrice() {
+    if (!PX || !KIDX) return;
+    const box = $('#fi_px'); if (!box) return;
+    const iv = KIDX.intervals.find(x => x.id === ST.iv), e = PX.rec[ST.iv]; if (!iv || !e) return;
+    const u = 10 ** (e.p || 2); let q = e.a; const v = [q / u]; for (const d of e.d) { q += d; v.push(q / u); }   // ganzzahlig summieren: keine Rundungsdrift
+    const ts = iv.t.slice(e.o, e.o + v.length), n = v.length;
+    const W = Math.max(320, Math.min(1300, Math.round(box.clientWidth || 900))), H = W < 520 ? 300 : 400;
+    const Lp = 8, Rp = 64, Tp = 12, Bp = 26;
+    const lg = !!ST.lg && Math.min(...v) > 0;
+    const f = lg ? Math.log10 : x => x, fi = lg ? x => 10 ** x : x => x;   // Skala: linear oder logarithmisch
+    let lo = f(Math.min(...v)), hi = f(Math.max(...v)); if (hi - lo < 1e-9) { hi += lg ? 0.01 : 1; lo -= lg ? 0.01 : 1; }
+    const pad = (hi - lo) * 0.06; lo -= pad; hi += pad;
+    const X = i => Lp + (n === 1 ? 0 : i / (n - 1)) * (W - Lp - Rp), Y = y => Tp + (1 - (f(y) - lo) / (hi - lo)) * (H - Tp - Bp);
+    const up = v[n - 1] >= v[0], col = up ? C('bull') : C('bear');
+    let yt, step;
+    if (lg) {   // Teilstriche 1-2-5 je Zehnerpotenz; bei engem Bereich lineare Teilstriche
+      const a = fi(lo), z = fi(hi), c = [];
+      for (let e = Math.floor(lo); e <= Math.ceil(hi); e++) for (const m of [1, 2, 5]) { const x = m * 10 ** e; if (x >= a && x <= z) c.push(x); }
+      if (c.length >= 3) { yt = c.length > 9 ? c.filter(x => Math.abs(Math.log10(x) % 1) < 1e-9 || Math.abs(Math.log10(x) % 1) > 1 - 1e-9) : c; step = Math.min(...yt); }
+      else ({ out: yt, step } = ticks(a, z, 6));
+    } else ({ out: yt, step } = ticks(lo, hi, 6));
+    const dd = Math.max(0, Math.min(4, -Math.floor(Math.log10(step) + 1e-9)));
+    const pd = v[n - 1] < 1 ? 4 : 2;   // Nachkommastellen fuer Kursanzeige
+    let g = '';
+    for (const y of yt) { const yy = Y(y).toFixed(1); g += `<line x1="${Lp}" x2="${W - Rp}" y1="${yy}" y2="${yy}" stroke="${C('line')}"/><text x="${W - Rp + 6}" y="${+yy + 4}" fill="${C('muted')}" font-family="var(--mono)" font-size="10.5">${nf(y, lg ? Math.max(Math.min(dd, 4), y < 0.1 ? 3 : y < 1 ? 2 : y < 10 ? 1 : 0) - (y >= 10 && dd < 2 ? dd : 0) : dd)}</text>`; }
+    const span = ts[n - 1] - ts[0], nl = W < 520 ? 4 : 7;
+    for (let k = 0; k < nl; k++) { const i = Math.round(k * (n - 1) / (nl - 1)); const x = X(i); g += `<text x="${x.toFixed(1)}" y="${H - 7}" text-anchor="${k === 0 ? 'start' : k === nl - 1 ? 'end' : 'middle'}" fill="${C('muted')}" font-family="var(--mono)" font-size="10.5">${fmtT(ts[i], iv.daily, span)}</text>`; }
+    let d = ''; v.forEach((y, i) => { d += (i ? 'L' : 'M') + X(i).toFixed(1) + ' ' + Y(y).toFixed(1); });
+    g += `<defs><linearGradient id="fiPxG" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="${col}" stop-opacity=".22"/><stop offset="1" stop-color="${col}" stop-opacity="0"/></linearGradient></defs>`;
+    g += `<path d="${d}L${X(n - 1).toFixed(1)} ${H - Bp}L${X(0).toFixed(1)} ${H - Bp}Z" fill="url(#fiPxG)" stroke="none"/><path d="${d}" fill="none" stroke="${col}" stroke-width="1.6" stroke-linejoin="round"/>`;
+    const ly = Y(v[n - 1]);
+    g += `<line x1="${Lp}" x2="${W - Rp}" y1="${ly.toFixed(1)}" y2="${ly.toFixed(1)}" stroke="${col}" stroke-dasharray="2 3" opacity=".7"/><rect x="${W - Rp + 2}" y="${(ly - 9).toFixed(1)}" width="${Rp - 4}" height="18" rx="3" fill="${col}"/><text x="${W - Rp + 6}" y="${(ly + 4).toFixed(1)}" fill="#fff" font-family="var(--mono)" font-size="10.5" font-weight="600">${nf(v[n - 1], pd)}</text>`;
+    g += `<g class="fi-x" pointer-events="none"></g>`;
+    box.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Kurschart">${g}</svg><div class="tip fi-tip" hidden></div>`;
+    const ch = v[n - 1] - v[0], pc = ch / v[0] * 100;
+    $('#fiPxHead').innerHTML = `<span class="big">${nf(v[n - 1], 2)} $</span><span class="${up ? 'fi-up' : 'fi-dn'}">${ch >= 0 ? '+' : ''}${nf(ch, 2)} $ (${pc >= 0 ? '+' : ''}${nf(pc, 2)} %)</span><span class="dim">im gezeigten Zeitraum · ${n} Kerzen à ${esc(iv.label)} · ${esc(fmtFull(ts[0], iv.daily, iv.id))} bis ${esc(fmtFull(ts[n - 1], iv.daily, iv.id))}</span>`;
+    PX.view = { v, ts, X, Y, W, H, lo, hi, n, Lp, Rp, Tp, Bp, iv, fi };
+  }
+  function hoverPrice(ev) {
+    const box = ev.target.closest && ev.target.closest('#fi_px'); if (!box || !PX || !PX.view) return;
+    const c = PX.view, svg = box.querySelector('svg'); if (!svg) return;
+    const r = svg.getBoundingClientRect(), k = c.W / r.width, x = (ev.clientX - r.left) * k, yP = (ev.clientY - r.top) * k;
+    if (x < c.Lp || x > c.W - c.Rp) { hide(box); return; }
+    const i = Math.max(0, Math.min(c.n - 1, Math.round((x - c.Lp) / (c.W - c.Lp - c.Rp) * (c.n - 1))));
+    const yy = Math.max(c.Tp, Math.min(c.H - c.Bp, yP)), yv = c.fi(c.lo + (1 - (yy - c.Tp) / (c.H - c.Tp - c.Bp)) * (c.hi - c.lo));
+    const lx = c.X(i).toFixed(1);
+    svg.querySelector('g.fi-x').innerHTML = `<line x1="${lx}" x2="${lx}" y1="${c.Tp}" y2="${c.H - c.Bp}" stroke="${C('fg-2')}" stroke-dasharray="3 3"/><line x1="${c.Lp}" x2="${c.W - c.Rp}" y1="${yy.toFixed(1)}" y2="${yy.toFixed(1)}" stroke="${C('fg-2')}" stroke-dasharray="3 3"/>`
+      + `<rect x="${c.W - c.Rp + 2}" y="${(yy - 9).toFixed(1)}" width="${c.Rp - 4}" height="18" rx="3" fill="${C('fg')}"/><text x="${c.W - c.Rp + 6}" y="${(yy + 4).toFixed(1)}" fill="${C('bg')}" font-family="var(--mono)" font-size="10.5" font-weight="600">${nf(yv, yv < 1 ? 4 : 2)}</text>`
+      + `<circle cx="${lx}" cy="${c.Y(c.v[i]).toFixed(1)}" r="4" fill="${C('accent')}" stroke="${C('bg')}" stroke-width="1.4"/>`;
+    const chg = (c.v[i] / c.v[0] - 1) * 100, chl = (c.v[c.n - 1] / c.v[i] - 1) * 100;
+    const tip = box.querySelector('.fi-tip');
+    tip.innerHTML = `<div class="t">${esc(fmtFull(c.ts[i], c.iv.daily, c.iv.id))}</div><div class="r"><span>Schlusskurs</span><b>${nf(c.v[i], c.v[i] < 1 ? 4 : 2)} $</b></div><div class="r"><span>seit Beginn des Zeitraums</span><b>${chg >= 0 ? '+' : ''}${nf(chg, 2)} %</b></div><div class="r"><span>von hier bis zum letzten Kurs</span><b>${chl >= 0 ? '+' : ''}${nf(chl, 2)} %</b></div>`;
+    tip.hidden = false;
+    placeTip(box, tip, lx / k);
+  }
+  async function select(t) {
+    const f0 = byT[t]; if (!f0) return;
+    ST.t = t; store.set('state', ST);
+    $('#fiSearch').value = t;
+    document.querySelectorAll('#fiTable tr.fi-row').forEach(tr => tr.classList.toggle('sel', tr.dataset.t === t));
+    const data = await chunk(f0.c), F = data.firms.find(x => x.t === t);
+    if (F) for (const s of Object.values(F.m)) if (s.m0 && !s.d) {   // Monatsreihe kompakt: Startmonat + Werte (null = Luecke)
+      let y = +s.m0.slice(0, 4), mo = +s.m0.slice(5, 7); const d = [], v = [];
+      s.v.forEach(x => { if (x != null) { d.push(`${y}-${String(mo).padStart(2, '0')}`); v.push(x); } if (++mo > 12) { mo = 1; y++; } });
+      s.d = d; s.v = v;
+    }
+    if (!F) { $('#fiHead').innerHTML = '<div class="panel err">Für diese Firma liegen keine Daten vor.</div>'; $('#fiCharts').innerHTML = ''; $('#fiPrice').innerHTML = ''; return; }
+    CUR = F;
+    renderPrice(F.t, f0.c);
+    const pv = (k, lab) => { const mm = MET.find(x => x.id === k); return F.now && F.now[k] != null ? `<span class="pill">${lab} <b>${fmtU(F.now[k], mm.unit)}</b></span>` : ''; };
+    $('#fiHead').innerHTML = `<section class="panel"><div class="pb">
+      <div class="fi-head"><span class="big">${esc(F.n)} (${esc(F.t)})</span><span class="dim">${esc(F.s)} · ${esc(F.i)}</span></div>
+      <div class="fi-kv"><span class="pill">Kurs <b>${F.px != null ? nf(F.px, 2) + ' $' : '–'}</b>${F.pxd ? ' am ' + F.pxd.split('-').reverse().join('.') : ''}</span><span class="pill">Börsenwert <b>${F.mcap != null ? nf(F.mcap, 0) + ' Mrd. $' : '–'}</b></span><span class="pill">Letztes Geschäftsjahr bis <b>${F.fy ? F.fy.split('-').reverse().join('.') : '–'}</b></span>
+        ${pv('pe', 'KGV')}${pv('ps', 'KUV')}${pv('fcf_y', 'FCF-Rendite')}${pv('pb', 'KBV')}${pv('dy', 'Dividendenrendite')}</div>
+      ${F.hint ? `<div class="note"><b>Hinweis:</b> ${esc(F.hint)}.</div>` : ''}
+      <div class="note">Heutige Bewertung = heutiger Kurs mit den Zahlen des letzten Jahresberichts. Die Grafiken zeigen je Kennzahl den Verlauf; die Fläche und die gestrichelten Linien markieren Minimum, Median und Maximum im gewählten Zeitraum.</div>
+    </div></section>`;
+    for (const k of Object.keys(CH)) delete CH[k];
+    $('#fiCharts').innerHTML = MET.map(m => {
+      const s = F.m[m.id], now = F.now ? F.now[m.id] : null;
+      const last = s && s.v.length ? s.v[s.v.length - 1] : null, cur = m.kind === 'monat' && now != null ? now : last;
+      const per = ST.per[m.id] || 'max';
+      return `<section class="panel" data-k="${m.id}"><div class="ph"><span>${esc(m.title)}</span><span class="eyebrow">${m.kind === 'monat' ? 'aktuell' : 'letztes Jahr'}: ${fmtU(cur, m.unit)}</span></div>
+        <div class="pb"><div class="seg" data-per="${m.id}">${['max', '10', '5'].map(v => `<button type="button" data-v="${v}" aria-pressed="${per === v}">${v === 'max' ? 'Max' : v + ' J'}</button>`).join('')}</div>
+        ${s && s.v.length ? `<div class="chartbox" id="fi_${m.id}" data-fi="${m.id}"></div><div class="note fi-band"></div>` : `<div class="chartbox fi-empty" id="fi_${m.id}"><svg viewBox="0 0 600 330"><rect x="58" y="12" width="484" height="294" fill="none" stroke="${C('line')}" stroke-dasharray="4 4"/><text x="300" y="160" text-anchor="middle" fill="${C('muted')}" font-size="15">Keine Daten für diese Firma</text></svg></div><div class="note">${esc(noDataWhy(m.id))}</div>`}
+        <div class="md-explain"><b>Was ist das?</b> ${esc(m.explain)}</div></div></section>`;
+    }).join('');
+    for (const m of MET) { const s = F.m[m.id]; if (s && s.v.length) { CH[m.id] = { m, s, now: F.now ? F.now[m.id] : null, pxd: F.pxd }; draw(m.id); } }
+    document.querySelectorAll('#fiCharts .seg[data-per] button').forEach(b => b.addEventListener('click', () => {
+      const k = b.parentElement.dataset.per; ST.per[k] = b.dataset.v; store.set('state', ST);
+      b.parentElement.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', String(x === b))); draw(k);
+    }));
+  }
+  let rz = null; window.addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => { Object.keys(CH).forEach(draw); drawPrice(); }, 150); });
+  await select(byT[ST.t] ? ST.t : sorted[0].t);
+};
+</script>
+
+<script>
 // Reiter "Makrodaten": nur Anzeige der Reihen aus makro_daten.py (makro.json), keine Berechnung ausser Darstellung.
 // Jede Grafik hat ihre eigene Bedienung (Länder, Laufzeit bei Renditen, Zeitraum, Skala).
 window.renderMakrodaten = async function () {
@@ -1737,7 +2042,7 @@ window.renderMakrodaten = async function () {
   let D;
   let MODE = 'alfred';  // Standard: strengere Echtzeit-Variante
   try { MODE = localStorage.getItem('mlc_mode') || 'alfred'; } catch (e) {}
-  if (['#alfred', '#fred', '#faktoren', '#termine', '#statistik', '#makrodaten'].includes(location.hash)) MODE = location.hash.slice(1);
+  if (['#alfred', '#fred', '#faktoren', '#termine', '#statistik', '#makrodaten', '#firmen'].includes(location.hash)) MODE = location.hash.slice(1);
   document.querySelectorAll('#modeSeg button').forEach(b => {
     b.setAttribute('aria-pressed', b.dataset.m === MODE);
     b.addEventListener('click', () => { if (b.dataset.m === MODE) return; try { localStorage.setItem('mlc_mode', b.dataset.m); } catch (e) {} location.hash = b.dataset.m; location.reload(); });
@@ -1747,6 +2052,13 @@ window.renderMakrodaten = async function () {
     document.querySelector('.brand .sub').textContent = 'US-Datentermine · Zinsentscheide der 8 Notenbanken';
     try { await window.renderTermine(); }
     catch (e) { $('#termView').innerHTML = '<div class="panel err">Die Termine (termine.json) konnten nicht geladen werden. Bitte die Seite neu laden.</div>'; console.error(e); }
+    return;
+  }
+  if (MODE === 'firmen') {
+    $('#macroView').hidden = true; $('#fiView').hidden = false;
+    document.querySelector('.brand .sub').textContent = 'Unternehmensbewertung · S&P 500 · SEC-Jahresberichte';
+    try { await window.renderFirmen(); }
+    catch (e) { $('#fiView').innerHTML = '<div class="panel err">Die Unternehmensdaten (firmen_index.json) konnten nicht geladen werden. Bitte die Seite neu laden.</div>'; console.error(e); }
     return;
   }
   if (MODE === 'makrodaten') {
