@@ -79,6 +79,11 @@ label.chk.off { opacity: .45; }
 .chartbox { position: relative; }
 .chartbox svg { width: 100%; height: auto; display: block; }
 #statView .chartbox svg { touch-action: pan-y; }
+#mdView .chartbox svg { touch-action: pan-y; }
+.mdc { display: inline-flex; align-items: center; gap: 6px; font: 500 12px var(--sans); padding: 5px 11px; border-radius: 999px; border: 1px solid var(--line-2); background: none; color: var(--fg); cursor: pointer; }
+.mdc i { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+.mdc[aria-pressed="false"] { color: var(--muted); opacity: .55; }
+.mdc[aria-pressed="false"] i { background: transparent !important; box-shadow: inset 0 0 0 1.5px var(--muted); }
 .tip { position: absolute; pointer-events: none; background: #1a1f26; border: 1px solid var(--line-2); border-radius: 8px; padding: 8px 10px;
   font-size: 12px; color: var(--fg); min-width: 170px; box-shadow: 0 6px 20px rgba(0,0,0,.4); z-index: 5; }
 .tip .t { font-weight: 600; margin-bottom: 3px; display: flex; gap: 6px; align-items: center; }
@@ -243,11 +248,12 @@ textarea { width: 100%; resize: vertical; }
     </div>
     <div class="stamp" style="align-items:center">
       <div class="seg" id="modeSeg" role="group" aria-label="Ansicht">
-        <button type="button" data-m="fred" aria-pressed="false" title="Makro ML mit heutigen, korrigierten Makrozahlen">Makro ML · FRED</button>
-        <button type="button" data-m="alfred" aria-pressed="false" title="Makro ML mit Makrozahlen, wie sie am jeweiligen Tag veröffentlicht waren">Makro ML · ALFRED</button>
+        <button type="button" data-m="fred" aria-pressed="false" title="Makro ML mit heutigen, korrigierten Makrozahlen">Währungsdaten FRED</button>
+        <button type="button" data-m="alfred" aria-pressed="false" title="Makro ML mit Makrozahlen, wie sie am jeweiligen Tag veröffentlicht waren">Währungsdaten ALFRED</button>
         <button type="button" data-m="faktoren" aria-pressed="false" title="Carry, Value, Momentum: Rangliste der 8 Währungen">Faktor-Portfolio</button>
         <button type="button" data-m="termine" aria-pressed="false" title="US-Datentermine und Zinsentscheide der 8 Notenbanken">Termine</button>
         <button type="button" data-m="statistik" aria-pressed="false" title="Rendite-Statistik, Walk-Forward und Strategie-Tester für Aktien, Anleihen, Rohstoffe, Währungen, Krypto">Statistik</button>
+        <button type="button" data-m="makrodaten" aria-pressed="false" title="Lange Historie: Inflation, Leitzins, Realzins, 10-jährige Renditen, Arbeitslosenquote je Währungsraum">Makrodaten</button>
       </div>
       <div class="stamp" id="stamp"><span class="pill">Lade Daten …</span></div>
     </div>
@@ -500,6 +506,23 @@ textarea { width: 100%; resize: vertical; }
       <div class="ph"><span>Woher die Termine kommen</span></div>
       <div class="pb note" style="max-width:none;display:grid;gap:8px" id="tNote"></div>
     </section>
+  </div>
+
+  <div id="mdView" class="view" hidden>
+    <section class="panel">
+      <div class="ph"><span>Makrodaten · 8 Währungsräume</span><span class="eyebrow" id="mdStamp"></span></div>
+      <div class="pb">
+        <div class="filters">
+          <div class="fld"><label>Länder (für alle Grafiken)</label><div class="seg" id="mdCountries" role="group" aria-label="Länder"></div></div>
+        </div>
+        <div class="filters">
+          <div class="fld"><label>Zeitraum</label><div class="seg" id="mdPer" role="group" aria-label="Zeitraum"><button type="button" data-v="max">Max</button><button type="button" data-v="50">50 J</button><button type="button" data-v="20">20 J</button><button type="button" data-v="10">10 J</button><button type="button" data-v="5">5 J</button></div></div>
+          <div class="fld"><label>Skala</label><div class="seg" id="mdScale" role="group" aria-label="Skala"><button type="button" data-v="fokus" title="Extreme Spitzen (z. B. Japan 1947) werden am Rand abgeschnitten">Fokus</button><button type="button" data-v="alles">Alles</button></div></div>
+        </div>
+        <div class="note">In eine Grafik tippen oder mit der Maus darüberfahren: Linie mit Datum und den Werten aller gewählten Länder. Waagerecht wischen verschiebt die Linie.</div>
+      </div>
+    </section>
+    <div id="mdCharts" class="view"></div>
   </div>
 
   <div id="statView" class="view" hidden>
@@ -1503,12 +1526,135 @@ body{margin:0} .rep{max-width:1200px;margin:0 auto;padding:24px 16px;display:gri
 </script>
 
 <script>
+// Reiter "Makrodaten": nur Anzeige der Reihen aus makro_daten.py (makro.json), keine Berechnung ausser Darstellung.
+window.renderMakrodaten = async function () {
+  const $ = s => document.querySelector(s);
+  const M = await (await fetch('makro.json', { cache: 'no-store' })).json();
+  const css = getComputedStyle(document.documentElement);
+  const C = n => css.getPropertyValue('--' + n).trim();
+  const COLOR = { USD: C('c-DXY'), EUR: C('c-EUR'), JPY: C('c-JPY'), GBP: C('c-GBP'), CHF: C('c-CHF'), CAD: C('c-CAD'), AUD: C('c-AUD'), NZD: C('c-NZD'), DEU: '#8a8f98' };
+  const esc = v => String(v ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const nf = (v, d = 2) => (v == null || !isFinite(v) ? '–' : Number(v).toLocaleString('de-DE', { minimumFractionDigits: d, maximumFractionDigits: d }));
+  const store = { get(k, d) { try { const v = localStorage.getItem('mlc_md_' + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
+                  set(k, v) { try { localStorage.setItem('mlc_md_' + k, JSON.stringify(v)); } catch (e) {} } };
+  const st = Object.assign({ on: M.countries.filter(c => c.id !== 'DEU').map(c => c.id), per: 'max', scale: 'fokus' }, store.get('state', {}));
+  const save = () => store.set('state', st);
+  const toT = d => Date.UTC(+d.slice(0, 4), +d.slice(5, 7) - 1, 1);
+  const label = id => (M.countries.find(c => c.id === id) || {}).label || id;
+  // Reihen einmal in Zeitstempel umrechnen
+  const SER = {};
+  for (const [k, ch] of Object.entries(M.charts)) { SER[k] = {}; for (const [id, s] of Object.entries(ch.series)) SER[k][id] = { t: s.d.map(toT), v: s.v, d: s.d }; }
+  $('#mdStamp').textContent = 'Stand ' + M.generated.slice(0, 10).split('-').reverse().join('.');
+  $('#stamp').innerHTML = window.freshPill ? window.freshPill(M.generated) : '';
+
+  // Bedienung
+  $('#mdCountries').innerHTML = M.countries.map(c => `<button type="button" class="mdc" data-id="${c.id}" title="${esc(c.label)}"><i style="background:${COLOR[c.id]}"></i>${c.id === 'DEU' ? 'DE' : c.id === 'USD' ? 'USA' : c.id}</button>`).join('');
+  const upd = () => {
+    document.querySelectorAll('#mdCountries button').forEach(b => b.setAttribute('aria-pressed', String(st.on.includes(b.dataset.id))));
+    document.querySelectorAll('#mdPer button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.v === st.per)));
+    document.querySelectorAll('#mdScale button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.v === st.scale)));
+  };
+  document.querySelectorAll('#mdCountries button').forEach(b => b.addEventListener('click', () => {
+    const id = b.dataset.id; st.on = st.on.includes(id) ? st.on.filter(x => x !== id) : [...st.on, id]; save(); upd(); drawAll();
+  }));
+  document.querySelectorAll('#mdPer button').forEach(b => b.addEventListener('click', () => { st.per = b.dataset.v; save(); upd(); drawAll(); }));
+  document.querySelectorAll('#mdScale button').forEach(b => b.addEventListener('click', () => { st.scale = b.dataset.v; save(); upd(); drawAll(); }));
+
+  // Achsen-Hilfen
+  function ticks(lo, hi, n) {
+    const span = hi - lo, s0 = span / n, mag = 10 ** Math.floor(Math.log10(s0)), e = s0 / mag;
+    const step = (e >= 7.5 ? 10 : e >= 3.5 ? 5 : e >= 1.5 ? 2 : 1) * mag;
+    const out = []; for (let v = Math.ceil(lo / step) * step; v <= hi + step * 1e-9; v += step) out.push(+v.toFixed(10) || 0);
+    return { out, step };
+  }
+  function yearTicks(t0, t1) {
+    const y0 = new Date(t0).getUTCFullYear(), y1 = new Date(t1).getUTCFullYear(), span = y1 - y0;
+    const step = span > 80 ? 20 : span > 40 ? 10 : span > 16 ? 5 : span > 7 ? 2 : 1;
+    const out = []; for (let y = Math.ceil(y0 / step) * step; y <= y1; y += step) { const t = Date.UTC(y, 0, 1); if (t >= t0) out.push([t, String(y)]); }
+    return out;
+  }
+  const quant = (a, q) => { const b = [...a].sort((x, y) => x - y); const i = (b.length - 1) * q, lo = Math.floor(i); return b[lo] + (b[Math.min(lo + 1, b.length - 1)] - b[lo]) * (i - lo); };
+  const L = 50, R = 50, T = 12, B = 26;
+  const CH = {};
+
+  function draw(key) {
+    const ch = M.charts[key], ser = SER[key];
+    const ids = st.on.filter(id => ser[id]);
+    const box = $(`#md_${key}`);
+    // Breite = echte Breite des Kastens: auf dem Handy bleibt die Schrift lesbar
+    const W = Math.max(340, Math.min(1100, Math.round(box.clientWidth || 1000))), H = W < 600 ? 290 : 330;
+    if (!ids.length) { box.innerHTML = `<svg viewBox="0 0 ${W} ${H}"><text x="${W / 2}" y="${H / 2}" text-anchor="middle" fill="${C('muted')}">Kein Land gewählt</text></svg>`; CH[key] = null; return; }
+    let t1 = Math.max(...ids.map(id => ser[id].t[ser[id].t.length - 1]));
+    let t0 = st.per === 'max' ? Math.min(...ids.map(id => ser[id].t[0])) : Date.UTC(new Date(t1).getUTCFullYear() - +st.per, new Date(t1).getUTCMonth(), 1);
+    const vis = []; for (const id of ids) ser[id].t.forEach((t, i) => { const v = ser[id].v[i]; if (t >= t0 && t <= t1 && v != null) vis.push(v); });
+    if (!vis.length) { box.innerHTML = `<svg viewBox="0 0 ${W} ${H}"><text x="${W / 2}" y="${H / 2}" text-anchor="middle" fill="${C('muted')}">Keine Daten in diesem Zeitraum</text></svg>`; CH[key] = null; return; }
+    let lo = st.scale === 'fokus' ? quant(vis, 0.005) : Math.min(...vis), hi = st.scale === 'fokus' ? quant(vis, 0.995) : Math.max(...vis);
+    lo = Math.min(lo, 0); hi = Math.max(hi, 0); if (hi - lo < 1) hi = lo + 1;
+    const pad = (hi - lo) * 0.06; lo -= pad; hi += pad;
+    const X = t => L + (t - t0) / (t1 - t0) * (W - L - R), Y = v => T + (1 - (v - lo) / (hi - lo)) * (H - T - B);
+    const { out: yt, step } = ticks(lo, hi, 6), dec = step < 1 ? 1 : 0;
+    let g = `<defs><clipPath id="mdclip_${key}"><rect x="${L}" y="${T}" width="${W - L - R}" height="${H - T - B}"/></clipPath></defs>`;
+    for (const v of yt) { const y = Y(v).toFixed(1); g += `<line x1="${L}" x2="${W - R}" y1="${y}" y2="${y}" stroke="${v === 0 ? C('line-2') : C('line')}" ${v === 0 ? 'stroke-width="1.4"' : ''}/>`
+      + `<text x="${L - 6}" y="${+y + 4}" text-anchor="end" fill="${C('muted')}" font-family="var(--mono)" font-size="11">${nf(v, dec)} %</text>`
+      + `<text x="${W - R + 6}" y="${+y + 4}" fill="${C('muted')}" font-family="var(--mono)" font-size="11">${nf(v, dec)} %</text>`; }
+    for (const [t, lab] of yearTicks(t0, t1)) { const x = X(t).toFixed(1); g += `<line x1="${x}" x2="${x}" y1="${T}" y2="${H - B}" stroke="${C('line')}" stroke-dasharray="2 4"/><text x="${x}" y="${H - 8}" text-anchor="middle" fill="${C('muted')}" font-family="var(--mono)" font-size="11">${lab}</text>`; }
+    g += `<g clip-path="url(#mdclip_${key})">`;
+    for (const id of ids) {
+      const s = ser[id]; let d = '', pen = false;
+      s.t.forEach((t, i) => { const v = s.v[i]; if (t < t0 || t > t1 || v == null) { pen = false; return; } d += (pen ? 'L' : 'M') + X(t).toFixed(1) + ' ' + Y(v).toFixed(1); pen = true; });
+      g += `<path d="${d}" fill="none" stroke="${COLOR[id]}" stroke-width="${id === 'DEU' ? 1.3 : 1.6}" ${id === 'DEU' ? 'stroke-dasharray="5 3"' : ''} stroke-linejoin="round"/>`;
+    }
+    g += `</g><g class="md-x" pointer-events="none"></g>`;
+    box.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(ch.title)}: Verlauf je Land">${g}</svg><div class="tip md-tip" hidden></div>`;
+    CH[key] = { t0, t1, X, Y, lo, hi, ids, ser, W, H };
+  }
+  function near(ts, t) { let a = 0, b = ts.length - 1; if (t < ts[0]) return -1; while (a < b) { const m = (a + b + 1) >> 1; if (ts[m] <= t) a = m; else b = m - 1; } return a; }
+  function hide(box) { if (!box) return; const g = box.querySelector('g.md-x'); if (g) g.innerHTML = ''; const tp = box.querySelector('.md-tip'); if (tp) tp.hidden = true; }
+  function hover(ev) {
+    const box = ev.target.closest && ev.target.closest('.chartbox[data-md]'); if (!box) return;
+    const c = CH[box.dataset.md], svg = box.querySelector('svg'); if (!c || !svg) return;
+    const { W, H } = c;
+    const r = svg.getBoundingClientRect(), k = W / r.width, x = (ev.clientX - r.left) * k;
+    if (x < L || x > W - R) { hide(box); return; }
+    const t = c.t0 + (x - L) / (W - L - R) * (c.t1 - c.t0);
+    const md = new Date(t), tm = Date.UTC(md.getUTCFullYear(), md.getUTCMonth(), 1);
+    let rows = '', dots = '';
+    for (const id of c.ids) {
+      const s = c.ser[id], i = near(s.t, tm);
+      const ok = i >= 0 && tm - s.t[i] < 100 * 864e5 && s.v[i] != null;   // hoechstens ein Quartal alt
+      rows += `<div class="r"><span><span style="color:${COLOR[id]}">&#9679;</span> ${esc(label(id))}</span><b>${ok ? nf(s.v[i]) + ' %' : '–'}</b></div>`;
+      if (ok) { const y = Math.max(T, Math.min(H - B, c.Y(s.v[i]))); dots += `<circle cx="${c.X(s.t[i]).toFixed(1)}" cy="${y.toFixed(1)}" r="3.2" fill="${COLOR[id]}" stroke="${C('bg')}" stroke-width="1.2"/>`; }
+    }
+    const lx = c.X(tm).toFixed(1);
+    svg.querySelector('g.md-x').innerHTML = `<line x1="${lx}" x2="${lx}" y1="${T}" y2="${H - B}" stroke="${C('fg-2')}" stroke-dasharray="3 3"/>` + dots;
+    const tip = box.querySelector('.md-tip');
+    tip.innerHTML = `<div class="t">${String(md.getUTCMonth() + 1).padStart(2, '0')}.${md.getUTCFullYear()}</div>` + rows;
+    tip.hidden = false;
+    const bw = box.clientWidth, w = tip.offsetWidth; let left = lx / k + 14; if (left + w > bw) left = lx / k - w - 14;
+    tip.style.left = Math.max(4, left) + 'px'; tip.style.top = '8px';
+  }
+  $('#mdCharts').innerHTML = Object.entries(M.charts).map(([k, ch]) => {
+    const ends = Object.entries(ch.series).map(([id, s]) => `${id === 'DEU' ? 'DE' : id === 'USD' ? 'USA' : id} ${s.d[0].slice(0, 4)}–${s.d[s.d.length - 1].split('-').reverse().join('/')}`).join(' · ');
+    return `<section class="panel"><div class="ph"><span>${esc(ch.title)}</span><span class="eyebrow">${esc(ch.unit)}</span></div>
+      <div class="pb"><div class="chartbox" id="md_${k}" data-md="${k}"></div><div class="note">${esc(ch.note)}<br>Daten: ${esc(ends)}</div></div></section>`;
+  }).join('');
+  const drawAll = () => Object.keys(M.charts).forEach(draw);
+  $('#mdView').addEventListener('pointermove', hover);
+  $('#mdView').addEventListener('pointerdown', hover);
+  $('#mdView').addEventListener('pointerout', ev => { if (ev.pointerType === 'touch') return; const box = ev.target.closest && ev.target.closest('.chartbox[data-md]'); if (box && !(ev.relatedTarget && box.contains(ev.relatedTarget))) hide(box); });
+  document.addEventListener('pointerdown', ev => { const own = ev.target.closest && ev.target.closest('.chartbox[data-md]'); document.querySelectorAll('#mdView .chartbox[data-md]').forEach(b => { if (b !== own) hide(b); }); });
+  let rz = null; window.addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(drawAll, 150); });
+  upd(); drawAll();
+};
+</script>
+
+<script>
 (async function () {
   const $ = s => document.querySelector(s);
   let D;
   let MODE = 'alfred';  // Standard: strengere Echtzeit-Variante
   try { MODE = localStorage.getItem('mlc_mode') || 'alfred'; } catch (e) {}
-  if (['#alfred', '#fred', '#faktoren', '#termine', '#statistik'].includes(location.hash)) MODE = location.hash.slice(1);
+  if (['#alfred', '#fred', '#faktoren', '#termine', '#statistik', '#makrodaten'].includes(location.hash)) MODE = location.hash.slice(1);
   document.querySelectorAll('#modeSeg button').forEach(b => {
     b.setAttribute('aria-pressed', b.dataset.m === MODE);
     b.addEventListener('click', () => { if (b.dataset.m === MODE) return; try { localStorage.setItem('mlc_mode', b.dataset.m); } catch (e) {} location.hash = b.dataset.m; location.reload(); });
@@ -1518,6 +1664,13 @@ body{margin:0} .rep{max-width:1200px;margin:0 auto;padding:24px 16px;display:gri
     document.querySelector('.brand .sub').textContent = 'US-Datentermine · Zinsentscheide der 8 Notenbanken';
     try { await window.renderTermine(); }
     catch (e) { $('#termView').innerHTML = '<div class="panel err">Die Termine (termine.json) konnten nicht geladen werden. Bitte die Seite neu laden.</div>'; console.error(e); }
+    return;
+  }
+  if (MODE === 'makrodaten') {
+    $('#macroView').hidden = true; $('#mdView').hidden = false;
+    document.querySelector('.brand .sub').textContent = 'Inflation · Leitzins · Realzins · Renditen · Arbeitslosenquote';
+    try { await window.renderMakrodaten(); }
+    catch (e) { $('#mdView').innerHTML = '<div class="panel err">Die Makrodaten (makro.json) konnten nicht geladen werden. Bitte die Seite neu laden.</div>'; console.error(e); }
     return;
   }
   if (MODE === 'statistik') {

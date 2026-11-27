@@ -440,3 +440,31 @@ def test_wochenraster_ohne_zukunftsdatum():
     assert d[-1] == pd.Timestamp("2026-11-18") and d[-2] == pd.Timestamp("2026-11-13")
     d = P.week_dates(price[:"2026-11-13"], pd.Timestamp("2026-11-13"))            # Lauf am Freitag
     assert d[-1] == pd.Timestamp("2026-11-13") and d[-2] == pd.Timestamp("2026-11-06")
+
+
+def test_makrodaten_struktur_und_plausibel():
+    """makro.json: alle fuenf Grafiken, gueltige Daten, Realzins = Leitzins - Inflation, plausible Wertebereiche."""
+    import json
+    f = Path(__file__).resolve().parents[1] / "makro_ml" / "output" / "makro.json"
+    if not f.exists():
+        pytest.skip("makro_daten.py noch nicht gelaufen")
+    d = json.loads(f.read_text())
+    assert set(d["charts"]) == {"infl", "rate", "real", "y10", "unr"}
+    for k, ch in d["charts"].items():
+        assert len(ch["series"]) >= 8, k
+        for cid, s in ch["series"].items():
+            assert len(s["d"]) == len(s["v"]) and s["d"] == sorted(s["d"]), (k, cid)
+            v = [x for x in s["v"] if x is not None]
+            lim = {"infl": (-40, 300), "rate": (-2, 60), "real": (-300, 60), "y10": (-1.5, 25), "unr": (0, 30)}[k]
+            assert lim[0] <= min(v) and max(v) <= lim[1], (k, cid, min(v), max(v))
+    infl, rate, real = (d["charts"][k]["series"]["USD"] for k in ("infl", "rate", "real"))
+    i = dict(zip(infl["d"], infl["v"])); r = dict(zip(rate["d"], rate["v"]))
+    for dd, v in list(zip(real["d"], real["v"]))[-24:]:
+        assert v == pytest.approx(r[dd] - i[dd], abs=2e-3), dd
+
+
+def test_makrodaten_monatswert_ein_wert_je_monat():
+    import makro_daten as md
+    s = pd.Series([1.0, 2.0, 3.0], index=pd.to_datetime(["2026-01-05", "2026-01-31", "2026-02-15"]))
+    m = md.monthly_end(s)
+    assert list(m.index) == [pd.Timestamp("2026-01-01"), pd.Timestamp("2026-02-01")] and list(m) == [2.0, 3.0]

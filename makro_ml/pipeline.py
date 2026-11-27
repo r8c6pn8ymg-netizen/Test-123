@@ -542,6 +542,13 @@ def main(refresh: bool = True):
     except Exception as e:
         failed.append("Termine")
         print(f"  ! Termine fehlgeschlagen (termine.json ist NICHT aktualisiert): {e}", file=sys.stderr)
+    # Makrodaten-Reiter: lange Historien (Inflation, Leitzins, Realzins, Renditen, Arbeitslosenquote), nur Anzeige
+    try:
+        import makro_daten
+        makro_daten.main(refresh)
+    except Exception as e:
+        failed.append("Makrodaten")
+        print(f"  ! Makrodaten fehlgeschlagen (makro.json ist NICHT aktualisiert): {e}", file=sys.stderr)
     print("Vergleich FRED vs. ALFRED (Ø DA aller Kandidaten | bestanden | Ø DA Schlusstest):")
     for c in comp:
         print(f"  {c['basis']:9s} FRED {c['da_fred']:5.1f} | {c['pass_fred']:3d} | {c['post_fred']}   "

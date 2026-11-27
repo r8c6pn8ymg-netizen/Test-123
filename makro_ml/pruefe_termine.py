@@ -79,10 +79,12 @@ def official_cb() -> dict:
     for y, end in ((Y0, f"Schedule for {Y1}"), (Y1, "See Blackout")):
         off["CAD"] |= {date(y, M[m], int(d)) for m, d in
                        re.findall(r"(\w+) (\d{1,2}) Interest rate announcement", between(x, f"Schedule for {y}", end)) if m in M}
-    x = page("rba")
+    # RBA schreibt die Ueberschrift mal "schedules", mal "schedule" (Nov. 2026 geaendert) -> beide akzeptieren
+    x = page("rba").replace("Board meeting schedules", "Board meeting schedule")
     off["AUD"] = set()
-    for y, end in ((Y0, f"Board meeting schedules {Y1}"), (Y1, "Related Information")):
-        seg = between(x, f"Board meeting schedules {y}", end)
+    for y in (Y0, Y1):
+        end = f"Board meeting schedule {y + 1}" if f"Board meeting schedule {y + 1}" in x else "Related Information"
+        seg = between(x, f"Board meeting schedule {y}", end)
         off["AUD"] |= {date(y, M[m2], int(d2)) for d1, m1, d2, m2 in
                        re.findall(r"(\d{1,2})(?: (\w+))?–(\d{1,2}) (\w+)", seg) if m2 in M}
     x = page("fomc")

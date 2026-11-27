@@ -20,3 +20,8 @@ liegen dort unter genau diesen Namen neben der Seite (`files`: `data_fred.json` 
 Reiter **Statistik** zusätzlich: `strategie.js` (aus `makro_ml/`), `stats_index.json` und `stats/<id>.json`
 (aus `output/`, 46 Dateien, zusammen ca. 50 MB). Tests: `python3 -m pytest tests/test_returns_stats.py tests/test_strategie.py -q`
 (offline; der Strategie-Test vergleicht `strategie.js` per Node mit der Python-Gegenrechnung `strategie_ref.py`).
+
+Reiter **Makrodaten**: `makro_daten.py` (läuft in `pipeline.py` mit, einzeln ca. 30 Sek.) schreibt `output/makro.json`
+(Inflation, Leitzins, Realzins, 10-jährige Renditen, Arbeitslosenquote je Währungsraum, ab 1914 je nach Land;
+Quellen BIS, FRED, EZB). Veröffentlicht als `makro.json` → `output/makro.json`. Nur Anzeige, keine Modelle.
+Die Reiter „Makro ML · FRED/ALFRED“ heißen auf der Seite jetzt „Währungsdaten FRED/ALFRED“.
