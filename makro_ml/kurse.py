@@ -163,6 +163,10 @@ def main() -> int:
                 e = encode(c[t], len(c))
                 if e:
                     per_ticker[t][iv_id] = e
+    n_ok = sum(1 for d in per_ticker.values() if d)
+    if n_ok < 450:   # zu wenige Firmen: alten Stand NICHT ueberschreiben
+        print(f"FEHLER: nur {n_ok} Firmen mit Kursen – Dateien nicht geschrieben")
+        return 1
     chunks: dict[str, dict] = {}
     for t, d in per_ticker.items():
         if d:
@@ -175,7 +179,6 @@ def main() -> int:
             "intervals": [{"id": i, **axes[i]} for i, *_ in INTERVALS], "missing": missing,
             "source": "Yahoo Finance (regulaere Handelszeit, split-bereinigt, nicht dividendenbereinigt)"}
     (OUT / "kurse_index.json").write_text(ds.to_json(meta), encoding="utf-8")
-    n_ok = sum(1 for d in per_ticker.values() if d)
     print(f"Kurscharts: {n_ok} Firmen, ohne Kurse: {', '.join(missing) or 'keine'} · {time.time() - t0:.0f} s")
     return 1 if n_ok < 450 else 0
 

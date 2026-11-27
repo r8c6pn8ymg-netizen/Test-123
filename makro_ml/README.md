@@ -38,3 +38,8 @@ Darüber der Kurschart je Aktie: `kurse.py` (in `pipeline.py`, ca. 3 Min.) schre
 Zeitachse je Zeiteinheit) und `output/kurse/<Buchstabe>.json` (Kurse in Cent-Differenzen, verlustfrei). Zeiteinheiten 1/5/15/30 Min,
 1/2/4/12 Std, 1 Tag, 1 Woche, 1/3/6/12 Monate; Quelle Yahoo (reguläre Handelszeit, split-bereinigt). Stand = letzter
 Tageslauf, kein Echtzeitkurs. Die Veröffentlichung ist größer als 64 MB je Vorgang und wird deshalb in zwei Schritten hochgeladen.
+Fehlt im letzten SEC-Jahresbericht eine passende Aktienzahl (Meldung je Aktiengattung, z. B. Visa, Berkshire), nimmt
+`firmen.py` die Gesamt-Aktienzahl von Yahoo (alle Gattungen umgerechnet, Historie ab ca. 2015), sonst die zuletzt gemeldete
+SEC-Aktienzahl; die Seite nennt die Quelle im Hinweis.
+**Ausfall einer Quelle (z. B. Yahoo):** Unternehmensbewertung, Kurscharts und Gold behalten den letzten Stand; `pipeline.py`
+schreibt `output/status.json` (Feld `stale`), die Seite zeigt „Alt vom …“. Alle anderen Teile werden normal aktualisiert.

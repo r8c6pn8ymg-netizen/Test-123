@@ -97,6 +97,7 @@ label.chk.off { opacity: .45; }
 .fi-iv button { min-width: 0; padding: 5px 9px; }
 .fi-px { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 16px; margin-bottom: 6px; }
 .fi-px .big { font: 600 22px var(--mono); color: var(--fg); }
+.fi-stale { margin: 4px 0 12px; padding: 9px 12px; border-radius: 8px; border: 1px solid var(--warn); color: var(--warn); font-size: 13px; }
 .fi-up { color: var(--bull); } .fi-dn { color: var(--bear); }
 .mdc { display: inline-flex; align-items: center; gap: 6px; font: 500 12px var(--sans); padding: 5px 11px; border-radius: 999px; border: 1px solid var(--line-2); background: none; color: var(--fg); cursor: pointer; }
 .md-explain { color: var(--fg-2); font-size: 13px; line-height: 1.55; max-width: 95ch; background: var(--accent-bg); border-left: 3px solid var(--accent); padding: 8px 12px; border-radius: 0 8px 8px 0; }
@@ -534,6 +535,7 @@ textarea { width: 100%; resize: vertical; }
       <div class="ph"><span>Firmen des S&amp;P 500</span><span class="eyebrow" id="fiStamp"></span></div>
       <div class="pb">
         <div class="fld"><label for="fiSearch">Ticker oder Name eingeben</label><input id="fiSearch" class="fi-search" list="fiList" autocomplete="off" placeholder="z. B. AAPL oder Apple"><datalist id="fiList"></datalist></div>
+        <div id="fiStale"></div>
         <details class="fi-all" id="fiAll"><summary>Alle Firmen anzeigen und auswählen</summary><div class="fi-list" id="fiTable"></div></details>
       </div>
     </section>
@@ -1556,6 +1558,10 @@ body{margin:0} .rep{max-width:1200px;margin:0 auto;padding:24px 16px;display:gri
 window.renderFirmen = async function () {
   const $ = s => document.querySelector(s);
   const IDX = await (await fetch('firmen_index.json', { cache: 'no-store' })).json();
+  // Tagesstatus: Teile, die heute nicht neu geladen werden konnten (z. B. Yahoo nicht erreichbar) -> Hinweis "alt"
+  let STALE = {};
+  try { const r = await fetch('status.json', { cache: 'no-store' }); if (r.ok) STALE = (await r.json()).stale || {}; } catch (e) { STALE = {}; }
+  const dmy = g => g ? g.slice(0, 10).split('-').reverse().join('.') : '–';
   const css = getComputedStyle(document.documentElement);
   const C = n => css.getPropertyValue('--' + n).trim();
   const esc = v => String(v ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -1567,6 +1573,7 @@ window.renderFirmen = async function () {
   const fmtU = (v, u) => v == null || !isFinite(v) ? '–' : nf(v, u === 'Mrd. $' && Math.abs(v) >= 100 ? 0 : dec(u)) + (u === '%' ? ' %' : u === 'x' ? 'x' : u === '$' ? ' $' : ' ' + u);
   $('#stamp').innerHTML = window.freshPill ? window.freshPill(IDX.generated) : '';
   $('#fiStamp').textContent = `${IDX.firms.length} Firmen · Stand ${IDX.generated.slice(0, 10).split('-').reverse().join('.')}`;
+  if (STALE.firmen) $('#fiStale').innerHTML = `<div class="fi-stale"><b>Alt vom ${dmy(STALE.firmen.seit || IDX.generated)}</b> – heute keine aktuellen Daten (Quelle nicht erreichbar). Kennzahlen und Kurse zeigen den letzten Stand; morgen früh wird automatisch neu geladen.</div>`;
   // Auswahl: Eingabe mit Vorschlaegen und aufklappbare Liste aller Firmen
   const sorted = [...IDX.firms].sort((a, b) => a.t.localeCompare(b.t));
   $('#fiList').innerHTML = sorted.map(f => `<option value="${esc(f.t)}">${esc(f.n)}</option>`).join('');
@@ -1687,6 +1694,7 @@ window.renderFirmen = async function () {
     if (!rec) { box.innerHTML = '<section class="panel"><div class="pb note">Für diese Aktie liegen keine Kursdaten vor.</div></section>'; PX = null; return; }
     if (!ST.iv || !rec[ST.iv]) ST.iv = rec['1D'] ? '1D' : Object.keys(rec)[0];
     box.innerHTML = `<section class="panel"><div class="ph"><span>Kurschart ${esc(t)}</span><span class="eyebrow">Stand ${KIDX.generated.slice(0, 10).split('-').reverse().join('.')} · Yahoo</span></div><div class="pb">
+      ${STALE.kurse ? `<div class="fi-stale"><b>Alt vom ${dmy(STALE.kurse.seit || KIDX.generated)}</b> – heute keine aktuellen Kurse (Yahoo nicht erreichbar). Der Chart zeigt den letzten Stand.</div>` : ''}
       <div class="seg fi-iv" id="fiIv">${KIDX.intervals.filter(iv => rec[iv.id]).map(iv => `<button type="button" data-v="${iv.id}" aria-pressed="${iv.id === ST.iv}">${esc(iv.label)}</button>`).join('')}</div>
       <div class="seg fi-iv" id="fiSc"><button type="button" data-v="lin" aria-pressed="${!ST.lg}">Linear</button><button type="button" data-v="log" aria-pressed="${!!ST.lg}" title="Gleiche prozentuale Bewegung = gleiche Höhe (sinnvoll für lange Zeiträume)">Logarithmisch</button></div>
       <div class="fi-px" id="fiPxHead"></div>
@@ -1871,7 +1879,7 @@ window.renderMakrodaten = async function () {
     const cids = isC ? CMD.map(c => c.id).filter(id => ch.series[id + '_lvl']) : mu ? [...new Set(Object.keys(ch.series).map(id => id.split('_')[0]))] : Object.keys(ch.series);
     // neuester Wert je Land (bei Laufzeiten: der neueste der Laufzeiten)
     const lastD = c => Object.entries(ch.series).filter(([id]) => (mu ? id.split('_')[0] : id) === c).map(([, s]) => s.d[s.d.length - 1]).sort().pop();
-    const ends = isC ? [...new Set(cids.map(c => (c === 'GOLD' ? 'Gold ' : 'IWF ') + ch.series[c + '_lvl'].d.slice(-1)[0].split('-').reverse().join('/')))].join(' · ')
+    const ends = isC ? [...new Set(cids.map(c => (c === 'GOLD' ? 'Gold ' : 'IWF ') + ch.series[c + '_lvl'].d.slice(-1)[0].split('-').reverse().join('/') + ((M.stale || []).includes(c) ? ' (alt – Quelle heute nicht erreichbar)' : '')))].join(' · ')
       : cids.map(c => `${short(c)} ${lastD(c).split('-').reverse().join('/')}`).join(' · ');
     const chips = isC ? CMD.filter(c => cids.includes(c.id)).map(c => `<button type="button" class="mdc" data-id="${c.id}" title="wichtig für ${esc(c.rel)}" aria-pressed="${st.on.includes(c.id)}"><i style="background:${c.color}"></i>${esc(c.label)}</button>`).join('')
       : M.countries.filter(c => cids.includes(c.id)).map(c => `<button type="button" class="mdc" data-id="${c.id}" title="${esc(c.label)}" aria-pressed="${st.on.includes(c.id)}"><i style="background:${COLOR[c.id]}"></i>${short(c.id)}</button>`).join('');

@@ -619,3 +619,37 @@ def test_kurse_buendelung_kalender():
     assert len(h) == 4 and str(h.index[1].date()) == "2025-07-01"
     w = kurse.bundle_calendar(c, "W")
     assert all(t.weekday() == 0 for t in w.index[1:])               # Woche beginnt am Montag
+
+
+# --- Ausfall einer Quelle (z. B. Yahoo): letzter Stand bleibt, als veraltet markiert -------------------
+def test_ausfall_mit_altem_stand_wird_veraltet(tmp_path):
+    import pipeline
+    (tmp_path / "firmen_index.json").write_text('{"generated": "2026-11-26T07:50Z"}')
+    stale, failed = {}, []
+
+    def yahoo_weg():
+        raise ConnectionError("Yahoo nicht erreichbar")
+    pipeline.run_soft("Unternehmen", "firmen", "firmen_index.json", yahoo_weg, stale, failed, out=tmp_path)
+    assert failed == [] and stale["firmen"]["seit"] == "2026-11-26T07:50Z" and "Yahoo" in stale["firmen"]["grund"]
+    pipeline.run_soft("Kurscharts", "kurse", "kurse_index.json", lambda: 1, stale, failed, out=tmp_path)
+    assert failed == ["Kurscharts"]                                  # kein alter Stand -> echter Fehler
+    stale2, failed2 = {}, []
+    pipeline.run_soft("Unternehmen", "firmen", "firmen_index.json", lambda: 0, stale2, failed2, out=tmp_path)
+    assert stale2 == {} and failed2 == []                            # Normalfall
+
+
+def test_firmen_ersatz_aktienzahl():
+    import firmen
+    f = {k: firmen._annual(_facts(), c, instant=False) for k, c in firmen.DUR.items()}
+    fy = set(str(x.date()) for x in f["rev"].index)
+    f.update({k: firmen._annual(_facts(), c, instant=True, fy_ends=fy) for k, c in firmen.INST.items()})
+    f = {k: {"end": [str(x.date()) for x in d.index], "val": d["val"].tolist(), "filed": [str(x.date()) for x in d["filed"]],
+             "val0": d["val0"].tolist(), "filed0": [str(x.date()) for x in d["filed0"]]} for k, d in f.items()}
+    close = pd.Series(100.0, index=pd.date_range("2021-01-01", "2022-06-01", freq="MS"))
+    alt = pd.Series([2e9, 4e9], index=pd.to_datetime(["2021-01-10", "2022-03-15"]))
+    m = firmen.compute(f, close, pd.Series(dtype=float), alt_shares=alt, sec_shares=False)
+    pe = dict(zip(m["pe"]["d"], m["pe"]["v"]))
+    assert pe["2021-02"] == pytest.approx(100 * 2e9 / 10e9)          # Ersatz-Aktienzahl statt SEC (1 Mrd.)
+    assert pe["2022-02"] == pytest.approx(100 * 2e9 / 12e9, abs=1e-3)  # neuer Wert erst ab Maerz bekannt
+    assert pe["2022-03"] == pytest.approx(100 * 4e9 / 12e9, abs=1e-3)
+    assert m["_mcap_shares"] is None and m["_shares_any"] is None     # SEC-Aktienzahl bewusst nicht genutzt

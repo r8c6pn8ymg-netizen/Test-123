@@ -21,6 +21,7 @@ Gegen "positive Varianz" (Glueckstreffer) muss ein Modell bestehen:
 """
 from __future__ import annotations
 
+import json
 import sys
 import warnings
 from dataclasses import dataclass
@@ -500,6 +501,28 @@ def realtime_features(sid: str, how: str, today: pd.Timestamp, refresh: bool) ->
     return pd.DataFrame.from_dict(rows, orient="index", columns=["lvl", "d3", "d12"]).sort_index()
 
 
+def run_soft(part: str, key: str, index_file: str, run, stale: dict, failed: list, out: Path | None = None) -> None:
+    """Teil ausfuehren, der an Yahoo/SEC haengt. Schlaegt er fehl (Ausnahme oder Rueckgabe ungleich 0), bleibt der letzte
+    Stand stehen und wird in stale vermerkt (Seite zeigt "alt vom ..."); nur ohne alten Stand zaehlt es als Fehler."""
+    out = out or OUT
+    try:
+        if run():
+            raise RuntimeError("zu wenige Firmen")
+    except Exception as e:
+        old = out / index_file
+        if old.exists():
+            try:
+                since = json.loads(old.read_text(encoding="utf-8")).get("generated")
+            except Exception:
+                since = None
+            stale[key] = {"seit": since, "grund": f"{type(e).__name__}: {e}"[:200]}
+            print(f"  ! WARNUNG {part}: heute keine neuen Daten – letzter Stand ({since}) bleibt, als veraltet markiert: {e}",
+                  file=sys.stderr)
+        else:
+            failed.append(part)
+            print(f"  ! {part} fehlgeschlagen und kein alter Stand vorhanden: {e}", file=sys.stderr)
+
+
 def main(refresh: bool = True):
     today = pd.Timestamp(datetime.now(timezone.utc).date())  # Kalendertag in UTC (wie bisher auf dem Server)
     outs, stats = {}, {}
@@ -549,22 +572,22 @@ def main(refresh: bool = True):
     except Exception as e:
         failed.append("Makrodaten")
         print(f"  ! Makrodaten fehlgeschlagen (makro.json ist NICHT aktualisiert): {e}", file=sys.stderr)
-    # Unternehmensbewertung (Mikro): Kennzahlen der S&P-500-Firmen aus SEC-Jahresberichten, nur Anzeige
+    # Unternehmensbewertung (Mikro) und Kurscharts: haengen an Yahoo/SEC. Faellt eine Quelle aus, bleibt der letzte
+    # Stand stehen und wird auf der Seite als veraltet gekennzeichnet (status.json); nur ohne alten Stand = Fehler.
+    stale: dict[str, dict] = {}
+
+    import firmen
+    import kurse
+    run_soft("Unternehmen", "firmen", "firmen_index.json", lambda: firmen.main(refresh), stale, failed)
+    run_soft("Kurscharts", "kurse", "kurse_index.json", kurse.main, stale, failed)
     try:
-        import firmen
-        if firmen.main(refresh):
-            raise RuntimeError("zu wenige Firmen geladen")
-    except Exception as e:
-        failed.append("Unternehmen")
-        print(f"  ! Unternehmen fehlgeschlagen (firmen_index.json ggf. NICHT aktualisiert): {e}", file=sys.stderr)
-    # Kurscharts je Firma (1 Minute bis 12 Monate), nur Anzeige
-    try:
-        import kurse
-        if kurse.main():
-            raise RuntimeError("zu wenige Firmen mit Kursen")
-    except Exception as e:
-        failed.append("Kurscharts")
-        print(f"  ! Kurscharts fehlgeschlagen (kurse_index.json ggf. NICHT aktualisiert): {e}", file=sys.stderr)
+        import makro_daten as _md
+        for cid in _md.STALE:
+            stale[f"makro:{cid}"] = {"seit": None, "grund": "Quelle nicht erreichbar, letzter Stand weiterverwendet"}
+    except Exception:
+        pass
+    (OUT / "status.json").write_text(ds.to_json({"generated": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%MZ"),
+                                                 "stale": stale}), encoding="utf-8")
     print("Vergleich FRED vs. ALFRED (Ø DA aller Kandidaten | bestanden | Ø DA Schlusstest):")
     for c in comp:
         print(f"  {c['basis']:9s} FRED {c['da_fred']:5.1f} | {c['pass_fred']:3d} | {c['post_fred']}   "

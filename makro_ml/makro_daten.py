@@ -439,9 +439,16 @@ def load(refresh: bool) -> tuple[dict, list]:
     for cid_, _lab, sid, *_ in COMMODITIES:
         try:
             lvl = gold() if sid is None else monthly_mean(ds.fred(sid, refresh))
+            if not len(lvl.dropna()):
+                raise ValueError("keine Daten")
         except Exception as e:
-            missing.append(f"cmd:{cid_} ({type(e).__name__})")
-            continue
+            old = previous_series("cmd", f"{cid_}_lvl")
+            if old is None:
+                missing.append(f"cmd:{cid_} ({type(e).__name__})")
+                continue
+            lvl = old   # Quelle (z. B. Yahoo) nicht erreichbar -> letzter Stand bleibt, als veraltet gemeldet
+            missing.append(f"cmd:{cid_} veraltet, Stand {old.index[-1]:%m/%Y} ({type(e).__name__})")
+            STALE.append(cid_)
         put("cmd", f"{cid_}_lvl", lambda: lvl)
         put("cmd", f"{cid_}_yoy", lambda: lvl.pct_change(12, fill_method=None).mul(100).dropna())
     for cid, *_ in COUNTRIES:
@@ -452,6 +459,20 @@ def load(refresh: bool) -> tuple[dict, list]:
     return data, missing
 
 
+STALE: list[str] = []   # Reihen, die heute nicht neu geladen werden konnten (letzter Stand weiterverwendet)
+
+
+def previous_series(chart: str, sid: str) -> pd.Series | None:
+    """Reihe aus der zuletzt geschriebenen makro.json (Ersatz bei Ausfall einer Quelle)."""
+    try:
+        import json
+        old = json.loads((OUT / "makro.json").read_text(encoding="utf-8"))["charts"][chart]["series"][sid]
+        s = pd.Series(old["v"], index=pd.to_datetime(old["d"], format="%Y-%m"), dtype=float).dropna()
+        return s if len(s) else None
+    except Exception:
+        return None
+
+
 def pack(s: pd.Series) -> dict:
     vals = [None if not math.isfinite(v) else round(float(v), 3) for v in s.values]
     return {"d": [d.strftime("%Y-%m") for d in s.index], "v": vals}
@@ -459,7 +480,7 @@ def pack(s: pd.Series) -> dict:
 
 def main(refresh: bool = True) -> dict:
     data, missing = load(refresh)
-    out = {"generated": pd.Timestamp.now(tz="UTC").strftime("%Y-%m-%dT%H:%MZ"),
+    out = {"generated": pd.Timestamp.now(tz="UTC").strftime("%Y-%m-%dT%H:%MZ"), "stale": STALE,
            "countries": [{"id": c, "label": lab} for c, lab, _, _ in COUNTRIES],
            "charts": {k: dict(CHARTS[k], series={cid: pack(s) for cid, s in data[k].items()}) for k in ORDER},
            "ratings": {"asof": RATINGS_ASOF, "rows": RATINGS},

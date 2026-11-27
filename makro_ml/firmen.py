@@ -209,8 +209,9 @@ def _annual(facts: dict, concepts: list[str], instant: bool, fy_ends: set | None
 
 
 # Neue Holding mit neuer SEC-Nummer: die Jahresberichte davor stehen unter der alten Nummer (wird zusammengefuehrt)
-# Firmen, deren Aktienzahl/EPS sich auf eine andere Aktiengattung bezieht als der Kurs -> keine Bewertung (KGV usw.)
-NO_VALUATION = {"BRK.B": "Aktienzahl und EPS beziehen sich auf die A-Aktie, der Kurs auf die B-Aktie"}
+# Firmen, deren SEC-Aktienzahl/EPS sich auf eine andere Aktiengattung bezieht als der Kurs: SEC-Aktienzahl NICHT nutzen,
+# stattdessen die Gesamt-Aktienzahl von Yahoo (alle Gattungen in die gehandelte Aktie umgerechnet)
+SEC_OTHER_CLASS = {"BRK.B": "die SEC-Zahlen je A-Aktie gemeldet werden (1 A-Aktie = 1.500 B-Aktien), der Kurs aber der B-Aktie gilt"}
 PREDECESSOR = {2115436: 34088}  # ExxonMobil Holdings Corp (2026) <- Exxon Mobil Corp
 
 
@@ -296,7 +297,30 @@ def checked_shares(shares: pd.Series, ni: pd.Series, eps: pd.Series) -> pd.Serie
     return shares.where(~bad, implied)
 
 
-def compute(f: dict, close: pd.Series, splits: pd.Series) -> dict:
+def yahoo_shares(ticker: str, splits: pd.Series) -> pd.Series | None:
+    """Gesamt-Aktienzahl ueber die Zeit von Yahoo (alle Aktiengattungen, in die gehandelte Aktie umgerechnet), auf die
+    heutige Split-Basis gebracht. Einzelne Ausreisser (> 50 % vom gleitenden Median) werden verworfen."""
+    import yfinance as yf
+    try:
+        h = yf.Ticker(ticker.replace(".", "-")).get_shares_full(start="2009-01-01")
+    except Exception:
+        return None
+    if h is None or not len(h):
+        return None
+    h = pd.Series(h.values, index=pd.DatetimeIndex(h.index).tz_localize(None) if h.index.tz else pd.DatetimeIndex(h.index)).astype(float)
+    h = h[h > 0].sort_index()
+    h = h[~h.index.normalize().duplicated(keep="last")]
+    med = h.rolling(7, center=True, min_periods=1).median()
+    h = h[(h / med).between(0.5, 1.5)]
+    if not len(h):
+        return None
+    return h * pd.Series([split_factor(splits, d) for d in h.index], index=h.index)
+
+
+def compute(f: dict, close: pd.Series, splits: pd.Series, alt_shares: pd.Series | None = None,
+            sec_shares: bool = True) -> dict:
+    """Kennzahlen einer Firma. alt_shares: Ersatz-Aktienzahl (heutige Split-Basis) fuer Monate ohne passende
+    SEC-Aktienzahl; sec_shares=False: SEC-Aktienzahl gar nicht verwenden (andere Aktiengattung)."""
     v = {k: _s(f, k) for k in list(DUR) + list(INST)}
     ends = sorted(set(v["rev"].index) | set(v["ni"].index))
     if not ends:
@@ -345,8 +369,15 @@ def compute(f: dict, close: pd.Series, splits: pd.Series) -> dict:
         if any(ok):
             mi = m_idx[ok]
             r = pd.DataFrame([x for x in rows if x is not None], index=mi)
-            # Aktienzahl der Jahresmeldung, umgerechnet auf heutige Splits -> mit split-bereinigtem Kurs multiplizierbar
-            mcap = c.reindex(mi) * r["shares"]
+            # Aktienzahl der Jahresmeldung, umgerechnet auf heutige Splits -> mit split-bereinigtem Kurs multiplizierbar;
+            # fehlt sie (oder passt die Gattung nicht), Ersatz-Aktienzahl zum Monatsende (nur bereits bekannte Werte)
+            sh_m = pd.to_numeric(r["shares"], errors="coerce") if sec_shares else pd.Series(np.nan, index=mi)
+            if alt_shares is not None and len(alt_shares):
+                me = mi + pd.offsets.MonthEnd(0)
+                pos_a = alt_shares.index.searchsorted(me, side="right") - 1
+                asof = pd.Series([alt_shares.iloc[q] if q >= 0 else np.nan for q in pos_a], index=mi)
+                sh_m = sh_m.fillna(asof)
+            mcap = c.reindex(mi) * sh_m
             monthly = {
                 "pe": mcap / pos(r["ni"]), "ps": mcap / pos(r["rev"]), "fcf_y": r["fcf"] / mcap * 100,
                 "pb": mcap / pos(r["eq"]), "dy": r["div"] / mcap * 100,
@@ -361,8 +392,11 @@ def compute(f: dict, close: pd.Series, splits: pd.Series) -> dict:
         out[k] = {"d": [str(x.date())[:7] for x in s.index], "v": [round(float(x), 4) for x in s.values]}
     # aktuelle Bewertung mit dem heutigen Kurs
     # heutige Bewertung nur mit der Aktienzahl des letzten Geschaeftsjahres (sonst veraltet)
-    last_shares = shares.dropna()
+    last_shares = shares.dropna() if sec_shares else shares.iloc[:0]
     out["_mcap_shares"] = float(last_shares.iloc[-1]) if len(last_shares) and last_shares.index[-1] == idx[-1] else None
+    # letzte ueberhaupt gemeldete Aktienzahl (Ersatz, wenn die aktuelle fehlt): Wert, Geschaeftsjahresende, Einreichung
+    out["_shares_any"] = ((float(last_shares.iloc[-1]), last_shares.index[-1], filed.get(last_shares.index[-1]))
+                          if len(last_shares) else None)
     out["_last"] = {k: (float(s.dropna().iloc[-1]) if s.dropna().size else None) for k, s in
                     (("ni", ni), ("rev", rev), ("fcf", fcf), ("eq", eq), ("div", div))}
     out["_fy"] = str(idx[-1].date())
@@ -406,13 +440,33 @@ def main(refresh: bool = True) -> int:
             cs = close[r.ticker] if r.ticker in close else pd.Series(dtype=float)
             sps = splits[r.ticker].fillna(0) if r.ticker in splits else pd.Series(dtype=float)
             sps = sps[sps > 0]
-            m = compute(f, cs, sps)
-            if r.ticker in NO_VALUATION:
-                for k in ("pe", "ps", "fcf_y", "pb", "dy", "eps", "shares"):
-                    m.pop(k, None)
-                m["_mcap_shares"] = None
+            sec_ok = r.ticker not in SEC_OTHER_CLASS
+            m = compute(f, cs, sps, sec_shares=sec_ok)
             if not m:
                 raise ValueError("keine Jahreszahlen")
+            hint = None
+            if m["_mcap_shares"] is None:
+                # Aktienzahl fehlt im letzten Jahresbericht oder gilt fuer eine andere Gattung -> Ersatz
+                ys = yahoo_shares(r.ticker, sps)
+                why = SEC_OTHER_CLASS.get(r.ticker) or "der letzte SEC-Jahresbericht enthält keine passende Aktienzahl (z. B. Meldung je Aktiengattung)"
+                if ys is not None:
+                    m = compute(f, cs, sps, alt_shares=ys, sec_shares=sec_ok)
+                    m["_mcap_shares"] = float(ys.iloc[-1])
+                    hint = (f"Börsenwert und Bewertung mit der Gesamt-Aktienzahl von Yahoo (alle Aktiengattungen umgerechnet, "
+                            f"Stand {ys.index[-1]:%d.%m.%Y}), weil {why}")
+                elif m["_shares_any"] is not None:
+                    val, fy_end, fd = m["_shares_any"]
+                    alt = pd.Series([val], index=[fd if pd.notna(fd) else fy_end])
+                    m = compute(f, cs, sps, alt_shares=alt, sec_shares=sec_ok)
+                    m["_mcap_shares"] = val
+                    hint = (f"Aktienzahl aus dem Jahresbericht für das Geschäftsjahr bis {fy_end:%d.%m.%Y} (neuere nicht verfügbar) – "
+                            f"Bewertung entsprechend ungenauer; wird mit dem nächsten passenden Bericht aktualisiert")
+                else:
+                    hint = f"keine passende Aktienzahl verfügbar ({why}) – ohne Börsenwert und Bewertung"
+            if not sec_ok:
+                for k in ("eps", "shares"):   # je A-Aktie gemeldet -> wuerde mit dem B-Kurs verwechselt
+                    m.pop(k, None)
+            m.pop("_shares_any", None)
             px = float(last.get(r.ticker)) if pd.notna(last.get(r.ticker)) else None
             sh = m.pop("_mcap_shares")
             lastv = m.pop("_last")
@@ -428,7 +482,7 @@ def main(refresh: bool = True) -> int:
             rec = {"t": r.ticker, "n": r.name, "s": r.sector, "i": r.industry, "px": _sig(px, 6) if px else None,
                    "pxd": str(last_d.get(r.ticker).date()) if pd.notna(last_d.get(r.ticker)) else None,
                    "mcap": _sig(mcap / 1e9) if mcap else None, "fy": fy, "now": {k: _sig(v) for k, v in now.items()},
-                   "hint": NO_VALUATION.get(r.ticker) or (None if now else "keine aktuelle Aktienzahl im letzten Jahresbericht – ohne Börsenwert und Bewertung"),
+                   "hint": hint,
                    "m": pack(m, KINDS)}
             ch = r.ticker[0].upper()
             chunks.setdefault(ch, []).append(rec)
@@ -447,6 +501,9 @@ def main(refresh: bool = True) -> int:
             index.append({"t": r.ticker, "n": r.name, "s": r.sector, "c": ch, "fy": None, "mcap": None})
         if i % 50 == 0:
             print(f"  {i}/{len(sp)} … {time.time() - t0:.0f} s", flush=True)
+    if len(index) - len(failed) < 450:   # zu wenige Firmen: alten Stand NICHT ueberschreiben
+        print(f"FEHLER: nur {len(index) - len(failed)} Firmen mit Daten – Dateien nicht geschrieben")
+        return 1
     (OUT / "firmen").mkdir(parents=True, exist_ok=True)
     for ch, recs in chunks.items():
         (OUT / "firmen" / f"{ch}.json").write_text(ds.to_json({"firms": recs}), encoding="utf-8")
