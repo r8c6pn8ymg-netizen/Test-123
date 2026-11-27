@@ -449,14 +449,18 @@ def test_makrodaten_struktur_und_plausibel():
     if not f.exists():
         pytest.skip("makro_daten.py noch nicht gelaufen")
     d = json.loads(f.read_text())
-    assert set(d["charts"]) == {"infl", "rate", "real", "y10", "unr"}
+    assert set(d["charts"]) == {"infl", "rate", "real", "yld", "unr"}
     for k, ch in d["charts"].items():
         assert len(ch["series"]) >= 8, k
         for cid, s in ch["series"].items():
             assert len(s["d"]) == len(s["v"]) and s["d"] == sorted(s["d"]), (k, cid)
             v = [x for x in s["v"] if x is not None]
-            lim = {"infl": (-40, 300), "rate": (-2, 60), "real": (-300, 60), "y10": (-1.5, 25), "unr": (0, 30)}[k]
+            lim = {"infl": (-40, 300), "rate": (-2, 60), "real": (-300, 60), "yld": (-1.5, 25), "unr": (0, 30)}[k]
             assert lim[0] <= min(v) and max(v) <= lim[1], (k, cid, min(v), max(v))
+    # Renditen: je Land die 10-J-Reihe, dazu 2/5/30 J wo verfuegbar
+    y = d["charts"]["yld"]["series"]
+    assert all(f"{c}_10" in y for c in ("USD", "EUR", "JPY", "GBP", "CHF", "CAD", "AUD", "NZD"))
+    assert all(f"{c}_2" in y for c in ("USD", "EUR", "JPY", "GBP", "CHF", "CAD", "AUD"))
     infl, rate, real = (d["charts"][k]["series"]["USD"] for k in ("infl", "rate", "real"))
     i = dict(zip(infl["d"], infl["v"])); r = dict(zip(rate["d"], rate["v"]))
     for dd, v in list(zip(real["d"], real["v"]))[-24:]:
