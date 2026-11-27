@@ -513,7 +513,7 @@ textarea { width: 100%; resize: vertical; }
   <div id="mdView" class="view" hidden>
     <section class="panel">
       <div class="ph"><span>Makrodaten · 8 Währungsräume</span><span class="eyebrow">Quellen: BIS, FRED, EZB, Notenbanken</span></div>
-      <div class="pb"><div class="note">Jede Grafik hat ihre eigene Auswahl (Länder, Zeitraum, Skala, bei Renditen die Laufzeit). In eine Grafik tippen oder mit der Maus darüberfahren: Fadenkreuz mit Datum, Prozentwert an der Achse und den Werten aller gewählten Linien. Waagerecht wischen verschiebt es.</div></div>
+      <div class="pb"><div class="note">Jede Grafik hat ihre eigene Auswahl (Länder, Zeitraum, Skala, bei Renditen die Laufzeit). In eine Grafik tippen oder mit der Maus darüberfahren: Fadenkreuz mit Datum, Prozentwert an der Achse und den Werten aller gewählten Linien. Waagerecht wischen verschiebt es. Skala: „Linear“ = gleichmäßige Achse; „Gestaucht“ = große Ausschläge werden zusammengedrückt (logarithmisch), damit der normale Bereich lesbar bleibt. Beide zeigen immer alle Werte, nichts wird abgeschnitten.</div></div>
     </section>
     <div id="mdRatings"></div>
     <div id="mdCharts" class="view"></div>
@@ -1536,8 +1536,8 @@ window.renderMakrodaten = async function () {
   const UNIT = k => (k === 'spread' || k === 'curve') ? ' Pp' : ' %';
   const esc = v => String(v ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const nf = (v, d = 2) => (v == null || !isFinite(v) ? '–' : Number(v).toLocaleString('de-DE', { minimumFractionDigits: d, maximumFractionDigits: d }));
-  const store = { get(k, d) { try { const v = localStorage.getItem('mlc_md3_' + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
-                  set(k, v) { try { localStorage.setItem('mlc_md3_' + k, JSON.stringify(v)); } catch (e) {} } };
+  const store = { get(k, d) { try { const v = localStorage.getItem('mlc_md4_' + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
+                  set(k, v) { try { localStorage.setItem('mlc_md4_' + k, JSON.stringify(v)); } catch (e) {} } };
   const toT = d => Date.UTC(+d.slice(0, 4), +d.slice(5, 7) - 1, 1);
   const short = id => id === 'DEU' ? 'DE' : id === 'USD' ? 'USA' : id;
   const label = id => (M.countries.find(c => c.id === id) || {}).label || id;
@@ -1550,7 +1550,12 @@ window.renderMakrodaten = async function () {
   $('#stamp').innerHTML = window.freshPill ? window.freshPill(M.generated) : '';
   const ALLC = M.countries.map(c => c.id);
   const ST = {};
-  for (const k of Object.keys(M.charts)) ST[k] = Object.assign({ on: ALLC.filter(c => c !== 'DEU'), per: 'max', scale: 'fokus', ten: (MULTI[k] || {}).def || [] }, store.get(k, {}));
+  // Skala: 'linear' oder 'gestaucht' (symmetrisch logarithmisch). Beide zeigen IMMER alle Werte, nichts wird abgeschnitten.
+  const DEF_SCALE = k => ['infl', 'rate', 'real'].includes(k) ? 'gestaucht' : 'linear';
+  for (const k of Object.keys(M.charts)) {
+    ST[k] = Object.assign({ on: ALLC.filter(c => c !== 'DEU'), per: 'max', scale: DEF_SCALE(k), ten: (MULTI[k] || {}).def || [] }, store.get(k, {}));
+    if (!['linear', 'gestaucht'].includes(ST[k].scale)) ST[k].scale = DEF_SCALE(k);  // alte gespeicherte Auswahl ('fokus') ersetzen
+  }
 
   const segBtns = (vals, cur, lab) => vals.map(v => `<button type="button" data-v="${v}" aria-pressed="${String(cur.includes ? cur.includes(v) : cur === v)}">${lab(v)}</button>`).join('');
   $('#mdCharts').innerHTML = Object.entries(M.charts).map(([k, ch]) => {
@@ -1566,7 +1571,7 @@ window.renderMakrodaten = async function () {
         <div class="filters"><div class="fld"><label>Länder</label><div class="seg" data-ctl="on">${chips}</div></div>${tens}</div>
         <div class="filters">
           <div class="fld"><label>Zeitraum</label><div class="seg" data-ctl="per">${segBtns(['max', '50', '20', '10', '5'], st.per, v => v === 'max' ? 'Max' : v + ' J')}</div></div>
-          <div class="fld"><label>Skala</label><div class="seg" data-ctl="scale">${segBtns(['fokus', 'alles'], st.scale, v => v === 'fokus' ? 'Fokus' : 'Alles')}</div></div>
+          <div class="fld"><label>Skala</label><div class="seg" data-ctl="scale">${segBtns(['linear', 'gestaucht'], st.scale, v => v === 'linear' ? 'Linear' : 'Gestaucht')}</div></div>
         </div>
         <div class="chartbox" id="md_${k}" data-md="${k}"></div>
         <div class="md-explain"><b>Was heißt das?</b> ${esc(ch.explain)}</div>
@@ -1601,7 +1606,6 @@ window.renderMakrodaten = async function () {
     const out = []; for (let y = Math.ceil(y0 / step) * step; y <= y1; y += step) { const t = Date.UTC(y, 0, 1); if (t >= t0) out.push([t, String(y)]); }
     return out;
   }
-  const quant = (a, q) => { const b = [...a].sort((x, y) => x - y); const i = (b.length - 1) * q, lo = Math.floor(i); return b[lo] + (b[Math.min(lo + 1, b.length - 1)] - b[lo]) * (i - lo); };
   const L = 52, R = 52, T = 12, B = 26;
   const CH = {};
   const lines = k => {  // gewählte Linien dieser Grafik: [{id, cid, t}]
@@ -1614,22 +1618,33 @@ window.renderMakrodaten = async function () {
   function draw(key) {
     const ch = M.charts[key], ser = SER[key], st = ST[key], ln = lines(key);
     const box = $(`#md_${key}`);
-    const W = Math.max(340, Math.min(1100, Math.round(box.clientWidth || 1000))), H = W < 600 ? 290 : 330;
+    const W = Math.max(340, Math.min(1100, Math.round(box.clientWidth || 1000))), H = W < 600 ? 360 : 440;
     const empty = msg => { box.innerHTML = `<svg viewBox="0 0 ${W} ${H}"><text x="${W / 2}" y="${H / 2}" text-anchor="middle" fill="${C('muted')}">${msg}</text></svg>`; CH[key] = null; };
     if (!ln.length) return empty('Nichts gewählt (Land' + (MULTI[key] ? ' und ' + MULTI[key].name : '') + ')');
     const t1 = Math.max(...ln.map(l => ser[l.id].t[ser[l.id].t.length - 1]));
     const t0 = st.per === 'max' ? Math.min(...ln.map(l => ser[l.id].t[0])) : Date.UTC(new Date(t1).getUTCFullYear() - +st.per, new Date(t1).getUTCMonth(), 1);
     const vis = []; for (const l of ln) ser[l.id].t.forEach((t, i) => { const v = ser[l.id].v[i]; if (t >= t0 && t <= t1 && v != null) vis.push(v); });
     if (!vis.length) return empty('Keine Daten in diesem Zeitraum');
-    let lo = st.scale === 'fokus' ? quant(vis, 0.005) : Math.min(...vis), hi = st.scale === 'fokus' ? quant(vis, 0.995) : Math.max(...vis);
-    lo = Math.min(lo, 0); hi = Math.max(hi, 0); if (hi - lo < 1) hi = lo + 1;
-    const pad = (hi - lo) * 0.06; lo -= pad; hi += pad;
-    const X = t => L + (t - t0) / (t1 - t0) * (W - L - R), Y = v => T + (1 - (v - lo) / (hi - lo)) * (H - T - B);
-    const { out: yt, step } = ticks(lo, hi, 6), dec = step < 1 ? 1 : 0;
+    // Achse immer ueber den GANZEN Wertebereich (Minimum bis Maximum) -> keine Linie wird abgeschnitten
+    const sym = st.scale === 'gestaucht';
+    const f = sym ? v => Math.sign(v) * Math.log1p(Math.abs(v)) : v => v;           // gestaucht: symmetrisch logarithmisch
+    const finv = sym ? u => Math.sign(u) * Math.expm1(Math.abs(u)) : u => u;
+    let lo = Math.min(0, ...vis), hi = Math.max(0, ...vis);
+    let fa = f(lo), fb = f(hi); if (fb - fa < 1e-9) fb = fa + 1;
+    const pad = (fb - fa) * 0.06; fa -= pad; fb += pad;
+    lo = finv(fa); hi = finv(fb);
+    const X = t => L + (t - t0) / (t1 - t0) * (W - L - R), Y = v => T + (1 - (f(v) - fa) / (fb - fa)) * (H - T - B);
+    let yt, dec;
+    if (sym) {  // Teilstriche 0, ±0,5, ±1, ±2, ±5, ±10, ±20, ±50 …, nur so viele, dass sie sich nicht ueberlappen
+      const cand = [0]; for (const m of [0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000]) cand.push(m, -m);
+      yt = []; for (const v of cand.filter(v => v >= lo && v <= hi).sort((a, b) => a - b)) { if (!yt.length || Math.abs(Y(v) - Y(yt[yt.length - 1])) >= 16) yt.push(v); }
+      if (!yt.includes(0)) yt.push(0);
+      dec = yt.some(v => Math.abs(v) === 0.5) ? 1 : 0;
+    } else { const tk = ticks(lo, hi, 6); yt = tk.out; dec = tk.step < 1 ? 1 : 0; }
     let g = `<defs><clipPath id="mdclip_${key}"><rect x="${L}" y="${T}" width="${W - L - R}" height="${H - T - B}"/></clipPath></defs>`;
     for (const v of yt) { const y = Y(v).toFixed(1); g += `<line x1="${L}" x2="${W - R}" y1="${y}" y2="${y}" stroke="${v === 0 ? C('line-2') : C('line')}" ${v === 0 ? 'stroke-width="1.4"' : ''}/>`
-      + `<text x="${L - 6}" y="${+y + 4}" text-anchor="end" fill="${C('muted')}" font-family="var(--mono)" font-size="11">${nf(v, dec)}${UNIT(key)}</text>`
-      + `<text x="${W - R + 6}" y="${+y + 4}" fill="${C('muted')}" font-family="var(--mono)" font-size="11">${nf(v, dec)}${UNIT(key)}</text>`; }
+      + `<text x="${L - 6}" y="${+y + 4}" text-anchor="end" fill="${C('muted')}" font-family="var(--mono)" font-size="11">${nf(v, Number.isInteger(v) && sym ? 0 : dec)}${UNIT(key)}</text>`
+      + `<text x="${W - R + 6}" y="${+y + 4}" fill="${C('muted')}" font-family="var(--mono)" font-size="11">${nf(v, Number.isInteger(v) && sym ? 0 : dec)}${UNIT(key)}</text>`; }
     for (const [t, lab] of yearTicks(t0, t1)) { const x = X(t).toFixed(1); g += `<line x1="${x}" x2="${x}" y1="${T}" y2="${H - B}" stroke="${C('line')}" stroke-dasharray="2 4"/><text x="${x}" y="${H - 8}" text-anchor="middle" fill="${C('muted')}" font-family="var(--mono)" font-size="11">${lab}</text>`; }
     g += `<g clip-path="url(#mdclip_${key})">`;
     for (const l of ln) {
@@ -1640,7 +1655,7 @@ window.renderMakrodaten = async function () {
     }
     g += `</g><g class="md-x" pointer-events="none"></g>`;
     box.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(ch.title)}: Verlauf je Land">${g}</svg><div class="tip md-tip" hidden></div>`;
-    CH[key] = { t0, t1, X, Y, lo, hi, ln, ser, W, H, key };
+    CH[key] = { t0, t1, X, Y, lo, hi, ln, ser, W, H, key, fa, fb, finv };
   }
   function near(ts, t) { if (t < ts[0]) return -1; let a = 0, b = ts.length - 1; while (a < b) { const m = (a + b + 1) >> 1; if (ts[m] <= t) a = m; else b = m - 1; } return a; }
   function hide(box) { if (!box) return; const g = box.querySelector('g.md-x'); if (g) g.innerHTML = ''; const tp = box.querySelector('.md-tip'); if (tp) tp.hidden = true; }
@@ -1661,7 +1676,7 @@ window.renderMakrodaten = async function () {
       if (ok) { const y = Math.max(T, Math.min(H - B, c.Y(s.v[i]))); dots += `<circle cx="${c.X(s.t[i]).toFixed(1)}" cy="${y.toFixed(1)}" r="3.2" fill="${COLOR[l.cid]}" stroke="${C('bg')}" stroke-width="1.2"/>`; }
     }
     // Fadenkreuz: senkrecht (Datum) und waagerecht (Prozentwert an der Fingerposition, links und rechts an der Achse)
-    const lx = c.X(tm).toFixed(1), yy = Math.max(T, Math.min(H - B, yP)), yv = c.lo + (1 - (yy - T) / (H - T - B)) * (c.hi - c.lo);
+    const lx = c.X(tm).toFixed(1), yy = Math.max(T, Math.min(H - B, yP)), yv = c.finv(c.fa + (1 - (yy - T) / (H - T - B)) * (c.fb - c.fa));
     const lab = nf(yv) + UNIT(c.key), bw0 = 8 + lab.length * 6.6;
     svg.querySelector('g.md-x').innerHTML = `<line x1="${lx}" x2="${lx}" y1="${T}" y2="${H - B}" stroke="${C('fg-2')}" stroke-dasharray="3 3"/>`
       + `<line x1="${L}" x2="${W - R}" y1="${yy.toFixed(1)}" y2="${yy.toFixed(1)}" stroke="${C('fg-2')}" stroke-dasharray="3 3"/>`
