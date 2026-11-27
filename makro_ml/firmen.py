@@ -35,7 +35,7 @@ SEC_DIR = ds.CACHE / "sec"
 SEC_UA = "makro-ml-cockpit dominikm2002@icloud.com"
 SP500_URL = "https://en.wikipedia.org/wiki/List_of_S%26P_500_companies"
 SEC_MAX_AGE_DAYS = 6
-CACHE_VERSION = 4  # Zwischenspeicher-Format (2 = Erstveroeffentlichung, 3 = Basis-Aktienzahl, 4 = zusammengesetzte Posten)
+CACHE_VERSION = 5  # Zwischenspeicher-Format (2 = Erstveroeffentlichung, 3 = Basis-Aktienzahl, 4/5 = zusammengesetzte Posten)
 
 # Kennzahl-Bausteine: Name -> XBRL-Konzepte in Reihenfolge der Bevorzugung (je Geschaeftsjahr der erste vorhandene)
 DUR = {  # Zeitraum-Groessen (Geschaeftsjahr)
@@ -273,8 +273,23 @@ def fundamentals(cik: int, refresh: bool) -> dict | None:
     # Nettogewinn der Aktionaere: ohne Anteil Dritter, falls nur der Gesamtgewinn gemeldet ist
     out["ni"] = _prefer(A(["NetIncomeLoss", "NetIncomeLossAvailableToCommonStockholdersBasic"]),
                         _combine(A(["ProfitLoss"]), A(["NetIncomeLossAttributableToNoncontrollingInterest"]), -1), A(["ProfitLoss"]))
-    # Investitionen: Sachanlagen plus separat gemeldete Bauinvestitionen (v. a. Versorger)
-    out["capex"] = _add_opt(A(DUR["capex"]), A(["PaymentsForConstructionInProcess"]))
+    # Investitionen: Sachanlagen-Posten; fehlt er, die Einzelposten, unter denen die Firma investiert (sonstige Sachanlagen,
+    # Oel/Gas-Anlagen, Immobilien-Entwicklung, Verbesserungen ...), ohne Ueberschneidung summiert; Immobilien-/Firmenkaeufe
+    # zaehlen nicht. Dazu separat gemeldete Bauinvestitionen (v. a. Versorger).
+    oil = _prefer(A(["PaymentsToAcquireOilAndGasPropertyAndEquipment"]), A(["PaymentsToExploreAndDevelopOilAndGasProperties"]),
+                  A(["PaymentsToAcquireOilAndGasProperty"]))
+    parts = oil
+    for c in ("PaymentsToAcquireOtherPropertyPlantAndEquipment", "PaymentsToAcquireOtherProductiveAssets", "PaymentsForCapitalImprovements",
+              "PaymentsToDevelopRealEstateAssets", "PaymentsToAcquireMachineryAndEquipment", "PaymentsToAcquireBuildings",
+              "PaymentsToDevelopSoftware"):
+        parts = _add_opt(parts, A([c]))
+    # Plausibilitaet der Ersatzposten: unter 30 % der Abschreibungen ist die Zeile offensichtlich unvollstaendig (Hauptposten
+    # unter firmeneigenem Namen) -> verworfen, lieber keine Angabe als ein zu hoher Free Cashflow
+    dep = A(["Depreciation", "DepreciationDepletionAndAmortization", "DepreciationAndAmortization",
+             "DepreciationAmortizationAndAccretionNet"])
+    dv = dep["val"].reindex(parts.index).astype(float)
+    parts = parts[~(parts["val"].astype(float).abs() < 0.3 * dv.abs())]
+    out["capex"] = _add_opt(_prefer(A(DUR["capex"]), parts), A(["PaymentsForConstructionInProcess"]))
     fy_ends = set(str(x.date()) for k in ("rev", "ni") for x in out[k].index)
     for k, cs in INST.items():
         out[k] = A(cs, True, fy_ends)

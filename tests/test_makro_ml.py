@@ -684,3 +684,20 @@ def test_firmen_richtiger_sec_posten():
     # Eigenkapital inkl. Anteil Dritter minus Anteil Dritter
     eq = firmen._prefer(leer, firmen._combine(fy(("2025-12-31", 126.5)), fy(("2025-12-31", 16.0)), -1))
     assert eq["val"].tolist() == [pytest.approx(110.5)]
+
+
+def test_firmen_ersatzposten_investitionen(tmp_path, monkeypatch):
+    import firmen
+
+    def dur(val, end="2025-12-31"):
+        return {"units": {"USD": [{"start": "2025-01-01", "end": end, "val": val, "filed": "2026-02-15", "form": "10-K"}]}}
+    base = {"Revenues": dur(100e9), "NetIncomeLoss": dur(10e9), "NetCashProvidedByUsedInOperatingActivities": dur(20e9)}
+    monkeypatch.setattr(firmen, "SEC_DIR", tmp_path)
+    # vollstaendige Ersatzzeile (sonstige Sachanlagen) wird uebernommen
+    monkeypatch.setattr(firmen, "_facts", lambda cik: {"us-gaap": {**base, "PaymentsToAcquireOtherPropertyPlantAndEquipment": dur(4e9),
+                                                                   "DepreciationDepletionAndAmortization": dur(5e9)}})
+    assert firmen.fundamentals(1, refresh=True)["capex"]["val"] == [4e9]
+    # offensichtlich unvollstaendig (unter 30 % der Abschreibungen) -> keine Angabe statt zu hohem Free Cashflow
+    monkeypatch.setattr(firmen, "_facts", lambda cik: {"us-gaap": {**base, "PaymentsForCapitalImprovements": dur(0.05e9),
+                                                                   "DepreciationDepletionAndAmortization": dur(0.45e9)}})
+    assert firmen.fundamentals(2, refresh=True)["capex"]["val"] == []
