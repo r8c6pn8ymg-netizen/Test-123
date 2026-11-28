@@ -1,4 +1,5 @@
 <title>Makro ML Cockpit</title>
+<link rel="artifact-thumbnail" href="thumb.png">
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap">
@@ -1631,7 +1632,13 @@ window.renderFirmen = async function () {
     for (const y of yt) { const yy = Y(y).toFixed(1); g += `<line x1="${L}" x2="${W - R}" y1="${yy}" y2="${yy}" stroke="${y === 0 ? C('line-2') : C('line')}"/><text x="${L - 6}" y="${+yy + 4}" text-anchor="end" fill="${C('muted')}" font-family="var(--mono)" font-size="10.5">${axLab(y)}</text>`; }
     const y0 = new Date(t0).getUTCFullYear(), y1 = new Date(t1).getUTCFullYear(), pxY = (W - L - R) / Math.max(1, (t1 - t0) / 3.156e10);
     const st = [1, 2, 5, 10, 20].find(k => pxY * k >= 40) || 25;   // Jahresbeschriftung ohne Ueberlappung
-    for (let y = Math.ceil(y0 / st) * st; y <= y1; y += st) { const x = X(Date.UTC(y, 0, 1)); if (x < L || x > W - R) continue; g += `<text x="${x.toFixed(1)}" y="${H - 6}" text-anchor="middle" fill="${C('muted')}" font-family="var(--mono)" font-size="10.5">${y}</text>`; }
+    if (t1 - t0 < 2 * 3.156e10) {   // kurzer Zeitraum (z. B. taegliche Aufzeichnung): Monate statt Jahre beschriften
+      const pxM = (W - L - R) / Math.max(1, (t1 - t0) / 2.63e9), sm = [1, 2, 3, 6].find(k => pxM * k >= 44) || 12;
+      for (let d = new Date(Date.UTC(new Date(t0).getUTCFullYear(), new Date(t0).getUTCMonth() + 1, 1)); d.getTime() <= t1; d = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + sm, 1))) {
+        const x = X(d.getTime()); if (x < L || x > W - R) continue;
+        g += `<text x="${x.toFixed(1)}" y="${H - 6}" text-anchor="middle" fill="${C('muted')}" font-family="var(--mono)" font-size="10.5">${String(d.getUTCMonth() + 1).padStart(2, '0')}/${String(d.getUTCFullYear()).slice(2)}</text>`;
+      }
+    } else for (let y = Math.ceil(y0 / st) * st; y <= y1; y += st) { const x = X(Date.UTC(y, 0, 1)); if (x < L || x > W - R) continue; g += `<text x="${x.toFixed(1)}" y="${H - 6}" text-anchor="middle" fill="${C('muted')}" font-family="var(--mono)" font-size="10.5">${y}</text>`; }
     for (const [val, lab, dash] of [[mx, 'Max', '4 3'], [md, 'Median', '2 3'], [mn, 'Min', '4 3']]) {
       const yy = Y(val).toFixed(1);
       g += `<line x1="${L}" x2="${W - R}" y1="${yy}" y2="${yy}" stroke="${C('accent')}" stroke-dasharray="${dash}" opacity=".8"/><text x="${W - R + 4}" y="${+yy + 4}" fill="${C('accent')}" font-family="var(--mono)" font-size="10">${lab}</text>`;
@@ -1817,7 +1824,7 @@ window.renderFirmen = async function () {
       <div class="fi-kv"><span class="pill">Kurs <b>${F.px != null ? nf(F.px, 2) + ' $' : '–'}</b>${F.pxd ? ' am ' + F.pxd.split('-').reverse().join('.') : ''}</span><span class="pill">Börsenwert <b>${F.mcap != null ? nf(F.mcap, 0) + ' Mrd. $' : '–'}</b></span><span class="pill">Letztes Geschäftsjahr bis <b>${F.fy ? F.fy.split('-').reverse().join('.') : '–'}</b></span>
         ${pv('pe', 'KGV')}${pv('fpe', 'KGV erwartet')}${pv('cape', 'Shiller-KGV')}${pv('ps', 'KUV')}${pv('ev_ebitda', 'EV/EBITDA')}${pv('fcf_y', 'FCF-Rendite')}${pv('pb', 'KBV')}${pv('dy', 'Dividendenrendite')}${pv('short', 'Short-Quote')}${pv('dtc', 'Tage zum Eindecken')}</div>
       ${F.hint ? `<div class="note"><b>Hinweis:</b> ${esc(F.hint)}.</div>` : ''}
-      <div class="note">Heutige Bewertung = heutiger Kurs mit den Zahlen des letzten Jahresberichts. Die Grafiken zeigen je Kennzahl den Verlauf; die Fläche und die gestrichelten Linien markieren Minimum, Median und Maximum im gewählten Zeitraum.</div>
+      <div class="note">Heutige Bewertung = heutiger Kurs mit den Zahlen der letzten 12 Monate${F.ttm ? ' bis ' + F.ttm.split('-').reverse().join('.') : ''} (Quartals- und Jahresberichte bei der SEC; Bilanz zum jüngsten Quartal). Die Grafiken zeigen je Kennzahl den Verlauf; die Fläche und die gestrichelten Linien markieren Minimum, Median und Maximum im gewählten Zeitraum.</div>
     </div></section>`;
     for (const k of Object.keys(CH)) delete CH[k];
     $('#fiCharts').innerHTML = MET.map(m => {

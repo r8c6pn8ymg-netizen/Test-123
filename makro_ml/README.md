@@ -41,6 +41,11 @@ Tageslauf, kein Echtzeitkurs. Die Veröffentlichung ist größer als 64 MB je Vo
 Fehlt im letzten SEC-Jahresbericht eine passende Aktienzahl (Meldung je Aktiengattung, z. B. Visa, Berkshire), nimmt
 `firmen.py` die Gesamt-Aktienzahl von Yahoo (alle Gattungen umgerechnet, Historie ab ca. 2015), sonst die zuletzt gemeldete
 SEC-Aktienzahl; die Seite nennt die Quelle im Hinweis.
+Bewertung (KGV, KUV, KBV, FCF- und Dividendenrendite, EV/EBITDA) auf Basis der **letzten 12 Monate**: aus den SEC-Meldungen
+der Quartals- (10-Q) und Jahresberichte (letztes Geschäftsjahr + laufendes Jahr bis zum Quartal − gleicher Zeitraum im Vorjahr),
+Bilanz zum jüngsten Quartal, jeweils erst ab dem Einreichungstag; fehlt eine Quartalszahl, gilt der zuletzt bekannte Wert.
+Abgleich mit Yahoo (80 Firmen): KGV, KUV, KBV im Median 1–2 % Abweichung. Erwartetes KGV: die 90 Tage vor Beginn der
+Aufzeichnung stammen aus Yahoos Verlauf der Analystenschätzungen (vor 7/30/60/90 Tagen) mit dem damaligen Kurs.
 Weitere Kennzahlen je Aktie: EBIT, EV/EBITDA (Börsenwert + Finanzschulden − Kasse ÷ EBIT + Abschreibungen), Shiller-KGV
 (Kurs ÷ Mittel der 10 letzten Jahres-EPS, inflationsbereinigt mit CPI von FRED, ab 10 Jahren Historie), erwartetes KGV
 (Kurs ÷ Analystenschätzung `forwardEps` von Yahoo; Verlauf wird ab 27.11.2026 täglich in `cache/forward_pe.json`

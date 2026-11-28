@@ -775,3 +775,22 @@ def test_firmen_short_quote():
     # FINRA-Stichtag genau am Split-Tag zaehlt noch die Aktien vor dem Split
     s2, _ = firmen.short_series([{"d": "2020-08-31", "q": 10e6, "dtc": 1.0}], shares, splits)
     assert s2["v"] == [pytest.approx(10.0)]
+
+
+def test_firmen_letzte_12_monate():
+    import firmen
+
+    def f(s, e, v, filed, form):
+        return {"start": s, "end": e, "val": v, "filed": filed, "form": form}
+    facts = {"us-gaap": {"NetIncomeLoss": {"units": {"USD": [
+        f("2024-01-01", "2024-12-31", 100.0, "2025-02-15", "10-K"),
+        f("2024-01-01", "2024-03-31", 20.0, "2024-05-01", "10-Q"), f("2025-01-01", "2025-03-31", 30.0, "2025-05-01", "10-Q"),
+        f("2024-01-01", "2024-06-30", 45.0, "2024-08-01", "10-Q"), f("2025-01-01", "2025-06-30", 70.0, "2025-08-01", "10-Q"),
+        f("2025-04-01", "2025-06-30", 40.0, "2025-08-01", "10-Q"),              # Einzelquartal: kein Jahresbeginn -> ignoriert
+        f("2025-01-01", "2025-12-31", 140.0, "2026-02-15", "10-K")]}}}}
+    t = firmen._ttm(facts, ["NetIncomeLoss"])
+    got = {str(e.date()): (v, str(fd.date())) for e, v, fd in zip(t.index, t["val"], t["filed"])}
+    assert got["2025-03-31"] == (110.0, "2025-05-01")     # 100 + 30 - 20, bekannt ab Quartalsbericht
+    assert got["2025-06-30"] == (125.0, "2025-08-01")     # 100 + 70 - 45
+    assert got["2025-12-31"] == (140.0, "2026-02-15")     # Geschaeftsjahresende = Jahreswert
+    assert "2024-03-31" not in got                        # ohne Vorjahres-Geschaeftsjahr nicht berechenbar
