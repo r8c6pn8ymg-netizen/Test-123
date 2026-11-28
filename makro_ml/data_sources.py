@@ -16,6 +16,19 @@ import pandas as pd
 CACHE = Path(__file__).parent / "cache"
 CACHE.mkdir(exist_ok=True)
 UA: dict = {}  # FRED blockt eigene User-Agents -> Python-Standard nutzen
+# Audit 3 (R1): Abrufe, die heute fehlschlugen und durch den letzten gespeicherten Stand ersetzt wurden. Nur Protokoll -
+# das Verhalten (Rueckgriff auf den Cache) bleibt unveraendert. pipeline.py/returns_stats.py schreiben es in status.json.
+FALLBACKS: dict[str, dict] = {}
+
+
+def note_fallback(path: Path, err: Exception | str) -> None:
+    """Rueckgriff auf den gespeicherten Stand vermerken (Datei, Datum des Stands, Fehlerart)."""
+    path = Path(path)
+    try:
+        seit = time.strftime("%Y-%m-%d", time.gmtime(path.stat().st_mtime))
+    except OSError:
+        seit = None
+    FALLBACKS[path.name] = {"seit": seit, "grund": f"Quelle nicht erreichbar ({type(err).__name__ if isinstance(err, Exception) else err}) – letzter Stand weiterverwendet"}
 
 
 def _download(url: str, tries: int = 4) -> bytes:
@@ -43,8 +56,9 @@ def _cached(name: str, url: str, refresh: bool, max_age_h: float = 20) -> bytes:
         tmp.write_bytes(raw)
         tmp.replace(path)
         return raw
-    except Exception:
+    except Exception as e:
         if path.exists():  # offline -> letzter Stand
+            note_fallback(path, e)
             return path.read_bytes()
         raise
 
@@ -133,7 +147,7 @@ def ecb_fx_daily(days: int = 450) -> pd.DataFrame:
 def live_extend(fed: pd.Series, ecb: pd.Series) -> tuple[pd.Series, str | None]:
     """Fed-Reihe (Backtest-Quelle) um die Tage nach ihrem letzten Wert verlaengern. Uebernommen wird nur die
     VERAENDERUNG der EZB-Kurse seit dem letzten Fed-Tag (Verkettung), nicht ihr Niveau: Fed (12 Uhr New York)
-    und EZB (14:15 Uhr Frankfurt) messen zu verschiedenen Zeiten. Gibt die Reihe und das letzte Datum zurueck."""
+    und EZB (Konzertation ca. 14:10 Uhr MEZ, veroeffentlicht ca. 16 Uhr) messen zu verschiedenen Zeiten. Gibt die Reihe und das letzte Datum zurueck."""
     fed = fed.dropna()
     ecb = ecb.dropna()
     base = ecb[ecb.index <= fed.index[-1]]
@@ -183,9 +197,10 @@ def sipri_share_of_gdp(refresh: bool = False) -> pd.DataFrame:
             if url.startswith("//"):
                 url = "https:" + url
             path.write_bytes(_download(url))
-        except Exception:
+        except Exception as e:
             if not path.exists():
                 raise
+            note_fallback(path, e)
     xl = pd.ExcelFile(path)
     sheet = next(s for s in xl.sheet_names if "GDP" in s and "Share" in s)
     raw = xl.parse(sheet, header=None)
@@ -256,6 +271,11 @@ def alfred_vintages(series_id: str, vintage_dates: list[pd.Timestamp], refresh: 
                     pass
                 time.sleep(0.3)
             if not parts:
+                # Nur die neuesten gewuenschten Staende betreffen die Aktualitaet; alte Staende, die es bei ALFRED gar nicht
+                # gibt (Reihe beginnt spaeter), werden bei jedem Lauf vergeblich angefragt und sind kein Rueckgriff.
+                neu = [v for v in chunk if v in want[-2:]]
+                if neu:
+                    note_fallback(path, "ALFRED-Datenstand " + ",".join(neu))
                 continue
             df = parts[0]
             for p in parts[1:]:

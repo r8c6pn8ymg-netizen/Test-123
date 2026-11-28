@@ -26,7 +26,7 @@ from zoneinfo import ZoneInfo
 
 import pandas as pd
 
-from data_sources import CACHE, _download, fred, to_json
+from data_sources import CACHE, _download, fred, note_fallback, to_json
 
 OUT = Path(__file__).parent / "output"
 BERLIN = ZoneInfo("Europe/Berlin")
@@ -163,8 +163,9 @@ def _fetch(name: str, url: str, must: str) -> str:
             raise ValueError(f"{name}: unerwartete Seite")
         path.write_text(raw, encoding="utf-8")
         return raw
-    except Exception:
+    except Exception as e:
         if path.exists() and (datetime.now(timezone.utc).timestamp() - path.stat().st_mtime) < 40 * 86400:
+            note_fallback(path, e)
             return path.read_text(encoding="utf-8")
         raise
 

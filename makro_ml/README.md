@@ -28,6 +28,19 @@ OECD, Finanzministerium Japan, Bank of England, SNB, Bank of Canada, RBA). Jede 
 ihre eigene Auswahl (Länder, Laufzeit, Zeitraum, Skala) und ein Fadenkreuz beim Antippen. Veröffentlicht als `makro.json` → `output/makro.json`. Nur Anzeige, keine Modelle.
 Die Reiter „Makro ML · FRED/ALFRED“ heißen auf der Seite jetzt „Währungsdaten FRED/ALFRED“.
 
+**Modellauswahl (Audit 3, Vorab-Registrierung `research/VORAB_REGISTRIERUNG_modellauswahl.md`, Commit 7e59694):** Ein Modell
+gilt nur als belastbar, wenn es im Auswahlzeitraum (Prognosen ab 04.01.2008, Ergebnis vor 2022) auf nicht überlappenden
+Fenstern (jede ⌈h/7⌉-te Woche, fester Start) sowohl im Binomialtest besser als 50 % als auch im McNemar-Test besser als die
+naive Regel ist und der größere p-Wert die Korrektur nach Benjamini-Yekutieli (q = 0,10) über alle echten ALFRED-Kandidaten
+übersteht („empirisch geprüft, nicht exakt“). Die Liste wird einmal eingefroren (`python3 auswahl.py --einfrieren`,
+`research/auswahl_eingefroren.json`) und nie neu bestimmt. Heatmap, Rangliste, Paar-Rechner, Streudiagramm und Bias-Verlauf
+zeigen nur diese Modelle, sonst „Kein belastbares Signal“; die übrigen Kandidaten stehen in einer eingeklappten
+Forschungsliste ohne Prognose. Bullish/Bearish folgt der angezeigten, kalibrierten Wahrscheinlichkeit (≥ 52 % / ≤ 48 %).
+Der Zeitraum ab 2022 ist ein Nachtest (bereits eingesehen, nicht unabhängig); Ensemble-Backtest netto nach 5 Bp, nur beschreibend.
+Rückgriffe auf gespeicherte Stände (Quelle heute nicht erreichbar) stehen in `status.json` (`quelle:<Datei>`) und als Hinweis
+auf der Seite. Vorwärtstest: Append-only-Protokoll mit Hash-Kette (`auswahl.vorwaerts_*`); die Anbindung an die tägliche
+Aufgabe erfolgt erst mit der Freigabe der Veröffentlichung.
+
 Reiter **Unternehmensbewertung (Mikro)**: `firmen.py` (läuft in `pipeline.py` mit, ca. 10–15 Min., SEC-Daten 6 Tage zwischengespeichert)
 schreibt `output/firmen_index.json` und `output/firmen/<Buchstabe>.json` für alle S&P-500-Firmen (Liste Wikipedia).
 Jahreszahlen aus den 10-K-Berichten der SEC (XBRL), Kurse Yahoo (monatlich, split-bereinigt). 20 Kennzahlen (Umsatz, Margen,

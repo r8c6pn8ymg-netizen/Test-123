@@ -22,6 +22,17 @@ const ROOT = __dirname + path.sep;
       await p.goto('http://cockpit.test/index.html#' + tab);
       await p.waitForTimeout(tab === 'statistik' ? 4000 : tab === 'firmen' ? 2500 : 1500);
       const w = await p.evaluate(() => document.documentElement.scrollWidth);
+      if (tab === 'alfred' || tab === 'fred') {  // Audit 3: Hauptanzeige nur belastbare Modelle, sonst "Kein belastbares Signal"
+        const d = JSON.parse(fs.readFileSync(ROOT + `output/data_${tab}.json`, 'utf8'));
+        if (d.auswahl) {
+          const [hm, aw, nb] = await p.evaluate(() => [document.querySelector('#heatmap').textContent, document.querySelector('#fxAuswahl').textContent,
+            document.querySelector('#stamp').textContent]);
+          if (!d.models.length && !hm.includes('Kein belastbares Signal')) errs.push(`${tab}: leere Auswahl ohne "Kein belastbares Signal"`);
+          if (d.models.length && hm.includes('Kein belastbares Signal')) errs.push(`${tab}: belastbare Modelle, aber "Kein belastbares Signal"`);
+          if (!aw.includes('Modellauswahl')) errs.push(`${tab}: Zusammenfassung der Auswahl fehlt`);
+          if (!nb.includes(`${d.models.length} belastbare Modelle`)) errs.push(`${tab}: Zahl der belastbaren Modelle im Kopf falsch`);
+        }
+      }
       if (tab === 'statistik') {  // Inhalt muss da sein: Kennzahlen-Spalte, Histogramm, Backtest-Ergebnis
         const filled = await p.evaluate(() => ['#sSide', '#sChart', '#btOut', '#sTabBody'].every(s => (document.querySelector(s) || {}).innerHTML.length > 200));
         if (!filled) errs.push('Statistik-Reiter unvollstaendig gefuellt');
@@ -59,6 +70,27 @@ const ROOT = __dirname + path.sep;
       console.log(`${ok ? 'OK    ' : 'FEHLER'} ${tab.padEnd(9)} ${name.padEnd(8)}${errs.length ? ' JS: ' + errs.join(' | ') : ''}${w > vp.width ? ` seitlich verschiebbar (${w}px)` : ''}`);
       await p.close();
     }
+  }
+  // Audit 3 (R1): meldet status.json einen Rueckgriff auf den gespeicherten Stand, erscheint der Hinweis (simuliert)
+  for (const tab of ['alfred', 'faktoren', 'termine', 'makrodaten']) {
+    const p = await b.newPage({ viewport: { width: 1300, height: 900 } });
+    const errs = [];
+    p.on('pageerror', e => errs.push(e.message));
+    await p.route('http://cockpit.test/**', r => {
+      const f = new URL(r.request().url()).pathname.slice(1);
+      if (f === 'status.json') return r.fulfill({ body: JSON.stringify({ generated: '2026-11-30T06:50Z', stale: { 'quelle:fred_DEXUSEU.csv': { seit: '2026-11-27', grund: 'Test' } } }), contentType: 'application/json' });
+      const file = f === 'index.html' ? ROOT + 'cockpit.html' : f === 'strategie.js' ? ROOT + f : ROOT + 'output/' + f;
+      if (!fs.existsSync(file)) return r.fulfill({ status: 404, body: '' });
+      r.fulfill({ body: fs.readFileSync(file), contentType: f.endsWith('.json') ? 'application/json' : f.endsWith('.js') ? 'text/javascript' : 'text/html; charset=utf-8' });
+    });
+    await p.goto('http://cockpit.test/index.html#' + tab);
+    await p.waitForTimeout(1500);
+    const txt = await p.evaluate(() => (document.querySelector('#staleBar') || {}).textContent || '');
+    if (!txt.includes('fred_DEXUSEU.csv') || !txt.includes('2026-11-27')) errs.push('Hinweis auf veraltete Daten fehlt');
+    const ok = !errs.length;
+    if (!ok) bad++;
+    console.log(`${ok ? 'OK    ' : 'FEHLER'} ${tab.padEnd(9)} Hinweis veraltete Daten${errs.length ? ' JS: ' + errs.join(' | ') : ''}`);
+    await p.close();
   }
   await b.close();
   console.log(bad ? `GESAMT: ${bad} FEHLER` : 'GESAMT: ALLES OK');

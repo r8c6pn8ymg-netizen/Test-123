@@ -12,12 +12,10 @@ Gegen Look-ahead-Bias:
   Zielfenster (Datum + h) vor dem Trainingszeitpunkt bereits abgeschlossen war.
 * Die Trefferquote (DA) ist rein out-of-sample (ab 2008).
 
-Gegen "positive Varianz" (Glueckstreffer) muss ein Modell bestehen:
-* DA >= 53 % gesamt und >= 51 % in BEIDEN Haelften des OOS-Zeitraums,
-* mind. 2 Prozentpunkte besser als die naive Regel "immer die haeufigste
-  Richtung der Trainingsdaten",
-* p < 0.05 im Binomialtest mit effektiver Stichprobe (Ueberlappung der
-  Zielfenster herausgerechnet).
+Auswahl (Audit 3, Vorab-Registrierung research/VORAB_REGISTRIERUNG_modellauswahl.md): nur Auswahlzeitraum
+(Ergebnis vor 2022), Binomial- und McNemar-Test auf nicht ueberlappenden Fenstern (Doppelbedingung), Benjamini-
+Yekutieli q = 0,10 ueber alle echten ALFRED-Kandidaten; die Liste ist eingefroren (research/auswahl_eingefroren.json)
+und wird nie neu bestimmt. Siehe auswahl.py.
 """
 from __future__ import annotations
 
@@ -31,7 +29,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 from joblib import Parallel, delayed
-from scipy.stats import binomtest, mannwhitneyu, norm, ttest_ind
+from scipy.stats import binomtest, norm, ttest_ind
 
 import data_sources as ds
 
@@ -163,11 +161,15 @@ def pro_bases(asset: str, px: pd.Series, cot_cc: str, refresh: bool) -> list[Bas
     return res
 
 
-def ensemble_backtest(entries: list[tuple[str, pd.Series]], price: pd.Series) -> dict | None:
+ENSEMBLE_KOSTEN_BP = 5  # je umgeschichteter Einheit (Audit 3, Vorab-Registrierung; wie Faktor-Portfolio)
+
+
+def ensemble_backtest(entries: list[tuple[str, pd.Series]], price: pd.Series, cost_bp: float = ENSEMBLE_KOSTEN_BP) -> dict | None:
     """Woechentlich umgeschichtete Strategie: Long/Short nach Mehrheit der Basen.
 
     Jede Basis zaehlt einmal (Mittel ihrer Modelle), damit fast identische Modelle
-    (z. B. FEDFUNDS 60/61/62 Tage) nicht mehrfach abstimmen.
+    (z. B. FEDFUNDS 60/61/62 Tage) nicht mehrfach abstimmen. Ergebnis netto nach cost_bp je umgeschichteter
+    Einheit (Umschlag = |Positionsaenderung|, Einstieg zaehlt); "brutto" = ohne Kosten. Nur beschreibend.
     """
     if not entries:
         return None
@@ -182,7 +184,11 @@ def ensemble_backtest(entries: list[tuple[str, pd.Series]], price: pd.Series) ->
     nxt = pd.Series(idx, index=idx).shift(-1)
     ret[(nxt - pd.Series(idx, index=idx)) < pd.Timedelta(days=7)] = np.nan
     pos = np.sign(score).where(score.abs() >= 0.1, 0.0)
-    strat = (pos * ret).dropna()
+    turn = pos.diff().abs()
+    turn.iloc[0] = abs(pos.iloc[0])
+    gross_all = pos * ret
+    strat = (gross_all - turn * cost_bp / 1e4).dropna()
+    gross = gross_all.reindex(strat.index)
     bh = ret.reindex(strat.index)
 
     def stats(r, pos_):
@@ -209,17 +215,19 @@ def ensemble_backtest(entries: list[tuple[str, pd.Series]], price: pd.Series) ->
                     t_nw=None if t_nw is None else round(t_nw, 2), p_nw=None if p_nw is None else float(f"{p_nw:.3g}"),
                     p_hit=None if p_hit is None else float(f"{p_hit:.3g}"), weeks=T)
 
-    out = {"periods": {}, "bh": {}}
+    out = {"periods": {}, "gross": {}, "bh": {}, "cost_bp": cost_bp}
     for name, a, b in PERIODS + [("Auswahl 2008–2021", "2008-01-01", "2022-01-01"),
-                                 ("Schlusstest 2022–heute", "2022-01-01", "2100-01-01")]:
+                                 ("Nachtest 2022–heute", "2022-01-01", "2100-01-01")]:
         m = (strat.index >= a) & (strat.index < b)
         out["periods"][name] = stats(strat[m], pos)
+        out["gross"][name] = stats(gross[m], pos)
         out["bh"][name] = stats(bh[m], pd.Series(1.0, index=bh.index))
     eq = (1 + strat).cumprod()
+    eqg = (1 + gross).cumprod()
     eqb = (1 + bh).cumprod()
     pick = eq.index[::2]
     out["equity"] = dict(d=[str(x.date()) for x in pick], s=[round(float(v), 4) for v in eq[pick]],
-                         b=[round(float(v), 4) for v in eqb[pick]])
+                         g=[round(float(v), 4) for v in eqg[pick]], b=[round(float(v), 4) for v in eqb[pick]])
     out["score_now"] = round(float(score.iloc[-1]), 2) if len(score) else None
     return out
 
@@ -412,10 +420,12 @@ def run_model(X: pd.DataFrame, price: pd.Series, h: int, today: pd.Timestamp):
     tr = ok & ~np.isnan(ret)
     last = np.where(X.notna().all(axis=1).values)[0]
     prob_now = float(_fit_predict(Xv[tr], y[tr], Xv[last[-1:]])[0]) if len(last) else np.nan
+    naive_now = float(y[tr].mean() > 0.5) if tr.any() else np.nan  # naive Regel auf denselben Trainingsfaellen (Vorwaertstest)
 
     hist = pd.Series(probs, index=dates).dropna()
     return dict(**full, prob=prob_now, oos_from=str(dates[ev][0].date()), hist=hist,
                 cal_p=probs[ev], cal_y=y[ev], cal_d=dates[ev].values,  # Kalibrierung: Prognose, Ergebnis, Datum
+                cal_n=naive[ev], naive_now=naive_now,  # naive Regel derselben Faelle bzw. heute (Audit 3: Vergleichstest)
                 pre=pre, post_da=post_da, n_post=int(post_m.sum()))
 
 
@@ -427,17 +437,6 @@ def _metrics(hit: np.ndarray, nhit: np.ndarray, h: int) -> dict:
     pval = binomtest(int(round(da * n_eff)), n_eff, 0.5, alternative="greater").pvalue
     return dict(da=float(da), da1=float(hit[:half].mean()), da2=float(hit[half:].mean()),
                 naive=float(nhit.mean()), p=float(pval), n=n, n_eff=n_eff)
-
-
-def tier(r) -> str | None:
-    """A = signifikant (strenger Test), B = robust (stabil, kleiner Vorteil)."""
-    edge = r["da"] - r["naive"]
-    if (r["da"] >= 0.53 and r["da1"] >= 0.51 and r["da2"] >= 0.51
-            and edge >= 0.02 and r["p"] < 0.05):
-        return "A"
-    if r["da"] >= 0.52 and r["da1"] >= 0.505 and r["da2"] >= 0.505 and edge >= 0.01:
-        return "B"
-    return None
 
 
 N_NOISE = 12  # Zufalls-Basen je Waehrung (Benchmark gegen positive Varianz)
@@ -542,6 +541,25 @@ def main(refresh: bool = True):
         out["comparison"] = comp
         (OUT / f"data_{mode}.json").write_text(ds.to_json(out))
     failed: list[str] = []
+    # Audit 3: Vorwaertstest - nur Anhaengen an das veroeffentlichte Protokoll (liegt es in output/, wird fortgeschrieben;
+    # Kette gebrochen oder Eintraege fehlen -> Fehler, nicht veroeffentlichen). Erstes Anlegen nur mit --vorwaerts-start.
+    try:
+        import auswahl as A
+        vp, va = OUT / "vorwaerts_protokoll.json", OUT / "vorwaerts_anker.json"
+        if vp.exists() or "--vorwaerts-start" in sys.argv:
+            log = json.loads(vp.read_text(encoding="utf-8")) if vp.exists() else []
+            anker_alt = json.loads(va.read_text(encoding="utf-8")) if va.exists() else None
+            kurse, _ = ds.live_prices(load_fx(False))
+            prog = [dict(asset=m["asset"], basis=m["basis"], h=m["h"], prob_raw=m["prob_raw"], prob=m["prob"], pred=m["pred"],
+                         naive=m["naive_now"], d=str(today.date()), px=float(kurse[m["asset"]].dropna().iloc[-1]))
+                    for m in outs["alfred"]["models"]]
+            log = A.anhaengen(log, A.vorwaerts_neue(log, today, prog, kurse, start="--vorwaerts-start" in sys.argv), anker_alt)
+            vp.write_text(json.dumps(log, ensure_ascii=False), encoding="utf-8")
+            va.write_text(json.dumps(A.anker(log)), encoding="utf-8")
+            (OUT / "vorwaerts_auswertung.json").write_text(ds.to_json(A.vorwaerts_auswertung(log)), encoding="utf-8")
+    except Exception as e:
+        failed.append("Vorwärtstest")
+        print(f"  ! Vorwärtsprotokoll NICHT fortgeschrieben: {e}", file=sys.stderr)
     # Faktor-Portfolio (Carry, Value, Momentum) – eigener Reiter im Cockpit
     try:
         import factors
@@ -586,6 +604,9 @@ def main(refresh: bool = True):
             stale[f"makro:{cid}"] = {"seit": None, "grund": "Quelle nicht erreichbar, letzter Stand weiterverwendet"}
     except Exception:
         pass
+    # Audit 3 (R1): stille Rueckgriffe auf gespeicherte Staende (FRED, BIS, EZB, OECD, SIPRI, ALFRED, Termine-Seiten ...)
+    for name, info in ds.FALLBACKS.items():
+        stale[f"quelle:{name}"] = info
     (OUT / "status.json").write_text(ds.to_json({"generated": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%MZ"),
                                                  "stale": stale}), encoding="utf-8")
     print("Vergleich FRED vs. ALFRED (Ø DA aller Kandidaten | bestanden | Ø DA Schlusstest):")
@@ -597,7 +618,10 @@ def main(refresh: bool = True):
     return failed
 
 
-def run_mode(mode: str, refresh: bool, today: pd.Timestamp):
+def run_mode(mode: str, refresh: bool, today: pd.Timestamp, familie_zurueck: bool = False):
+    import auswahl as A
+    frozen = A.lade_eingefroren()
+    frozen_keys = {A.schluessel(m) for m in frozen["belastbar"]} if frozen else set()
     print("Lade Daten ...")
     px = load_fx(refresh)
     px, _live = ds.live_prices(px)  # aktuelle Kurse: Fed-Historie + neueste EZB-Tage (verkettet)
@@ -635,7 +659,8 @@ def run_mode(mode: str, refresh: bool, today: pd.Timestamp):
             if age > STALE_DAYS + b.lag:
                 print(f"  - {asset} {b.id}: Daten veraltet ({b.series.index[-1].date()}), uebersprungen")
                 continue
-            meta_bases[b.id] = dict(label=b.label, group=b.group)
+            meta_bases[b.id] = dict(label=b.label, group=b.group,
+                                    vintage="echtzeit" if b.rt is not None else "aktueller Datenstand")
             X = features(b, dates)
             for h in HORIZONS:
                 tasks.append((asset, b, h, X, price))
@@ -647,12 +672,6 @@ def run_mode(mode: str, refresh: bool, today: pd.Timestamp):
     results = Parallel(n_jobs=-1, batch_size=16)(
         delayed(run_model)(X, price, h, today) for (_, _, h, X, price) in tasks)
 
-    models = []
-    bstats: dict = {}
-    tests_raw: dict = {}
-    cand = {a: dict(n=0, A=0, B=0, da=[], noise_n=0, noise_A=0, noise_B=0, noise_da=[])
-            for a in ASSET_ORDER}
-    pre_pool = {a: {"real": [], "noise": []} for a in ASSET_ORDER}
     # Auswahlfreier Makro-Score fuer den Konsens-Test: ALLE echten Kandidaten, je Basis eine Stimme,
     # ohne Basen, deren Information schon im Faktor-Portfolio oder im CFTC-Signal steckt.
     OVERLAP = {"CBPOL-Diff", "IR3M-Diff", "REALRATE-Diff", "MOM-12M", "MOM-3M", "REER-GAP", "COT-NET", "COT-COMM"}
@@ -662,15 +681,16 @@ def run_mode(mode: str, refresh: bool, today: pd.Timestamp):
     # 2008-2021 bestanden haben, im unberuehrten Schlusstest ab 2022. Fuer die heutige Anzeige: b aus allen bisherigen Faellen.
     def grp(h):
         return "low" if h <= 30 else "mid" if h <= 60 else "high" if h <= 100 else "long"
-    sel = [(h, r) for (_, b, h, _, _), r in zip(tasks, results) if r is not None and b.group != "Zufall"]
+    sel = [(h, r, (a_, b.id, h) in frozen_keys) for (a_, b, h, _, _), r in zip(tasks, results)
+           if r is not None and b.group != "Zufall"]
     calibration, cal_b = None, {}
     if sel:
-        P_ = np.concatenate([r["cal_p"] for _, r in sel])
-        Y_ = np.concatenate([r["cal_y"] for _, r in sel])
-        D_ = np.concatenate([r["cal_d"] for _, r in sel]).astype("datetime64[D]")
-        H_ = np.concatenate([np.full(len(r["cal_p"]), h) for h, r in sel])
+        P_ = np.concatenate([r["cal_p"] for _, r, _ in sel])
+        Y_ = np.concatenate([r["cal_y"] for _, r, _ in sel])
+        D_ = np.concatenate([r["cal_d"] for _, r, _ in sel]).astype("datetime64[D]")
+        H_ = np.concatenate([np.full(len(r["cal_p"]), h) for h, r, _ in sel])
         G_ = np.array([grp(h) for h in H_])
-        S_ = np.concatenate([np.full(len(r["cal_p"]), bool(r["pre"] is not None and tier(r["pre"]))) for _, r in sel])
+        S_ = np.concatenate([np.full(len(r["cal_p"]), bool(fz)) for _, r, fz in sel])  # eingefrorene belastbare Modelle
         L_ = np.log(np.clip(P_, 1e-6, 1 - 1e-6) / (1 - np.clip(P_, 1e-6, 1 - 1e-6)))
         outcome = D_ + H_.astype("timedelta64[D]")
 
@@ -701,7 +721,7 @@ def run_mode(mode: str, refresh: bool, today: pd.Timestamp):
                    if (train & (G_ == g)).sum() > 1000}
         cal_b = {g: slope(L_[G_ == g], Y_[G_ == g]) for g in ("low", "mid", "high", "long") if (G_ == g).sum() > 1000}
         pc_test = apply(b_train, test)
-        # Pruefung 2: ausgewaehlte Modelle (Auswahl 2008-2021), Schlusstest ab 2022, b nur aus Faellen vor 2022
+        # Pruefung 2: eingefrorene belastbare Modelle (Auswahl 2008-2021), Nachtest ab 2022, b nur aus Faellen vor 2022
         tr22 = outcome < np.datetime64("2022-01-01")
         b22 = {g: slope(L_[tr22 & (G_ == g)], Y_[tr22 & (G_ == g)]) for g in ("low", "mid", "high", "long")
                if (tr22 & (G_ == g)).sum() > 1000}
@@ -724,110 +744,136 @@ def run_mode(mode: str, refresh: bool, today: pd.Timestamp):
         pc = float(np.clip(prob, 1e-6, 1 - 1e-6))
         return 1 / (1 + np.exp(-cal_b.get(grp(h), 0.0) * np.log(pc / (1 - pc))))
     votes: dict = {}
+    for (asset, b, _h, _, _), r in zip(tasks, results):
+        if r is not None and b.group != "Zufall" and b.id not in OVERLAP:
+            votes.setdefault(asset, {}).setdefault(b.id, []).append(np.sign(r["hist"] - 0.5))
+
+    # ---- Audit 3: Pruefregel der Vorab-Registrierung je Kandidat (nur Auswahlzeitraum: Ergebnis vor 2022)
+    fam = {"real": [], "zufall": []}
+    rec = {}
     for (asset, b, h, _, _), r in zip(tasks, results):
         if r is None:
             continue
-        if b.group != "Zufall" and b.id not in OVERLAP:
-            votes.setdefault(asset, {}).setdefault(b.id, []).append(np.sign(r["hist"] - 0.5))
-        if r["pre"] is not None:
-            tp = tier(r["pre"])
-            if tp:
-                pre_pool[asset]["noise" if b.group == "Zufall" else "real"].append(
-                    dict(basis=b.id, h=h, tier=tp, da_pre=r["pre"]["da"], post=r["post_da"], hist=r["hist"]))
-        c, t = cand[asset], tier(r)
-        kind = "noise" if b.group == "Zufall" else "real"
-        tp_ = tests_raw.setdefault(asset, {"real": {}, "noise": {}})[kind].setdefault(b.id, dict(da=[], post=[], p=[]))
-        tp_["da"].append(r["da"]); tp_["p"].append(r["p"])
-        if r["post_da"] is not None:
-            tp_["post"].append(r["post_da"])
-        if b.group == "Zufall":
-            c["noise_n"] += 1
-            c["noise_da"].append(round(r["da"] * 100, 1))
-            if t:
-                c[f"noise_{t}"] += 1
-            continue
-        c["n"] += 1
-        c["da"].append(round(r["da"] * 100, 1))
-        bs = bstats.setdefault(b.id, dict(da=[], post=[], pass_=0))
-        bs["da"].append(r["da"]); bs["pass_"] += bool(tier(r))
-        if r["post_da"] is not None:
-            bs["post"].append(r["post_da"])
-        if not t:
-            continue
-        c[t] += 1
-        models.append(dict(basis=b.id, asset=asset, h=h, tier=t, da=round(r["da"] * 100, 1),
-                           da1=round(r["da1"] * 100, 1), da2=round(r["da2"] * 100, 1),
-                           naive=round(r["naive"] * 100, 1), p=float(f"{r['p']:.2g}"),
-                           n_eff=r["n_eff"], prob=round(p_cal(r["prob"], h), 6), prob_raw=round(r["prob"], 6), pred=label(r["prob"]),
-                           date=str(b.series.index[-1].date()), oos_from=r["oos_from"],
-                           _hist=r["hist"]))
-    # Top-N je Waehrung: erst signifikante (A), dann robuste (B), jeweils nach DA
-    sel = []
+        bw = A.bewerte(r["cal_d"], r["cal_p"], r["cal_y"], r["cal_n"], h, "auswahl")
+        kind = "zufall" if b.group == "Zufall" else "real"
+        fam[kind].append(dict(asset=asset, basis=b.id, h=h, **bw))
+        rec[(asset, b.id, h)] = (b, r, bw)
+    eigen = A.auswahl(fam["real"])            # Familie dieser Variante (ALFRED = Entscheidung, FRED = Gegenpruefung)
+    eigen_z = A.auswahl(fam["zufall"])
+    eigen_keys = {A.schluessel(m) for m in eigen["belastbar"]}
+    p_by = {A.schluessel(k): float(v) for k, v in zip(fam["real"], eigen["p_by"])}
+    cand = {}
     for a in ASSET_ORDER:
-        ms = sorted([m for m in models if m["asset"] == a],
-                    key=lambda m: (m["tier"], -m["da"], m["p"]))[:TOP_N]
-        sel += ms
+        cand[a] = dict(n=sum(k["asset"] == a for k in fam["real"]), noise_n=sum(k["asset"] == a for k in fam["zufall"]),
+                       belastbar_eigen=sum(m["asset"] == a for m in eigen["belastbar"]),
+                       noise_belastbar=sum(m["asset"] == a for m in eigen_z["belastbar"]),
+                       da=[round(k["alle_da"] * 100, 1) for k in fam["real"] if k["asset"] == a and k["alle_da"] is not None],
+                       noise_da=[round(k["alle_da"] * 100, 1) for k in fam["zufall"] if k["asset"] == a and k["alle_da"] is not None])
 
-    # Ensemble-Rueckblick: Anteil bullischer Modelle je Woche (OOS-Prognosen)
+    def entry(key, b, r, bw):
+        asset, bid, h = key
+        pc = float(p_cal(r["prob"], h))
+        return dict(basis=bid, asset=asset, h=h, prob=round(pc, 6), prob_raw=round(r["prob"], 6), pred=label(pc),
+                    dir_raw="steigt" if r["prob"] > 0.5 else "fällt", p_sel=float(f"{bw['p']:.3g}"),
+                    p_by=float(f"{p_by.get(key, 1.0):.3g}"), p_a=float(f"{bw['p_a']:.3g}"), p_b=float(f"{bw['p_b']:.3g}"),
+                    n_sel=bw["n"], da_sel=None if bw["da"] is None else round(bw["da"] * 100, 1),
+                    naive_sel=None if bw["da_naiv"] is None else round(bw["da_naiv"] * 100, 1),
+                    da_alle=None if bw["alle_da"] is None else round(bw["alle_da"] * 100, 1),
+                    p_hh=None if bw["hh_p"] is None else float(f"{bw['hh_p']:.3g}"),  # Hansen-Hodrick: nur Information
+                    date=str(b.series.index[-1].date()), oos_from=r["oos_from"], vintage=meta_bases[bid]["vintage"])
+
+    # Hauptanzeige: NUR die eingefrorenen belastbaren Modelle (ALFRED-Auswahl), Etikett aus kalibrierter Wahrscheinlichkeit
+    models, hist_of = [], {}
+    for key in sorted(frozen_keys):
+        if key in rec:
+            b, r, bw = rec[key]
+            e = entry(key, b, r, bw)
+            e["tier"] = "belastbar"
+            e["naive_now"] = r["naive_now"]
+            models.append(e)
+            hist_of[key] = r["hist"]
+    models.sort(key=lambda m: (ASSET_ORDER.index(m["asset"]), m["p_sel"]))
+    # Forschungsliste: alle uebrigen echten Kandidaten, kompakt - "nicht signifikant – keine Prognose"
+    forschung = dict(felder=["asset", "basis", "h", "p_sel", "p_by", "da_sel", "naive_sel", "prob", "dir_raw", "p_hh"], rows=[])
+    for k in sorted(fam["real"], key=lambda k: (ASSET_ORDER.index(k["asset"]), k["p"])):
+        key = A.schluessel(k)
+        if key in frozen_keys:
+            continue
+        b, r, bw = rec[key]
+        e = entry(key, b, r, bw)
+        forschung["rows"].append([e[f] for f in forschung["felder"]])
+
+    # Bias-Verlauf: Anteil bullischer belastbarer Modelle je Woche (OOS-Prognosen)
     history = {}
     for a in ASSET_ORDER:
-        hs = [ (m["_hist"] > 0.5).astype(float) for m in sel if m["asset"] == a]
+        hs = [(hist_of[k] > 0.5).astype(float) for k in hist_of if k[0] == a]
         if hs:
             df = pd.concat(hs, axis=1)
-            share = df.mean(1)[df.count(1) >= max(3, len(hs) // 4)]
-            share = share[share.index >= "2015-01-01"].dropna()  # echte Daten (Freitage + heute), kein Zukunftsdatum
+            share = df.mean(1)[df.count(1) >= 1]
+            share = share[share.index >= "2015-01-01"].dropna()
             p = px[a].reindex(share.index, method="ffill")
-            history[a] = dict(d=[str(x.date()) for x in share.index],
-                              bull=[round(v * 100, 1) for v in share.values],
+            history[a] = dict(d=[str(x.date()) for x in share.index], bull=[round(v * 100, 1) for v in share.values],
                               px=[round(float(v), 5) for v in p.values])
-    for m in sel:
-        m.pop("_hist")
 
-    # Schlusstest: Auswahl NUR mit 2008–2021, Bewertung 2022–heute (+ Zufalls-Vergleich)
-    # ---- Statistische Tests: echte Modelle vs. Zufallsmodelle -------------
-    def bh_count(pvals, q=0.10):
-        p = np.sort(np.asarray(pvals))
-        m = len(p)
-        ok = np.where(p <= q * np.arange(1, m + 1) / m)[0]
-        return int(ok[-1] + 1) if len(ok) else 0
-
-    stat_tests = {}
+    # Realitaets-Check: Welch-t-Test echte gegen Zufallsbasen (je Basis ein Wert, Auswahlzeitraum), Holm ueber 8 Waehrungen.
+    # Fehlerquote unter Abhaengigkeit NICHT geprueft -> kein Nachweis, nur Hinweis.
+    rc_raw = {}
     for a in ASSET_ORDER:
-        tr_ = tests_raw.get(a)
-        if not tr_:
-            continue
-        res = {}
-        for per in ("da", "post"):
-            # Je Basis ein Wert (Mittel ueber Horizonte), weil Horizonte derselben Basis stark korreliert sind
-            R = [np.mean(v[per]) * 100 for v in tr_["real"].values() if v[per]]
-            Nz = [np.mean(v[per]) * 100 for v in tr_["noise"].values() if v[per]]
-            if len(R) >= 3 and len(Nz) >= 3:
-                t = ttest_ind(R, Nz, equal_var=False, alternative="greater")
-                u = mannwhitneyu(R, Nz, alternative="greater")
-                res[per] = dict(real=round(float(np.mean(R)), 2), noise=round(float(np.mean(Nz)), 2),
-                                n_real=len(R), n_noise=len(Nz), t=round(float(t.statistic), 2),
-                                p_t=float(f"{t.pvalue:.3g}"), p_u=float(f"{u.pvalue:.3g}"),
-                                best_real=round(float(max(R)), 1), best_noise=round(float(max(Nz)), 1))
-        allp_r = [p for v in tr_["real"].values() for p in v["p"]]
-        allp_n = [p for v in tr_["noise"].values() for p in v["p"]]
-        res["fdr"] = dict(real=bh_count(allp_r), n_real=len(allp_r), noise=bh_count(allp_n), n_noise=len(allp_n),
-                          raw_real=int(sum(p < 0.05 for p in allp_r)), raw_noise=int(sum(p < 0.05 for p in allp_n)))
-        stat_tests[a] = res
+        per = {"real": {}, "zufall": {}}
+        for kind in ("real", "zufall"):
+            for k in fam[kind]:
+                if k["asset"] == a and k["alle_da"] is not None:
+                    per[kind].setdefault(k["basis"], []).append(k["alle_da"])
+        R = [np.mean(v) * 100 for v in per["real"].values()]
+        Nz = [np.mean(v) * 100 for v in per["zufall"].values()]
+        if len(R) >= 3 and len(Nz) >= 3:
+            t = ttest_ind(R, Nz, equal_var=False, alternative="greater")
+            rc_raw[a] = dict(real=round(float(np.mean(R)), 2), noise=round(float(np.mean(Nz)), 2), n_real=len(R),
+                             n_noise=len(Nz), t=round(float(t.statistic), 2), p=float(f"{t.pvalue:.3g}"))
+    adj = A.holm([v["p"] for v in rc_raw.values()])
+    realitaet = {}
+    for (a, v), pa in zip(rc_raw.items(), adj):
+        v["p_holm"] = float(f"{pa:.3g}")
+        v["urteil"] = ("Hinweis: über Zufall (Testannahmen nicht geprüft – kein Nachweis)" if pa < A.ALPHA
+                       else "nicht von Zufall unterscheidbar")
+        realitaet[a] = v
 
+    # Nachtest (Ergebnis ab 01.01.2022 bis Einfriertag): Doppelbedingung je eingefrorenem Modell, Bonferroni je Waehrung,
+    # Holm ueber die Waehrungen. Ensemble nur beschreibend (netto 5 Bp).
+    nach_ps, nach_mod = {a: [] for a in ASSET_ORDER}, []
+    for key in frozen_keys:
+        if key in rec:
+            b, r, _ = rec[key]
+            nt = A.bewerte(r["cal_d"], r["cal_p"], r["cal_y"], r["cal_n"], key[2], "nachtest")
+            nach_ps[key[0]].append(nt["p"])
+            nach_mod.append(dict(asset=key[0], basis=key[1], h=key[2], n=nt["n"], da=nt["da"], da_naiv=nt["da_naiv"],
+                                 p_a=nt["p_a"], p_b=nt["p_b"], p=nt["p"], start=nt["start"]))
+    urteil = A.nachtest_urteil(nach_ps)
     validation = {}
     for a in ASSET_ORDER:
-        v = {}
-        for kind in ("real", "noise"):
-            pool = sorted(pre_pool[a][kind], key=lambda m: (m["tier"], -m["da_pre"]))[:TOP_N]
-            posts = [m["post"] for m in pool if m["post"] is not None]
-            v[kind] = dict(n=len(pool), da_pre=round(float(np.mean([m["da_pre"] for m in pool])) * 100, 1) if pool else None,
-                           da_post=round(float(np.mean(posts)) * 100, 1) if posts else None)
-            bt = ensemble_backtest([(m["basis"], m["hist"]) for m in pool], px[a].dropna())
-            if kind == "real":
-                v["backtest"] = bt
-            else:
-                v["noise_holdout"] = bt["periods"].get("Schlusstest 2022–heute") if bt else None
-        validation[a] = v
+        ks = [k for k in hist_of if k[0] == a]
+        bt = ensemble_backtest([(k[1], hist_of[k]) for k in ks], px[a].dropna()) if ks else None
+        validation[a] = dict(n_modelle=len(ks), urteil=urteil.get(a), backtest=bt)
+
+    gegen = None
+    if mode == "fred":  # Gegenpruefung: dieselbe Regel auf die FRED-Familie, entscheidet nichts
+        gegen = dict(familie=eigen["familie"], belastbar=len(eigen["belastbar"]),
+                     gemeinsam_mit_eingefroren=len(eigen_keys & frozen_keys))
+    auswahl_info = dict(
+        registrierung=A.REG_COMMIT, test=A.TESTNAME, korrektur="Benjamini-Yekutieli", q=A.Q,
+        eingefroren=bool(frozen), eingefroren_am=(frozen or {}).get("eingefroren_am"),
+        familie_eingefroren=(frozen or {}).get("familie"), n_belastbar=len(models),
+        familie_eigen=eigen["familie"], belastbar_eigen=len(eigen["belastbar"]), bh_vergleich_eigen=eigen["n_bh"],
+        zufall_familie=eigen_z["familie"], zufall_belastbar=len(eigen_z["belastbar"]),
+        abweichung_eingefroren=(sorted(map(list, eigen_keys ^ frozen_keys)) if (frozen and mode == "alfred") else []),
+        nachtest_modelle=nach_mod, gegenpruefung=gegen)
+    bstats = {}
+    for k in fam["real"]:
+        bs = bstats.setdefault(k["basis"], dict(da=[], post=[], pass_=0))
+        _, r, _ = rec[A.schluessel(k)]
+        bs["da"].append(r["da"]); bs["pass_"] += A.schluessel(k) in eigen_keys
+        if r["post_da"] is not None:
+            bs["post"].append(r["post_da"])
 
     # CFTC-Positionierung fuer die Anzeige
     cot_view = {}
@@ -876,26 +922,23 @@ def run_mode(mode: str, refresh: bool, today: pd.Timestamp):
 
     out = dict(generated=pd.Timestamp.now(tz="UTC").strftime("%Y-%m-%dT%H:%MZ"),
                fx_through=str(min(p.index[-1] for p in px.values()).date()),
-               assets=ASSET_ORDER, horizons=HORIZONS, models=sel, candidates=cand,
-               bases=meta_bases, latest=latest, milex=milex, history=history,
-               priced=priced, validation=validation, stat_tests=stat_tests, calibration=calibration, cot=cot_view, fx_last={a: round(float(px[a].iloc[-1]), 5) for a in ASSET_ORDER})
+               assets=ASSET_ORDER, horizons=HORIZONS, models=models, candidates=cand,
+               bases=meta_bases, latest=latest, milex=milex, history=history, forschung=forschung, auswahl=auswahl_info,
+               priced=priced, validation=validation, realitaet=realitaet, calibration=calibration, cot=cot_view,
+               fx_last={a: round(float(px[a].iloc[-1]), 5) for a in ASSET_ORDER})
     basis_stats = {k: dict(da=round(float(np.mean(v["da"])) * 100, 1), pass_=v["pass_"], n=len(v["da"]),
                            post=round(float(np.mean(v["post"])) * 100, 1) if v["post"] else None)
                    for k, v in bstats.items()}
     basis_stats = {k: dict(da=v["da"], pass_=v["pass_"], n=v["n"], post=v["post"]) for k, v in basis_stats.items()}
-    print("Kandidaten je Waehrung (A=signifikant, B=robust):")
+    print(f"Auswahl ({A.TESTNAME}): eigene Familie {eigen['familie']}, belastbar {len(eigen['belastbar'])} "
+          f"(BH-Vergleich {eigen['n_bh']}), Zufall {len(eigen_z['belastbar'])} von {eigen_z['familie']} | "
+          f"eingefroren: {'ja, ' + str(len(models)) + ' Modelle' if frozen else 'NEIN - Hauptanzeige leer'}")
     for a in ASSET_ORDER:
-        c = cand[a]
-        k = [m for m in sel if m["asset"] == a]
-        bull = sum(m["pred"] == "Bullish" for m in k)
-        print(f"  {a}: echt {c['n']:4d} A={c['A']:3d} B={c['B']:3d} | Zufall {c['noise_n']:3d} "
-              f"A={c['noise_A']:2d} B={c['noise_B']:3d} | angezeigt {len(k):3d} bullish {bull}")
-    print("Schlusstest 2022–heute (Auswahl nur mit 2008–2021):")
-    for a in ASSET_ORDER:
-        v = validation[a]
-        bt = (v.get("backtest") or {}).get("periods", {}).get("Schlusstest 2022–heute") or {}
-        print(f"  {a}: echt DA vorher {v['real']['da_pre']} -> Schlusstest {v['real']['da_post']} | "
-              f"Zufall {v['noise']['da_pre']} -> {v['noise']['da_post']} | Ensemble Sharpe {bt.get('sharpe')} Treffer {bt.get('hit')}")
+        u = validation[a]["urteil"]
+        print(f"  {a}: belastbar {validation[a]['n_modelle']} | Nachtest {u['urteil'] if u else '–'} | "
+              f"Realitäts-Check {realitaet.get(a, {}).get('urteil', '–')}")
+    if familie_zurueck:
+        return out, None, fam
     return out, {k: {"da": v["da"], "pass": v["pass_"], "n": v["n"], "post": v["post"]} for k, v in basis_stats.items()}
 
 

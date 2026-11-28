@@ -223,8 +223,9 @@ def _csv(name: str, url: str, refresh: bool) -> bytes:
         path.with_suffix(".tmp").write_bytes(raw)
         path.with_suffix(".tmp").replace(path)
         return raw
-    except Exception:
+    except Exception as e:
         if path.exists():  # offline -> letzter Stand
+            ds.note_fallback(path, e)
             return path.read_bytes()
         raise
 

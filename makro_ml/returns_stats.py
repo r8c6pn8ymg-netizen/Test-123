@@ -135,8 +135,9 @@ def _yf(ticker: str, cid: str, refresh: bool) -> pd.Series:
         close.to_csv(path.with_suffix(".tmp"))
         path.with_suffix(".tmp").replace(path)
         return close
-    except Exception:
+    except Exception as e:
         if path.exists():
+            ds.note_fallback(path, e)
             return pd.read_csv(path, index_col=0, parse_dates=True).iloc[:, 0]
         raise
 
@@ -544,6 +545,20 @@ def is_stale(last: pd.Timestamp, today: pd.Timestamp, source: str, crypto: bool)
     return gap > (4 if source.startswith("fx:") else 3)
 
 
+def merge_fallbacks(path: Path | None = None) -> None:
+    """Audit 3 (R1): heutige Rueckgriffe auf gespeicherte Staende in status.json ergaenzen (nur wenn es welche gibt)."""
+    if not ds.FALLBACKS:
+        return
+    import json
+    path = path or OUT / "status.json"
+    try:
+        st = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        st = {"generated": pd.Timestamp.now(tz="UTC").strftime("%Y-%m-%dT%H:%MZ"), "stale": {}}
+    st.setdefault("stale", {}).update({f"quelle:{k}": v for k, v in ds.FALLBACKS.items()})
+    path.write_text(ds.to_json(st), encoding="utf-8")
+
+
 def main(refresh: bool = True) -> int:
     today = pd.Timestamp.now(tz="Europe/Berlin").tz_localize(None).normalize()
     (OUT / "stats").mkdir(parents=True, exist_ok=True)
@@ -575,6 +590,7 @@ def main(refresh: bool = True) -> int:
                "today": str(today.date()), "instruments": index, "failed": failed, "stale": stale,
                "macro": macro_overlay(refresh), "defaults": {"wf": WF_DEFAULT}}
     (OUT / "stats_index.json").write_text(ds.to_json(payload), encoding="utf-8")
+    merge_fallbacks()
     print(f"{len(index)} Instrumente, {len(failed)} Fehler" + (f": {', '.join(failed)}" if failed else "")
           + f", {len(stale)} mit veralteten Kursen" + (f": {', '.join(stale)}" if stale else ""))
     return 1 if failed or stale else 0

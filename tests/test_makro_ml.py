@@ -358,11 +358,10 @@ def test_kalibrierung_aendert_richtung_nicht_und_ist_nicht_schlechter(mode):
         assert 0 < m["prob"] < 1
         if abs(m["prob_raw"] - 0.5) > 0.002 and m["prob"] != 0.5:  # genau 0,5 = gerundet, keine Umkehr
             assert (m["prob"] > 0.5) == (m["prob_raw"] > 0.5), m
-        # Einordnung passt zur gespeicherten Roh-Ausgabe (ab 6 Nachkommastellen; ältere Ausgaben mit 3 Stellen
-        # konnten 0,5198 als 0,520 zeigen, obwohl das Modell korrekt "Neutral" war)
-        if m["prob_raw"] != round(m["prob_raw"], 3):
-            want = "Bullish" if m["prob_raw"] >= 0.52 else "Bearish" if m["prob_raw"] <= 0.48 else "Neutral"
-            assert m["pred"] == want, m
+        # Audit 3 (F1, Vorab-Registrierung): Die Einordnung folgt der ANGEZEIGTEN, kalibrierten Wahrscheinlichkeit
+        # (bisher der Roh-Ausgabe - das war der nachgewiesene Fehler F1)
+        want = "Bullish" if m["prob"] >= 0.52 else "Bearish" if m["prob"] <= 0.48 else "Neutral"
+        assert m["pred"] == want, m
 
 
 def test_cockpit_ohne_javascript_fehler():

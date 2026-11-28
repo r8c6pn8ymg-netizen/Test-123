@@ -1,6 +1,10 @@
 # Makro ML Cockpit – Projektstand und Übergabe
 
-Stand: 20.11.2026. Diese Datei ist für neue Sitzungen gedacht: zuerst lesen, dann weiterarbeiten.
+Stand: 28.11.2026 (Audit 3). Diese Datei ist für neue Sitzungen gedacht: zuerst lesen, dann weiterarbeiten.
+
+**Wichtig seit 28.11.2026:** Die tägliche Aufgabe rechnet und veröffentlicht aus `/home/user/cockpit-live` mit dem eingefrorenen
+Code-Stand e2f25c6, bis der Nutzer eine neue Veröffentlichung freigibt. Audit 2 (Unternehmensbewertung, 79a4c4b) und Audit 3
+(Modellauswahl, Branch `audit3-umsetzung`, Registrierung 7e59694) sind noch nicht veröffentlicht.
 
 ## Wo liegt was
 
@@ -22,7 +26,10 @@ Stand: 20.11.2026. Diese Datei ist für neue Sitzungen gedacht: zuerst lesen, da
 | `research/turning_points.py` | Wendepunkt-Analyse mit TradingView-CSV-Exporten – nur Forschung |
 | `termine.py` | Termine der Woche: US-Termine von Census, BEA, Fed (G.17) und FRED-Kalender (BLS), offizielle Uhrzeiten, ISM-PMI nach Regel, letzte Werte aus FRED; Zinsentscheide der 8 Notenbanken (Liste Stand 20.11.2026, bis Ende 2027) |
 | `pruefe_termine.py` | Unabhängige Gegenprüfung: lädt die offiziellen Seiten selbst und vergleicht jeden Notenbank- und US-Termin (Exit-Code 1 bei Abweichung); läuft täglich nach der Pipeline |
-| `pruefe_cockpit.js` | Öffnet die Seite in allen fünf Reitern (Desktop/Handy), meldet JavaScript-Fehler; läuft täglich vor dem Veröffentlichen, bei Fehler wird nicht veröffentlicht |
+| `pruefe_cockpit.js` | Öffnet die Seite in allen sieben Reitern (Desktop/Handy), meldet JavaScript-Fehler, prüft „Kein belastbares Signal“ und den Hinweis auf veraltete Daten; läuft täglich vor dem Veröffentlichen, bei Fehler wird nicht veröffentlicht |
+| `auswahl.py` | Audit 3: Prüfregel der Vorab-Registrierung (Binomial- und McNemar-Test auf nicht überlappenden Fenstern, Benjamini-Yekutieli q = 0,10), Einfrieren (`--einfrieren`, einmalig), Nachtest-Urteil, Vorwärtsprotokoll mit Hash-Kette |
+| `research/VORAB_REGISTRIERUNG_modellauswahl.md` | Audit 3: verbindliche Regeln (Commit 7e59694), dazu `QUELLENPRUEFUNG_audit3.md`, `PRUEFPROTOKOLL_abnahme_audit3.md` |
+| `research/auswahl_eingefroren.json` | Audit 3: eingefrorene Liste der belastbaren Modelle (wird nie neu bestimmt) |
 | `data_sources.py` | Abruf FRED, ALFRED (ohne Key), BIS, EZB, SIPRI, CFTC; Cache in `cache/` |
 | `cockpit.html` | Oberfläche; lädt `data_fred.json`, `data_alfred.json`, `factors.json`, `termine.json` (4. Reiter „Termine“), 5. Reiter „Statistik“ lädt `stats_index.json`, `stats/<id>.json`, `strategie.js` |
 | `returns_stats.py` | Reiter Statistik: 46 Instrumente (Aktien, Anleihen, Rohstoffe, Währungen, Krypto, VIX) über yfinance bzw. FRED; Verteilung, Tests, VaR/ES, Live-Rang, Walk-Forward-VaR mit Kupiec. Definitionen: `SPEC_STATISTIK.md` |
@@ -35,6 +42,15 @@ Reiter Statistik (seit 21.11. live und Teil der täglichen Aufgabe): nach der Pi
 Tests: `python3 -m pytest tests/test_makro_ml.py -q` – erst **nach** einem Pipeline-Lauf, sonst werden sie mangels Cache übersprungen („skipped“ heißt nicht bestanden).
 
 ## Ergebnisse (nach allen Korrekturen)
+
+- **Audit 3 – Modellauswahl nach Vorab-Registrierung (28.11.2026, Registrierung 7e59694):** Von 6.528 echten
+  ALFRED-Kandidaten besteht **kein** Modell die Prüfregel (Binomial- und McNemar-Test auf nicht überlappenden Fenstern,
+  Auswahlzeitraum 2008–2021, Benjamini-Yekutieli q = 0,10; BH-Vergleich ebenfalls 0; Zufallskontrolle 0 von 2.304).
+  Kleinster p-Wert der Doppelbedingung 0,0039 (EUR CPI-Diff, 45 Tage) gegen eine BY-Schwelle von 1,6·10⁻⁶; unkorrigiert
+  liegen nur 1,2 % der Kandidaten unter 0,05. FRED-Gegenprüfung: ebenfalls 0. Die eingefrorene Liste
+  (`research/auswahl_eingefroren.json`) ist leer → Hauptanzeige „Kein belastbares Signal“, kein Nachtest, kein
+  Ensemble-Backtest. Realitäts-Check (Welch, Holm): nur NZD „Hinweis: über Zufall“ (p Holm 0,018), ausdrücklich kein Nachweis.
+  Die Abschnitte unten (Stand 20.11.) beschreiben die frühere Auswahl (beste 50 je Währung, Stufen A/B), die damit ersetzt ist.
 
 - **Makro ML (Stand 20.11., ALFRED):** Ø Trefferquote aller Kandidaten ≈ 50 %. **Auswahl-Effekt:** Nach der Auswahl der besten
   erreichen echte Modelle Ø 57,1 %, reine Zufallsmodelle aber auch 54,9 %; im Schlusstest 2022+ bleiben 53,5 % (Zufall 49,5 %).
@@ -58,8 +74,9 @@ Tests: `python3 -m pytest tests/test_makro_ml.py -q` – erst **nach** einem Pip
   PMIs und Konsensprognosen sind kostenpflichtig; TradingView-/Investing-Kalender haben keine offene Schnittstelle.
 - **Aktuelle Kurse (20.11.):** Fed-Kurse (H.10) kommen mit ~1 Woche Verzug. Für den aktuellen Stand (Faktor-Rangliste,
   52-Wochen-Status) werden sie mit den täglichen EZB-Referenzkursen verlängert (`data_sources.live_prices`): nur die Veränderung
-  seit dem letzten Fed-Tag wird übernommen (Verkettung), die Fed-Historie bleibt unverändert. Backtests, Statistik und Makro-ML
-  (FRED/ALFRED) nutzen weiterhin nur Fed-Kurse. EODHD geprüft, aber verworfen (Key müsste offen in der URL stehen).
+  seit dem letzten Fed-Tag wird übernommen (Verkettung), die Fed-Historie bleibt unverändert. Faktor-Backtest und 52-Wochen-Historie
+  nutzen nur Fed-Kurse; **Makro-ML (FRED/ALFRED) und der Statistik-Reiter nutzen für die letzten Tage ebenfalls die verketteten
+  EZB-Kurse** (Korrektur Audit 3, F3 – die frühere Aussage „nur Fed-Kurse“ war falsch). EODHD geprüft, aber verworfen (Key müsste offen in der URL stehen).
 - **Unabhängiger Nachbau Makro ML (20.11., `research/nachbau_stichprobe.py`):** 24 angezeigte Modelle (je Währung 3, FRED,
   US-Reihen + CPI-Diff, Horizonte 30–240 Tage) mit eigenem Code und scikit-learn nachgebaut: Trefferquote und heutige
   Roh-Ausgabe bei allen 24 identisch. Ergänzung `research/nachbau_rest.py`: Profi-Faktoren (CFTC, REER, Momentum, VIX),
