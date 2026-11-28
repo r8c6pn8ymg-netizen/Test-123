@@ -1687,6 +1687,8 @@ window.renderFirmen = async function () {
   document.addEventListener('pointerdown', ev => { const own = ev.target.closest && ev.target.closest('.chartbox[data-fi], #fi_px'); document.querySelectorAll('#fiView .chartbox[data-fi], #fi_px').forEach(b => { if (b !== own) hide(b); }); });
 
   function noDataWhy(id) {
+    const mt = CUR.meta && CUR.meta[id];
+    if (mt && mt.g && mt.st !== 'ok') return (mt.st === 'nicht vergleichbar' ? 'Nicht vergleichbar: ' : 'Nicht verfügbar: ') + mt.g + '.';
     if (!CUR.fy) return 'Noch kein Jahresbericht bei der SEC – die Kennzahl erscheint automatisch mit dem ersten Jahresbericht.';
     if (id === 'fpe') return 'Für diese Aktie gibt es bei Yahoo Finance keine Analystenschätzung des Gewinns je Aktie.';
     if (id === 'cape') return 'Das Shiller-KGV braucht 10 Geschäftsjahre mit Gewinn je Aktie (SEC-Daten ab 2009) und einen positiven Durchschnitt; das liegt hier nicht vor.';
@@ -1696,6 +1698,34 @@ window.renderFirmen = async function () {
     return 'Die Firma meldet diese Angabe in ihren Jahresberichten nicht in der von der SEC auswertbaren Form (oder es gab z. B. nie eine Dividende).';
   }
   let CUR = {};
+  // Status einer heutigen Kennzahl (Audit 2): 'aktuell' nur mit heutigem Wert und Status ok; sonst Stand/Grund sichtbar
+  const dmyS = d => d ? String(d).slice(0, 10).split('-').reverse().join('.') : '';
+  const META = (F, id) => (F.meta && F.meta[id]) || null;
+  const nowOk = (F, id) => { const mt = META(F, id); return F.now && F.now[id] != null && (!mt || mt.st === 'ok'); };
+  function stLabel(F, m, s) {
+    const now = F.now ? F.now[m.id] : null, mt = META(F, m.id);
+    const last = s && s.v.length ? s.v[s.v.length - 1] : null, ld = s && s.d && s.d.length ? String(s.d[s.d.length - 1]) : '';
+    if (m.kind === 'jahr') return `letztes Jahr: ${fmtU(last, m.unit)}`;
+    if (now != null && (!mt || mt.st === 'ok')) {
+      const bis = ['short', 'dtc', 'fpe', 'cape'].includes(m.id) ? (mt && mt.d ? ` (Stand ${dmyS(mt.d)})` : '') : (F.ttm ? ` (12 Monate bis ${dmyS(F.ttm)})` : '');
+      return `aktuell${bis}: ${fmtU(now, m.unit)}`;
+    }
+    if (now != null) return `${mt.st === 'Näherung' ? 'Näherung' : 'veraltet'}${mt.d ? ', Stand ' + dmyS(mt.d) : ''}: ${fmtU(now, m.unit)}`;
+    if (mt && (mt.st === 'nicht verfügbar' || mt.st === 'nicht vergleichbar')) return mt.st;
+    if (last != null && ld) return `letzter Wert ${ld.slice(5, 7)}/${ld.slice(0, 4)}: ${fmtU(last, m.unit)}`;
+    return 'keine Daten';
+  }
+  function stNote(F, id) {
+    const mt = META(F, id); if (!mt || mt.st === 'ok') return '';
+    let h = `<b>${esc(mt.st === 'Näherung' ? 'Näherung' : mt.st === 'veraltet' ? 'Veraltet' : mt.st === 'nicht vergleichbar' ? 'Nicht vergleichbar' : 'Nicht verfügbar')}:</b> ${esc(mt.g || '')}`;
+    return `<div class="note">${h}.</div>`;
+  }
+  function evNote(F) {
+    const mt = META(F, 'ev_ebitda'); if (!mt || !mt.teile) return '';
+    const T = mt.teile, mrd = x => nf(x / 1e9, 1);
+    const parts = Object.entries(T).filter(([k]) => k !== 'EBITDA 12 Monate').map(([k, v]) => `${k === 'Börsenwert' ? '' : (k === 'Kasse' || k === 'Wertpapiere kurzfristig' ? '− ' : '+ ')}${esc(k)} ${mrd(v)}`).join(' ');
+    return `<div class="note"><b>Unternehmenswert (Mrd. $):</b> ${parts}; EBITDA 12 Monate ${mrd(T['EBITDA 12 Monate'] || 0)}${mt.d ? ' · Bilanz zum ' + dmyS(mt.d) : ''}${mt.schulden ? ' · Schulden: ' + esc(mt.schulden) : ''}${mt.leasing ? ' · ' + esc(mt.leasing) : ''}.</div>`;
+  }
   // ---- Kurschart (Yahoo, Tagesaktualisierung): Zeiteinheiten 1 Min bis 12 Monate, x-Achse nach Kerzen (ohne Nacht/Wochenende)
   let KIDX = null, PX = null;
   const kChunks = new Map();
@@ -1818,25 +1848,31 @@ window.renderFirmen = async function () {
     if (!F) { $('#fiHead').innerHTML = '<div class="panel err">Für diese Firma liegen keine Daten vor.</div>'; $('#fiCharts').innerHTML = ''; $('#fiPrice').innerHTML = ''; return; }
     CUR = F;
     renderPrice(F.t, f0.c);
-    const pv = (k, lab) => { const mm = MET.find(x => x.id === k); return F.now && F.now[k] != null ? `<span class="pill">${lab} <b>${fmtU(F.now[k], mm.unit)}</b></span>` : ''; };
+    const pv = (k, lab) => {
+      const mm = MET.find(x => x.id === k), mt = META(F, k); if (!mm || !F.now || F.now[k] == null) return '';
+      const suf = mt && mt.st !== 'ok' ? ` <span class="dim">(${esc(mt.st === 'Näherung' ? 'Näherung' : 'veraltet')}${mt.d ? ', Stand ' + dmyS(mt.d) : ''})</span>` : '';
+      return `<span class="pill"${mt && mt.g ? ` title="${esc(mt.g)}"` : ''}>${lab} <b>${fmtU(F.now[k], mm.unit)}</b>${suf}</span>`;
+    };
+    const shm = META(F, 'shares');
     $('#fiHead').innerHTML = `<section class="panel"><div class="pb">
       <div class="fi-head"><span class="big">${esc(F.n)} (${esc(F.t)})</span><span class="dim">${esc(F.s)} · ${esc(F.i)}</span></div>
-      <div class="fi-kv"><span class="pill">Kurs <b>${F.px != null ? nf(F.px, 2) + ' $' : '–'}</b>${F.pxd ? ' am ' + F.pxd.split('-').reverse().join('.') : ''}</span><span class="pill">Börsenwert <b>${F.mcap != null ? nf(F.mcap, 0) + ' Mrd. $' : '–'}</b></span><span class="pill">Letztes Geschäftsjahr bis <b>${F.fy ? F.fy.split('-').reverse().join('.') : '–'}</b></span>
+      <div class="fi-kv"><span class="pill">Kurs <b>${F.px != null ? nf(F.px, 2) + ' $' : '–'}</b>${F.pxd ? ' am ' + F.pxd.split('-').reverse().join('.') : ''}</span><span class="pill"${shm && shm.g ? ` title="Aktienzahl: ${esc(shm.g)}"` : ''}>Börsenwert <b>${F.mcap != null ? nf(F.mcap, 0) + ' Mrd. $' : '–'}</b>${shm && shm.st !== 'ok' ? ` <span class="dim">(${esc(shm.st)})</span>` : ''}</span><span class="pill">Letztes Geschäftsjahr bis <b>${F.fy ? F.fy.split('-').reverse().join('.') : '–'}</b></span>
         ${pv('pe', 'KGV')}${pv('fpe', 'KGV erwartet')}${pv('cape', 'Shiller-KGV')}${pv('ps', 'KUV')}${pv('ev_ebitda', 'EV/EBITDA')}${pv('fcf_y', 'FCF-Rendite')}${pv('pb', 'KBV')}${pv('dy', 'Dividendenrendite')}${pv('short', 'Short-Quote')}${pv('dtc', 'Tage zum Eindecken')}</div>
       ${F.hint ? `<div class="note"><b>Hinweis:</b> ${esc(F.hint)}.</div>` : ''}
+      ${shm && shm.st !== 'ok' ? `<div class="note"><b>Aktienzahl ${esc(shm.st)}:</b> ${esc(shm.g || '')}.</div>` : shm && shm.g ? `<div class="note">Aktienzahl: ${esc(shm.g)}.</div>` : ''}
       <div class="note">Heutige Bewertung = heutiger Kurs mit den Zahlen der letzten 12 Monate${F.ttm ? ' bis ' + F.ttm.split('-').reverse().join('.') : ''} (Quartals- und Jahresberichte bei der SEC; Bilanz zum jüngsten Quartal). Die Grafiken zeigen je Kennzahl den Verlauf; die Fläche und die gestrichelten Linien markieren Minimum, Median und Maximum im gewählten Zeitraum.</div>
     </div></section>`;
     for (const k of Object.keys(CH)) delete CH[k];
     $('#fiCharts').innerHTML = MET.map(m => {
-      const s = F.m[m.id], now = F.now ? F.now[m.id] : null;
-      const last = s && s.v.length ? s.v[s.v.length - 1] : null, cur = m.kind !== 'jahr' && now != null ? now : last;
+      const s = F.m[m.id];
       const per = ST.per[m.id] || 'max';
-      return `<section class="panel" data-k="${m.id}"><div class="ph"><span>${esc(m.title)}</span><span class="eyebrow">${m.kind === 'jahr' ? 'letztes Jahr' : 'aktuell'}: ${fmtU(cur, m.unit)}</span></div>
+      return `<section class="panel" data-k="${m.id}"><div class="ph"><span>${esc(m.title)}</span><span class="eyebrow fi-st">${esc(stLabel(F, m, s))}</span></div>
         <div class="pb"><div class="seg" data-per="${m.id}">${['max', '10', '5'].map(v => `<button type="button" data-v="${v}" aria-pressed="${per === v}">${v === 'max' ? 'Max' : v + ' J'}</button>`).join('')}</div>
         ${s && s.v.length ? `<div class="chartbox" id="fi_${m.id}" data-fi="${m.id}"></div><div class="note fi-band"></div>` : `<div class="chartbox fi-empty" id="fi_${m.id}"><svg viewBox="0 0 600 330"><rect x="58" y="12" width="484" height="294" fill="none" stroke="${C('line')}" stroke-dasharray="4 4"/><text x="300" y="160" text-anchor="middle" fill="${C('muted')}" font-size="15">Keine Daten für diese Firma</text></svg></div><div class="note">${esc(noDataWhy(m.id))}</div>`}
+        ${s && s.v.length ? stNote(F, m.id) : ''}${m.id === 'ev_ebitda' ? evNote(F) : ''}
         <div class="md-explain"><b>Was ist das?</b> ${esc(m.explain)}</div></div></section>`;
     }).join('');
-    for (const m of MET) { const s = F.m[m.id]; if (s && s.v.length) { CH[m.id] = { m, s, now: F.now ? F.now[m.id] : null, pxd: F.pxd }; draw(m.id); } }
+    for (const m of MET) { const s = F.m[m.id]; if (s && s.v.length) { CH[m.id] = { m, s, now: nowOk(F, m.id) ? F.now[m.id] : null, pxd: F.pxd }; draw(m.id); } }
     document.querySelectorAll('#fiCharts .seg[data-per] button').forEach(b => b.addEventListener('click', () => {
       const k = b.parentElement.dataset.per; ST.per[k] = b.dataset.v; store.set('state', ST);
       b.parentElement.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', String(x === b))); draw(k);

@@ -569,16 +569,6 @@ def test_firmen_ausgabe_struktur():
                     assert len(s["d"]) == len(s["v"]) and s["d"] == sorted(s["d"])
 
 
-def test_firmen_aktienzahl_gegenpruefung():
-    import firmen
-    sh = pd.Series([1e9, 716.0, np.nan, 1.1e9])        # 2. Wert falsche Einheit, 3. fehlt
-    ni = pd.Series([10e9, 8e9, 9e9, 11e9])
-    eps = pd.Series([10.0, 11.2, 12.5, 10.0])
-    out = firmen.checked_shares(sh, ni, eps)
-    assert out[0] == 1e9 and out[3] == 1.1e9            # passende Werte bleiben
-    assert out[1] == pytest.approx(8e9 / 11.2) and out[2] == pytest.approx(9e9 / 12.5)
-
-
 def test_firmen_kompaktformat():
     import firmen
     m = {"pe": {"d": ["2020-01", "2020-02", "2020-04", "2020-04"], "v": [10.123456, 11.0, 12.0, 13.0]},
@@ -639,23 +629,6 @@ def test_ausfall_mit_altem_stand_wird_veraltet(tmp_path):
     stale2, failed2 = {}, []
     pipeline.run_soft("Unternehmen", "firmen", "firmen_index.json", lambda: 0, stale2, failed2, out=tmp_path)
     assert stale2 == {} and failed2 == []                            # Normalfall
-
-
-def test_firmen_ersatz_aktienzahl():
-    import firmen
-    f = {k: firmen._annual(_facts(), c, instant=False) for k, c in firmen.DUR.items()}
-    fy = set(str(x.date()) for x in f["rev"].index)
-    f.update({k: firmen._annual(_facts(), c, instant=True, fy_ends=fy) for k, c in firmen.INST.items()})
-    f = {k: {"end": [str(x.date()) for x in d.index], "val": d["val"].tolist(), "filed": [str(x.date()) for x in d["filed"]],
-             "val0": d["val0"].tolist(), "filed0": [str(x.date()) for x in d["filed0"]]} for k, d in f.items()}
-    close = pd.Series(100.0, index=pd.date_range("2021-01-01", "2022-06-01", freq="MS"))
-    alt = pd.Series([2e9, 4e9], index=pd.to_datetime(["2021-01-10", "2022-03-15"]))
-    m = firmen.compute(f, close, pd.Series(dtype=float), alt_shares=alt, sec_shares=False)
-    pe = dict(zip(m["pe"]["d"], m["pe"]["v"]))
-    assert pe["2021-02"] == pytest.approx(100 * 2e9 / 10e9)          # Ersatz-Aktienzahl statt SEC (1 Mrd.)
-    assert pe["2022-02"] == pytest.approx(100 * 2e9 / 12e9, abs=1e-3)  # neuer Wert erst ab Maerz bekannt
-    assert pe["2022-03"] == pytest.approx(100 * 4e9 / 12e9, abs=1e-3)
-    assert m["_mcap_shares"] is None and m["_shares_any"] is None     # SEC-Aktienzahl bewusst nicht genutzt
 
 
 def test_firmen_fcf_ohne_investitionen_leer():
@@ -764,19 +737,6 @@ def test_firmen_shiller_kgv_einzelaktie():
     assert dict(zip(m2["cape"]["d"], m2["cape"]["v"]))["2020-02"] == pytest.approx(100 / np.mean(real), abs=1e-3)
 
 
-def test_firmen_short_quote():
-    import firmen
-    rows = [{"d": "2020-01-15", "q": 10e6, "dtc": 2.0}, {"d": "2021-01-15", "q": 30e6, "dtc": 5.5}]
-    shares = pd.Series([400e6], index=pd.to_datetime(["2019-12-31"]))   # heutige Basis (nach 4:1-Split)
-    splits = pd.Series([4.0], index=pd.to_datetime(["2020-08-31"]))
-    short, dtc = firmen.short_series(rows, shares, splits)
-    assert short["v"] == [pytest.approx(10.0), pytest.approx(7.5)]     # 10 Mio. x 4 / 400 Mio.; 30 Mio. / 400 Mio.
-    assert dtc == {"d": ["2020-01-15", "2021-01-15"], "v": [2.0, 5.5]}
-    # FINRA-Stichtag genau am Split-Tag zaehlt noch die Aktien vor dem Split
-    s2, _ = firmen.short_series([{"d": "2020-08-31", "q": 10e6, "dtc": 1.0}], shares, splits)
-    assert s2["v"] == [pytest.approx(10.0)]
-
-
 def test_firmen_letzte_12_monate():
     import firmen
 
@@ -794,3 +754,541 @@ def test_firmen_letzte_12_monate():
     assert got["2025-06-30"] == (125.0, "2025-08-01")     # 100 + 70 - 45
     assert got["2025-12-31"] == (140.0, "2026-02-15")     # Geschaeftsjahresende = Jahreswert
     assert "2024-03-31" not in got                        # ohne Vorjahres-Geschaeftsjahr nicht berechenbar
+
+
+# --- Audit 2: Unternehmensbewertung (Schulden, Stichtage, Aktienzahl, Leerverkaeufe, Finanzierungssparte) -----------
+def _ser(rows):
+    """[(Ende, Wert, Einreichung)] -> Reihe im Format von firmen.fundamentals."""
+    return {"end": [e for e, _, _ in rows], "val": [v for _, v, _ in rows], "filed": [fl for _, _, fl in rows],
+            "val0": [v for _, v, _ in rows], "filed0": [fl for _, _, fl in rows]}
+
+
+
+def test_firmen_gesamtgewinn_nur_mit_eps_probe_derselben_basis():
+    import firmen
+
+    def d(s, e, v, f="2026-02-20"):
+        return {"start": s, "end": e, "val": v, "filed": f, "form": "10-K", "accn": "0000000001-" + f}
+
+    def facts(pl, mi=(), nci=(), eps_d=(), sh_d=(), eps_b=(), sh_b=()):
+        g = {"ProfitLoss": {"units": {"USD": list(pl)}}}
+        if mi:
+            g["MinorityInterest"] = {"units": {"USD": [{"end": e, "val": v, "filed": "2026-02-20", "form": "10-K"} for e, v in mi]}}
+        if nci:
+            g["NetIncomeLossAttributableToNoncontrollingInterest"] = {"units": {"USD": list(nci)}}
+        for c, u, xs in (("EarningsPerShareDiluted", "USD/shares", eps_d), ("WeightedAverageNumberOfDilutedSharesOutstanding", "shares", sh_d),
+                         ("EarningsPerShareBasic", "USD/shares", eps_b), ("WeightedAverageNumberOfSharesOutstandingBasic", "shares", sh_b)):
+            if xs:
+                g[c] = {"units": {u: list(xs)}}
+        return {"us-gaap": g}
+    kept = lambda f: [(x["start"], x["end"]) for x in firmen._parent_profitloss(f)["us-gaap"]["ProfitLoss"]["units"]["USD"]]  # noqa: E731
+    y24, y25 = ("2024-01-01", "2024-12-31"), ("2025-01-01", "2025-12-31")
+    pl = [d(*y24, 790e6), d(*y25, 826e6)]
+    # VRSN-Fall: keine Minderheiten in diesen Jahren -> Gesamtgewinn zulaessig
+    assert kept(facts(pl)) == [y24, y25]
+    # Gewinnanteil Dritter fuer denselben Zeitraum gemeldet -> nie allein (dann gilt Gesamt - Anteil Dritter)
+    assert kept(facts(pl, nci=[d(*y25, 5e6)])) == [y24]
+    # ITW-Fall: Minderheitsanteil in der Bilanz, verwaesserte EPS x verwaesserte Aktien desselben Zeitraums bestaetigen
+    mi = [("2024-12-31", 1e6), ("2025-12-31", 1e6)]
+    ok = facts(pl, mi, eps_d=[d(*y24, 7.90), d(*y25, 8.26)], sh_d=[d(*y24, 100e6), d(*y25, 100e6)])
+    assert kept(ok) == [y24, y25]
+    # Basis gemischt (verwaesserte EPS, nur unverwaesserte Aktien) -> nicht bestaetigt
+    mixed = facts(pl, mi, eps_d=[d(*y24, 7.90), d(*y25, 8.26)], sh_b=[d(*y24, 100e6), d(*y25, 100e6)])
+    assert kept(mixed) == []
+    # anderer Zeitraum (Aktienzahl nur fuer ein Quartal) -> nicht bestaetigt
+    other = facts(pl, mi, eps_d=[d(*y25, 8.26)], sh_d=[d("2025-10-01", "2025-12-31", 100e6)])
+    assert kept(other) == []
+    # LYB-Fall: Minderheitsanteil, keine Aktienzahl -> kein Wert; Abweichung > 1 % -> kein Wert
+    assert kept(facts(pl, mi, eps_d=[d(*y25, 8.26)])) == []
+    assert kept(facts(pl, mi, eps_d=[d(*y25, 8.26)], sh_d=[d(*y25, 95e6)])) == []
+    # 12 Monate entstehen nur aus bestaetigten Teilzeitraeumen
+    q = [d("2025-01-01", "2025-09-30", 600e6, "2025-11-01"), d("2026-01-01", "2026-09-30", 650e6, "2026-11-01")]
+    f12 = facts(pl + q, mi + [("2025-09-30", 1e6), ("2026-09-30", 1e6)],
+                eps_d=[d(*y25, 8.26), d("2025-01-01", "2025-09-30", 6.00, "2025-11-01")],
+                sh_d=[d(*y25, 100e6), d("2025-01-01", "2025-09-30", 100e6, "2025-11-01")])
+    t = firmen._ttm(firmen._parent_profitloss(f12), ["ProfitLoss"])
+    assert pd.Timestamp("2026-09-30") not in t.index          # YTD 2026 nicht bestaetigt -> kein 12-Monats-Wert
+
+
+
+def _sec_facts(rows, mi=()):
+    """[(Posten, Beginn, Ende, Wert, Einreichung, eingereicht)] -> companyfacts-Ausschnitt (10-K)."""
+    unit = {"ProfitLoss": "USD", "EarningsPerShareDiluted": "USD/shares", "WeightedAverageNumberOfDilutedSharesOutstanding": "shares"}
+    g = {}
+    for c, st, en, v, accn, fl in rows:
+        g.setdefault(c, {"units": {unit[c]: []}})["units"][unit[c]].append(
+            {"start": st, "end": en, "val": v, "accn": accn, "filed": fl, "form": "10-K"})
+    if mi:
+        g["MinorityInterest"] = {"units": {"USD": [{"end": e, "val": v, "accn": "x", "filed": "2026-01-01", "form": "10-K"}
+                                                    for e, v in mi]}}
+    return {"us-gaap": g}
+
+
+# Echte SEC-Angaben (companyfacts): Agilent (CIK 1090872) und ITW (CIK 49826) mit spaeteren Neudarstellungen
+_AGILENT = [("ProfitLoss", "2012-11-01", "2013-10-31", 724e6, "0001090872-13-000029", "2013-12-19"),
+            ("ProfitLoss", "2012-11-01", "2013-10-31", 724e6, "0001090872-14-000045", "2014-12-22"),
+            ("ProfitLoss", "2012-11-01", "2013-10-31", 734e6, "0001090872-15-000051", "2015-12-21"),
+            ("ProfitLoss", "2013-11-01", "2014-10-31", 504e6, "0001090872-14-000045", "2014-12-22"),
+            ("ProfitLoss", "2013-11-01", "2014-10-31", 549e6, "0001090872-15-000051", "2015-12-21"),
+            ("EarningsPerShareDiluted", "2012-11-01", "2013-10-31", 2.10, "0001090872-13-000029", "2013-12-19"),
+            ("EarningsPerShareDiluted", "2012-11-01", "2013-10-31", 2.10, "0001090872-14-000045", "2014-12-22"),
+            ("EarningsPerShareDiluted", "2012-11-01", "2013-10-31", 2.13, "0001090872-15-000051", "2015-12-21"),
+            ("EarningsPerShareDiluted", "2013-11-01", "2014-10-31", 1.49, "0001090872-14-000045", "2014-12-22"),
+            ("EarningsPerShareDiluted", "2013-11-01", "2014-10-31", 1.62, "0001090872-15-000051", "2015-12-21"),
+            *[("WeightedAverageNumberOfDilutedSharesOutstanding", "2012-11-01", "2013-10-31", 345e6, a, f) for a, f in
+              (("0001090872-13-000029", "2013-12-19"), ("0001090872-14-000045", "2014-12-22"), ("0001090872-15-000051", "2015-12-21"))],
+            *[("WeightedAverageNumberOfDilutedSharesOutstanding", "2013-11-01", "2014-10-31", 338e6, a, f) for a, f in
+              (("0001090872-14-000045", "2014-12-22"), ("0001090872-15-000051", "2015-12-21"))]]
+_ITW = [("ProfitLoss", "2009-01-01", "2009-12-31", 947.009e6, "0000950123-10-017817", "2010-02-26"),
+        ("ProfitLoss", "2009-01-01", "2009-12-31", 947.009e6, "0000950123-11-019620", "2011-02-28"),
+        ("ProfitLoss", "2009-01-01", "2009-12-31", 972.697e6, "0001193125-12-067004", "2012-02-17"),
+        ("ProfitLoss", "2010-01-01", "2010-12-31", 1527.193e6, "0000950123-11-019620", "2011-02-28"),
+        ("ProfitLoss", "2010-01-01", "2010-12-31", 1502.952e6, "0001193125-12-067004", "2012-02-17"),
+        ("ProfitLoss", "2010-01-01", "2010-12-31", 1503.0e6, "0000049826-13-000007", "2013-02-19"),
+        ("EarningsPerShareDiluted", "2009-01-01", "2009-12-31", 1.89, "0000950123-11-019620", "2011-02-28"),
+        ("EarningsPerShareDiluted", "2009-01-01", "2009-12-31", 1.94, "0001193125-12-067004", "2012-02-17"),
+        ("EarningsPerShareDiluted", "2010-01-01", "2010-12-31", 3.03, "0000950123-11-019620", "2011-02-28"),
+        ("EarningsPerShareDiluted", "2010-01-01", "2010-12-31", 2.99, "0001193125-12-067004", "2012-02-17"),
+        ("EarningsPerShareDiluted", "2010-01-01", "2010-12-31", 2.99, "0000049826-13-000007", "2013-02-19"),
+        ("WeightedAverageNumberOfDilutedSharesOutstanding", "2009-01-01", "2009-12-31", 501.921e6, "0000950123-11-019620", "2011-02-28"),
+        ("WeightedAverageNumberOfDilutedSharesOutstanding", "2009-01-01", "2009-12-31", 501.921e6, "0001193125-12-067004", "2012-02-17"),
+        ("WeightedAverageNumberOfDilutedSharesOutstanding", "2010-01-01", "2010-12-31", 503.35e6, "0000950123-11-019620", "2011-02-28"),
+        ("WeightedAverageNumberOfDilutedSharesOutstanding", "2010-01-01", "2010-12-31", 503.35e6, "0001193125-12-067004", "2012-02-17")]
+
+
+def test_firmen_gesamtgewinn_neudarstellung_aus_derselben_einreichung():
+    import firmen
+    # Agilent: Neudarstellungen 2013 (734 Mio.) und 2014 (549 Mio.) im Bericht 2015, bestaetigt durch EPS x Aktien
+    # DESSELBEN Berichts (2,13 x 345 Mio.; 1,62 x 338 Mio.) -> Jahreswert = Neudarstellung, Erstveroeffentlichung bleibt
+    a = firmen._annual(firmen._parent_profitloss(_sec_facts(_AGILENT, [("2013-10-31", 3e6), ("2014-10-31", 3e6)])),
+                       ["ProfitLoss"], instant=False)
+    assert a.loc[pd.Timestamp("2013-10-31"), "val"] == 734e6 and a.loc[pd.Timestamp("2013-10-31"), "val0"] == 724e6
+    assert a.loc[pd.Timestamp("2014-10-31"), "val"] == 549e6 and a.loc[pd.Timestamp("2014-10-31"), "val0"] == 504e6
+    # ITW: Neudarstellungen 2009 (972,7 Mio.) und 2010 (1.502,95 Mio.) im Bericht 2012 bestaetigt; der Bericht 2013
+    # nennt fuer 2010 keine Aktienzahl -> nicht bestaetigbar, die bestaetigte Neudarstellung 2012 gilt
+    i = firmen._annual(firmen._parent_profitloss(_sec_facts(_ITW, [("2009-12-31", 9.669e6), ("2010-12-31", 10.97e6)])),
+                       ["ProfitLoss"], instant=False)
+    assert i.loc[pd.Timestamp("2009-12-31"), "val"] == 972.697e6
+    assert i.loc[pd.Timestamp("2010-12-31"), "val"] == 1502.952e6
+    # Erstveroeffentlichung 2010 (1.527,2 Mio., Bericht 2011): EPS 3,03 x 503,35 Mio. desselben Berichts -> bestaetigt
+    assert i.loc[pd.Timestamp("2010-12-31"), "val0"] == 1527.193e6
+
+
+def test_firmen_gesamtgewinn_nie_eps_aus_anderer_einreichung():
+    import firmen
+    # Negativtest: Gewinn aus Bericht B, EPS und Aktienzahl nur aus Bericht A (gleicher Zeitraum, rechnerisch passend)
+    # -> keine Kombination ueber Einreichungen hinweg, kein Wert
+    rows = [("ProfitLoss", "2025-01-01", "2025-12-31", 826e6, "0000000001-26-000002", "2026-02-20"),
+            ("EarningsPerShareDiluted", "2025-01-01", "2025-12-31", 8.26, "0000000001-26-000001", "2026-02-10"),
+            ("WeightedAverageNumberOfDilutedSharesOutstanding", "2025-01-01", "2025-12-31", 100e6, "0000000001-26-000001", "2026-02-10")]
+    out = firmen._parent_profitloss(_sec_facts(rows, [("2025-12-31", 1e6)]))
+    assert out["us-gaap"]["ProfitLoss"]["units"]["USD"] == []
+    # EPS aus derselben Einreichung, Aktienzahl aus einer anderen -> ebenfalls kein Wert
+    rows2 = [rows[0], ("EarningsPerShareDiluted", "2025-01-01", "2025-12-31", 8.26, "0000000001-26-000002", "2026-02-20"), rows[2]]
+    assert firmen._parent_profitloss(_sec_facts(rows2, [("2025-12-31", 1e6)]))["us-gaap"]["ProfitLoss"]["units"]["USD"] == []
+    # Agilent-Fall mit altem Verfahren (Gewinn 2015 gegen EPS 2013): 734 Mio. vs 2,10 x 345 Mio. = 724,5 Mio. -> haette
+    # die Neudarstellung verworfen; mit derselben Einreichung bleibt sie erhalten
+    kept = firmen._parent_profitloss(_sec_facts(_AGILENT, [("2013-10-31", 3e6)]))["us-gaap"]["ProfitLoss"]["units"]["USD"]
+    assert ("0001090872-15-000051", 734e6) in [(x["accn"], x["val"]) for x in kept]
+
+def test_firmen_aktienzahl_nur_einheitenfehler_ersetzt():
+    import firmen
+    sh = pd.Series([1e9, 716.0, np.nan, 80e6, 2e9])
+    ni = pd.Series([10e9, 8e9, 9e9, 10e6, 10e9])
+    eps = pd.Series([10.0, 11.2, 12.5, 0.02, 10.0])
+    out = firmen.checked_shares(sh, ni, eps)
+    assert out[0] == 1e9 and out[4] == 2e9                    # passende bzw. nur doppelt so grosse Zahl bleibt
+    assert out[1] == pytest.approx(8e9 / 11.2)                 # McDonald's-Fall: Einheit (Mio. statt Stueck) korrigiert
+    assert np.isnan(out[2])                                    # fehlt -> bleibt leer, keine Ersatzzahl
+    assert out[3] == 80e6                                      # TKO-Fall: EPS 0,02 zu ungenau -> nie ersetzt (nicht 500 Mio.)
+    assert firmen.checked_shares(pd.Series([716.0]), pd.Series([8e9]), pd.Series([11.2]), single_class=False)[0] == 716.0
+
+
+def test_firmen_schulden_regeln_ohne_doppelzaehlung():
+    import firmen
+    d = firmen.debt_from_tags
+    # AT&T 10-Q 30.09.2026 (0000732717-26-000372): DebtCurrent 9.483 + LongTermDebtAndCapitalLeaseObligations 150.144
+    v, _, st, _ = d({"DebtCurrent": 9.483e9, "LongTermDebtAndCapitalLeaseObligations": 150.144e9}, True)
+    assert st == "ok" and v == pytest.approx(159.627e9)
+    # Gesamtposten nie neben seinen Teilen: LongTermDebt (100) = Noncurrent (90) + Current (10), dazu Kredite 5
+    v, _, st, _ = d({"LongTermDebt": 100e9, "LongTermDebtNoncurrent": 90e9, "LongTermDebtCurrent": 10e9,
+                     "ShortTermBorrowings": 5e9}, True)
+    assert st == "ok" and v == pytest.approx(105e9)
+    # DebtCurrent enthaelt faellige Teile und Kredite: nicht nochmals addieren
+    v, _, st, _ = d({"DebtCurrent": 15e9, "LongTermDebtCurrent": 10e9, "ShortTermBorrowings": 5e9,
+                     "LongTermDebtNoncurrent": 90e9}, True)
+    assert st == "ok" and v == pytest.approx(105e9)
+    # Commercial Paper ist Teil der kurzfristigen Kredite
+    v, _, st, _ = d({"LongTermDebt": 100e9, "ShortTermBorrowings": 5e9, "CommercialPaper": 3e9}, True)
+    assert st == "ok" and v == pytest.approx(105e9)
+    # Identitaet verletzt -> unvollstaendig statt Summe
+    assert d({"LongTermDebt": 100e9, "LongTermDebtNoncurrent": 90e9, "LongTermDebtCurrent": 20e9}, False)[2] == "unvollständig"
+    # DebtCurrent kleiner als sein Teil -> unvollstaendig
+    assert d({"DebtCurrent": 5e9, "ShortTermBorrowings": 10e9, "LongTermDebtNoncurrent": 50e9}, True)[2] == "unvollständig"
+    # nur langfristig: ok, wenn nie kurzfristige Kredite gemeldet; sonst fehlt der kurzfristige Teil -> unvollstaendig
+    assert d({"LongTermDebt": 100e9}, False)[:1] == (100e9,) and d({"LongTermDebt": 100e9}, False)[2] == "ok"
+    assert d({"LongTermDebt": 100e9}, True)[2] == "unvollständig"
+    # mehrdeutiger Posten ohne Bilanzbeleg, Gegenpruefung mit der Gesamtsumme, widerspruechliche Formeln
+    assert d({"LongTermDebt": 100e9, "ShortTermBorrowings": 5e9, "NotesAndLoansPayable": 20e9}, True)[2] == "unvollständig"
+    assert d({"LongTermDebt": 100e9, "ShortTermBorrowings": 5e9, "DebtLongtermAndShorttermCombinedAmount": 150e9}, True)[2] == "unvollständig"
+    assert d({"DebtCurrent": 10e9, "LongTermDebtNoncurrent": 90e9, "LongTermDebtAndCapitalLeaseObligations": 120e9}, True)[2] == "unvollständig"
+    # Devon 10-Q 30.09.2026: "Short-term debt" 822 Mio. als ShortTermBorrowings = LongTermDebtCurrent, beide in
+    # LongTermDebt 10.636 enthalten -> nicht 11.458 (Doppelzaehlung), sondern unvollstaendig (Bilanz entscheidet)
+    dvn = d({"ShortTermBorrowings": 822e6, "CommercialPaper": 0.0, "LongTermDebt": 10.636e9, "LongTermDebtNoncurrent": 9.814e9,
+             "LongTermDebtCurrent": 822e6}, True)
+    assert dvn[0] is None and dvn[2] == "unvollständig"
+    # gar nichts gemeldet -> 'fehlt' (keine stille Null)
+    assert d({}, False) == (None, "", "fehlt", "keine Schuldenposten gemeldet")
+
+
+def _bs_row(el, label, v=None, d="2026-09-30"):
+    return {"el": el, "label": label, "vals": {} if v is None else {d: v}}
+
+
+def test_berichte_bilanz_schuldenzeilen_und_finanzierungssparte():
+    import berichte
+    # AT&T-Fall: eine Konzern-Bilanz, Leasing und Zinsen zaehlen nicht, Minderheiten getrennt
+    bs = {"dates": ["2026-09-30"], "rows": [
+        _bs_row("us-gaap_LiabilitiesCurrentAbstract", "Current Liabilities"),
+        _bs_row("us-gaap_DebtCurrent", "Debt maturing within one year", 9.483e9),
+        _bs_row("us-gaap_InterestPayableCurrent", "Accrued interest", 2e9),
+        _bs_row("us-gaap_LiabilitiesCurrent", "Total current liabilities", 50e9),
+        _bs_row("us-gaap_LongTermDebtAndCapitalLeaseObligations", "Long-Term Debt", 150.144e9),
+        _bs_row("us-gaap_OperatingLeaseLiabilityNoncurrent", "Operating lease liabilities", 20e9),
+        _bs_row("us-gaap_StockholdersEquityAbstract", "Stockholders' Equity"),
+        _bs_row("us-gaap_MinorityInterest", "Noncontrolling interest", 15.98e9)]}
+    b = berichte.bs_items(bs)
+    assert b["sum"] == pytest.approx(159.627e9) and b["dup"] == [] and b["nci"] == 15.98e9 and b["nci_line"]
+    # Devon-Fall: Passivseite ohne Kopfzeile "kurzfristige Verbindlichkeiten" -> kurzfristige Schuldenzeile zaehlt trotzdem
+    dv = berichte.bs_items({"dates": ["2026-09-30"], "rows": [
+        _bs_row("us-gaap_LiabilitiesAndStockholdersEquityAbstract", "LIABILITIES AND EQUITY"),
+        _bs_row("us-gaap_ShortTermBorrowings", "Short-term debt", 822e6),
+        _bs_row("us-gaap_LiabilitiesCurrent", "Total current liabilities", 6.849e9),
+        _bs_row("us-gaap_LongTermDebtNoncurrent", "Long-term debt", 9.814e9),
+        _bs_row("dvn_LeaseLiabilitiesNoncurrent", "Lease liabilities", 404e6),
+        _bs_row("us-gaap_StockholdersEquityAbstract", "Stockholders' equity:")]})
+    assert dv["sum"] == pytest.approx(10.636e9) and {x["sec"] for x in dv["lines"]} == {"offen", "lang"}
+    # General-Motors-Fall: Schulden nur in Segmentbloecken (Automotive / GM Financial), dieselben Posten doppelt
+    rows = [_bs_row("us-gaap_LiabilitiesAbstract", "Liabilities")]
+    for seg, cur, lt in (("Automotive [Member]", 2.0e9, 13.799e9), ("GM Financial [Member]", 40.0e9, 72.944e9)):
+        rows += [_bs_row("srt_ConsolidationItemsAxis", seg), _bs_row("us-gaap_LiabilitiesCurrentAbstract", "Current liabilities"),
+                 _bs_row("us-gaap_DebtCurrent", "Short-term debt and current portion of long-term debt", cur),
+                 _bs_row("us-gaap_LiabilitiesNoncurrentAbstract", "Non-current liabilities"),
+                 _bs_row("us-gaap_LongTermDebtAndCapitalLeaseObligations", "Long-term debt", lt)]
+    g = berichte.bs_items({"dates": ["2026-09-30"], "rows": rows})
+    assert g["sum"] == pytest.approx(128.743e9)
+    assert g["dup"] == ["us-gaap_DebtCurrent", "us-gaap_LongTermDebtAndCapitalLeaseObligations"]
+    import firmen
+    assert any(firmen.FIN_ARM.search(x) for x in g["groups"])                      # Finanzierungssparte erkannt
+    assert not any(firmen.FIN_ARM.search(x) for x in ["Insurance and Other", "Railroad, Utilities and Energy"])  # Berkshire nicht
+
+
+
+def test_berichte_bilanz_segmentbloecke_und_minderheiten():
+    import berichte
+    # CAT-Fall: Schulden nur in Segmentbloecken unterhalb der Bilanz (nach dem Eigenkapital), derselbe Posten in
+    # zwei Gruppen -> Zeilen erkannt, Finanzierungssparte erkannt
+    bs = {"dates": ["2026-09-30"], "rows": [
+        _bs_row("us-gaap_LiabilitiesCurrent", "Total current liabilities", 40.666e9),
+        _bs_row("us-gaap_StockholdersEquityIncludingPortionAttributableToNoncontrollingInterestAbstract", "Shareholders' equity"),
+        _bs_row("us-gaap_MinorityInterest", "Noncontrolling interests", -1e6),
+        _bs_row("srt_ProductOrServiceAxis", "Financial Products"),
+        _bs_row("us-gaap_ShortTermBorrowingsAbstract", "Short-term borrowings:"),
+        _bs_row("us-gaap_ShortTermBorrowings", "Short-term borrowings", 4.855e9),
+        _bs_row("us-gaap_LongTermDebtCurrentAbstract", "Long-term debt due within one year:"),
+        _bs_row("us-gaap_LongTermDebtAndCapitalLeaseObligationsCurrent", "Long-term debt due within one year", 8.144e9),
+        _bs_row("us-gaap_LongTermDebtNoncurrentAbstract", "Long-term debt due after one year:"),
+        _bs_row("us-gaap_LongTermDebtAndCapitalLeaseObligations", "Long-term debt due after one year", 21.552e9),
+        _bs_row("srt_ProductOrServiceAxis", "Sales of Machinery, Power & Energy"),
+        _bs_row("us-gaap_LongTermDebtCurrentAbstract", "Long-term debt due within one year:"),
+        _bs_row("us-gaap_LongTermDebtAndCapitalLeaseObligationsCurrent", "Long-term debt due within one year", 0.036e9),
+        _bs_row("us-gaap_LongTermDebtNoncurrentAbstract", "Long-term debt due after one year:"),
+        _bs_row("us-gaap_LongTermDebtAndCapitalLeaseObligations", "Long-term debt due after one year", 10.614e9)]}
+    b = berichte.bs_items(bs)
+    assert b["sum"] == pytest.approx(45.201e9) and b["debt_hint"]
+    assert [x["sec"] for x in b["lines"]] == ["kurz", "kurz", "lang", "kurz", "lang"]
+    assert "Financial Products" in b["groups"] and b["dup"]
+    assert b["nci"] == -1e6
+    # APA-Fall: die Summenzeile "Liabilities, noncontrolling interests, and equity" ist kein Minderheitsanteil
+    bs2 = {"dates": ["2026-09-30"], "rows": [
+        _bs_row("us-gaap_LiabilitiesAndStockholdersEquity", "LIABILITIES, NONCONTROLLING INTERESTS, AND EQUITY", 17.883e9),
+        _bs_row("srt_ConsolidatedEntitiesAxis", "Noncontrolling Interest"),
+        _bs_row("us-gaap_MinorityInterest", "Noncontrolling interest", 0.926e9)]}
+    assert berichte.bs_items(bs2)["nci"] == 0.926e9
+    bs3 = {"dates": ["2026-09-30"], "rows": [bs2["rows"][0]]}
+    assert berichte.bs_items(bs3)["nci_line"] is False
+
+
+def test_berichte_deckblatt_einheit_milliarden():
+    import berichte
+    # NVDA-Fall: Tabellenkopf "shares in Billions" -> 24,1 Mrd. Aktien, nicht 24,1
+    h = _cover_html(["Jul. 26, 2026", "Aug. 21, 2026"], [
+        ("dei_Security12bTitle", "Title", ["Common Stock", ""]),
+        ("dei_TradingSymbol", "Symbol", ["NVDA", ""]),
+        ("dei_EntityCommonStockSharesOutstanding", "Shares", ["", "24.1"])]).replace(
+        "Cover - shares", "Cover - shares shares in Billions")
+    c = berichte.parse_cover(h)
+    assert c["classes"][0]["shares"] == pytest.approx(24.1e9) and c["date"] == "2026-08-21"
+
+def _base(rows):
+    cols = ["ni", "rev", "fcf", "eq", "div", "ebitda", "debt", "debt_st", "debt_g", "cash", "nci", "pref", "sec", "oplease",
+            "shares", "eps", "filed"]
+    df = pd.DataFrame([{**{c: np.nan for c in cols}, "debt_st": "ok", "debt_g": "", **r} for _, r in rows],
+                      index=pd.DatetimeIndex([e for e, _ in rows]))
+    df["filed"] = pd.to_datetime(df["filed"])
+    return df
+
+
+def _full(**kw):
+    r = dict(ni=10e9, rev=100e9, fcf=8e9, eq=50e9, div=2e9, ebitda=20e9, debt=30e9, cash=5e9, nci=1e9, pref=0.0, sec=2e9,
+             shares=1e9, eps=10.0)
+    r.update(kw)
+    return r
+
+
+def _ctx(**kw):
+    c = dict(splits=pd.Series(dtype=float), multi=False, finance_arm=False, cover_shares=1e9, cover_date="2026-10-20",
+             yahoo_shares=None)
+    c.update(kw)
+    return c
+
+
+def test_firmen_heutige_bewertung_gleicher_stichtag_ohne_auffuellen():
+    import firmen
+    base = _base([("2026-06-30", _full(filed="2026-08-01")),
+                  ("2026-09-30", _full(ni=12e9, ebitda=np.nan, filed="2026-11-01"))])   # EBITDA zum 30.09. fehlt
+    now, meta, mcap = firmen.now_values(base, _ctx(), 100.0, pd.Timestamp("2026-11-28"))
+    assert mcap == pytest.approx(100e9)
+    assert now["pe"] == pytest.approx(100e9 / 12e9) and meta["pe"]["d"] == "2026-09-30"
+    # EV/EBITDA komplett vom 30.06. (alle Teile desselben Stichtags), nicht EBITDA 30.06. mit Schulden 30.09.
+    assert meta["ev_ebitda"]["d"] == "2026-06-30" and meta["ev_ebitda"]["st"] == "ok"
+    assert now["ev_ebitda"] == pytest.approx((100e9 + 30e9 + 1e9 + 0 - 5e9 - 2e9) / 20e9)
+    # Schulden nicht eindeutig -> kein EV/EBITDA, Grund sichtbar
+    b2 = _base([("2026-09-30", _full(debt=np.nan, debt_st="unvollständig", debt_g="Posten widersprechen sich", filed="2026-11-01"))])
+    n2, m2, _ = firmen.now_values(b2, _ctx(), 100.0, pd.Timestamp("2026-11-28"))
+    assert "ev_ebitda" not in n2 and m2["ev_ebitda"]["st"] == "nicht verfügbar" and "unvollständig" in m2["ev_ebitda"]["g"]
+    # juengster vollstaendiger Stand > 190 Tage vor der juengsten Meldung -> veraltet; > 2 Jahre -> nicht verfuegbar
+    b3 = _base([("2026-01-31", _full(filed="2026-03-01")), ("2026-09-30", _full(ebitda=np.nan, filed="2026-11-01"))])
+    assert firmen.now_values(b3, _ctx(), 100.0, pd.Timestamp("2026-11-28"))[1]["ev_ebitda"]["st"] == "veraltet"
+    b4 = _base([("2017-09-30", _full(filed="2017-11-01")), ("2026-09-30", _full(ebitda=np.nan, filed="2026-11-01"))])
+    n4, m4, _ = firmen.now_values(b4, _ctx(), 100.0, pd.Timestamp("2026-11-28"))
+    assert "ev_ebitda" not in n4 and m4["ev_ebitda"]["st"] == "nicht verfügbar"          # DVN-Fall (EBIT seit 2017 nicht gemeldet)
+    # Konzern mit Finanzierungssparte: EV/EBITDA nicht vergleichbar (GM), uebrige Kennzahlen normal
+    n5, m5, _ = firmen.now_values(base, _ctx(finance_arm=True, arm_groups=["Automotive", "GM Financial"]), 100.0, pd.Timestamp("2026-11-28"))
+    assert "ev_ebitda" not in n5 and m5["ev_ebitda"]["st"] == "nicht vergleichbar" and "pe" in n5
+
+
+def test_firmen_ev_bestandteil_keine_stille_null():
+    import firmen
+    f = {"b_nci": _ser([("2025-12-31", 3e9, "2026-02-15"), ("2026-06-30", 3.1e9, "2026-08-01")])}
+    assert firmen._optional(f, "b_nci", pd.Timestamp("2026-06-30")) == (3.1e9, "gemeldet")
+    assert firmen._optional(f, "b_nci", pd.Timestamp("2026-03-31"))[0] is None            # Luecke -> leer, nicht 0
+    assert firmen._optional({}, "b_nci", pd.Timestamp("2026-03-31")) == (0.0, "nicht vorhanden")   # nie gemeldet -> 0
+
+
+def test_firmen_aktienzahl_deckblatt_gueltigkeit():
+    import firmen
+    base = _base([("2026-09-30", _full(filed="2026-11-01"))])
+    sp = pd.Series([2.0], index=pd.to_datetime(["2026-11-01"]))                          # 2:1-Split nach dem Deckblatt
+    sh, m = firmen.shares_now(base, _ctx(splits=sp), pd.Timestamp("2026-11-28"))
+    assert sh == 2e9 and m["st"] == "ok"
+    assert firmen.shares_now(base, _ctx(), pd.Timestamp("2027-04-01"))[1]["st"] == "veraltet"       # > 135 Tage alt
+    sh2, m2 = firmen.shares_now(base, _ctx(yahoo_shares=1.3e9), pd.Timestamp("2026-11-28"))
+    assert sh2 == 1e9 and m2["st"] == "veraltet" and "Kapitalmaßnahme" in m2["g"]                  # Yahoo nur Ausloeser
+
+
+
+def test_firmen_aktienzahl_deckblatt_widerspricht_gewinn_je_aktie():
+    import firmen
+    # ACN-Fall: Deckblatt 669 Mio., Gewinn / EPS desselben Berichts 617 Mio., Yahoo 591 Mio. -> nicht bestaetigt
+    base = _base([("2026-08-31", _full(ni=8.367e9, eps=13.56, filed="2026-10-16"))])
+    sh, m = firmen.shares_now(base, _ctx(cover_shares=668.7e6, cover_date="2026-10-02", yahoo_shares=591e6),
+                              pd.Timestamp("2026-11-28"))
+    assert sh is None and m["st"] == "nicht verfügbar" and "Gewinn ÷ EPS" in m["g"]
+    now, meta, mcap = firmen.now_values(base, _ctx(cover_shares=668.7e6, cover_date="2026-10-02", yahoo_shares=591e6),
+                                        241.84, pd.Timestamp("2026-11-28"))
+    assert mcap is None and not now and meta["pe"]["st"] == "nicht verfügbar"
+    # Deckblatt passt zu Gewinn / EPS (617 Mio.), nur Yahoo weicht ab -> Kapitalmassnahme danach moeglich: veraltet
+    sh2, m2 = firmen.shares_now(base, _ctx(cover_shares=620e6, cover_date="2026-10-02", yahoo_shares=700e6),
+                                pd.Timestamp("2026-11-28"))
+    assert sh2 == 620e6 and m2["st"] == "veraltet"
+
+
+def test_firmen_keine_null_schulden_bei_unzugeordneten_posten():
+    import berichte
+    import firmen
+    # Schulden-Kopfzeile in der Bilanz, aber keine erkannte Schuldenzeile und keine SEC-Posten -> nicht 0, unvollstaendig
+    bs = {"dates": ["2026-09-30"], "rows": [
+        _bs_row("us-gaap_LiabilitiesCurrentAbstract", "Current liabilities"),
+        _bs_row("us-gaap_ShortTermBorrowingsAbstract", "Short-term borrowings:"),
+        _bs_row("us-gaap_AccountsPayableCurrent", "Accounts payable", 10e9),
+        _bs_row("us-gaap_LiabilitiesCurrent", "Total current liabilities", 40e9)]}
+    bsi = berichte.bs_items(bs)
+    assert bsi["sum"] is None and bsi["debt_hint"]
+    base = _base([("2026-09-30", _full(debt=np.nan, filed="2026-11-01"))])
+    base["debt_st"] = "fehlt"
+    out = firmen.apply_statement(base, {}, {"bs": bsi})
+    assert pd.isna(out["debt"].iloc[-1]) and out["debt_st"].iloc[-1] == "unvollständig"
+    # Bilanz ganz ohne Schuldenposten (z. B. ANET) -> 0 zulaessig
+    bs0 = {"dates": ["2026-09-30"], "rows": [r for r in bs["rows"] if "Borrowings" not in r["el"]]}
+    bsi0 = berichte.bs_items(bs0)
+    assert not bsi0["debt_hint"]
+    out0 = firmen.apply_statement(base, {}, {"bs": bsi0})
+    assert out0["debt"].iloc[-1] == 0 and out0["debt_st"].iloc[-1] == "ok"
+
+def test_firmen_mehrere_gattungen_nur_bestaetigt():
+    import firmen
+    # Berkshire 10-Q 30.09.2026 (Deckblatt 28.10.2026): 480.476 A x 1.500 + 1.403.805.594 B = 2.124.519.594 B-Aequivalente
+    brk = 480476 * 1500 + 1403805594
+    assert brk == 2124519594
+    base = _base([("2025-12-31", _full(shares=2.157e9, filed="2026-02-28"))])           # Gewinn / EPS je B-Aktie (31,04)
+    ctx = _ctx(multi=True, cover_shares=None, cover_date="2026-10-28",
+               class_cands={"gehandelte Gattung": 1403805594.0, "alle Gattungen 1:1": 1404286070.0, "Gewinnanteil je Gattung": float(brk)})
+    sh, m = firmen.shares_now(base, ctx, pd.Timestamp("2026-11-28"))
+    assert sh == brk and m["st"] == "ok" and "Gewinnanteil" in m["g"]
+    # keine Deckblatt-Variante trifft Gewinn / EPS -> nicht verfuegbar statt geraten
+    ctx2 = dict(ctx, class_cands={"gehandelte Gattung": 1403805594.0, "alle Gattungen 1:1": 1404286070.0})
+    sh2, m2 = firmen.shares_now(base, ctx2, pd.Timestamp("2026-11-28"))
+    assert sh2 is None and m2["st"] == "nicht verfügbar"
+    # TKO: Klasse B (116,2 Mio.) ohne Gewinnanteil -> gehandelte Gattung (72,4 Mio.), nicht 188,6 Mio.
+    tko = _base([("2026-09-30", _full(shares=78e6, filed="2026-11-05"))])
+    sh3, _ = firmen.shares_now(tko, _ctx(multi=True, cover_date="2026-10-30",
+                                         class_cands={"gehandelte Gattung": 72440231.0, "alle Gattungen 1:1": 188598846.0}),
+                               pd.Timestamp("2026-11-28"))
+    assert sh3 == 72440231.0
+    # GOOGL: 5.888 + 5.579 + 827 Mio. = 12.294 Mio. (gleicher Gewinn je Aktie in allen Gattungen)
+    gg = _base([("2026-09-30", _full(shares=12.25e9, filed="2026-10-30"))])
+    sh4, _ = firmen.shares_now(gg, _ctx(multi=True, cover_date="2026-10-21",
+                                        class_cands={"gehandelte Gattung": 5.888e9, "alle Gattungen 1:1": 12.294e9}), pd.Timestamp("2026-11-28"))
+    assert sh4 == pytest.approx(12.294e9)
+
+
+def test_firmen_aktiengattungen_zuordnung():
+    import firmen
+    brk = {"classes": [{"symbol": "BRK.A", "shares": 480476.0, "member": "Common Class A [Member]"},
+                       {"symbol": "BRK.B", "shares": 1403805594.0, "member": "Common Class B [Member]"}]}
+    assert [c["symbol"] for c in firmen.economic_classes(brk)] == ["BRK.A", "BRK.B"]      # gehandelte Kleinst-Gattung zaehlt
+    chtr = {"classes": [{"symbol": "CHTR", "shares": 114454220.0}, {"symbol": None, "shares": 1.0}]}
+    assert len(firmen.economic_classes(chtr)) == 1 and firmen.traded_class(chtr, "CHTR") == 114454220.0
+    assert firmen.traded_class(brk, "BRK-B") == 1403805594.0
+    k = firmen.class_key
+    assert k("Common Class B [Member]") == k("Equivalent Class B [Member]") == "b"
+    assert k("Class B-1 common stock") == "b-1" and k("Common Stock") == k("Common stock") == "common" and k(None) is None
+
+
+def test_berichte_eps_je_gattung():
+    import berichte
+    d = "2026-09-30"
+    tab = {"dates": [d], "rows": [
+        _bs_row("us-gaap_StatementClassOfStockAxis", "Class A common stock", d=d),
+        _bs_row("us-gaap_EarningsPerShareBasic", "Basic", 12.34, d), _bs_row("us-gaap_EarningsPerShareDiluted", "Diluted", 12.32, d),
+        _bs_row("us-gaap_StatementClassOfStockAxis", "Class C common stock", d=d),
+        _bs_row("us-gaap_EarningsPerShareBasic", "Basic", 49.35, d), _bs_row("us-gaap_EarningsPerShareDiluted", "Diluted", 49.3, d)]}
+    assert berichte.class_eps(tab, "2026-09-30") == {"blocks": {"Class A common stock": 12.32, "Class C common stock": 49.3}, "plain": None}
+    plain = {"dates": [d], "rows": [_bs_row("us-gaap_EarningsPerShareDiluted", "Diluted", 10.81, d)]}
+    assert berichte.class_eps(plain, "2026-09-28") == {"blocks": {}, "plain": 10.81}
+    assert berichte.class_eps(plain, "2025-09-30") == {"blocks": {}, "plain": None}      # anderer Stichtag
+
+
+def _cover_html(dates, rows):
+    th = "".join(f'<th class="th"><div>{x}</div></th>' for x in dates)
+    tr = "".join(f'<tr><td class="pl"><a onclick="Show.showAR( this, \'defref_{el}\', window );">{lab}</a></td>'
+                 + "".join(f"<td>{c}</td>" for c in cells) + "</tr>" for el, lab, cells in rows)
+    return f'<table><tr><th class="tl"><div><strong>Cover - shares</strong></div></th>{th}</tr>{tr}</table>'
+
+
+def test_berichte_deckblatt_gattungen_und_stichtag():
+    import berichte
+    # Jahresbericht: Spalten Geschaeftsjahresende, Stichtag der Aktienzahl, Stichtag des Streubesitzes
+    h = _cover_html(["Dec. 31, 2025", "Feb. 10, 2026", "Jun. 30, 2025"], [
+        ("dei_EntityPublicFloat", "Public float", ["", "", "1,000,000"]),
+        ("us-gaap_StatementClassOfStockAxis", "Common Class A [Member]", ["", "", ""]),
+        ("dei_EntityCommonStockSharesOutstanding", "Shares", ["", "480,476", ""]),
+        ("dei_Security12bTitle", "Title", ["Class A Common Stock", "", ""]),
+        ("dei_TradingSymbol", "Symbol", ["BRK.A", "", ""]),
+        ("us-gaap_StatementClassOfStockAxis", "Common Class B [Member]", ["", "", ""]),
+        ("dei_EntityCommonStockSharesOutstanding", "Shares", ["", "1,403,805,594", ""]),
+        ("dei_Security12bTitle", "Title", ["Class B Common Stock", "", ""]),
+        ("dei_TradingSymbol", "Symbol", ["BRK.B", "", ""]),
+        ("us-gaap_StatementClassOfStockAxis", "1.125% Senior Notes due 2027 [Member]", ["", "", ""]),
+        ("dei_Security12bTitle", "Title", ["1.125% Senior Notes due 2027", "", ""]),
+        ("dei_TradingSymbol", "Symbol", ["BRK27", "", ""])])
+    c = berichte.parse_cover(h)
+    assert c["date"] == "2026-02-10"                                       # nicht der Streubesitz-Stichtag
+    assert [(x["symbol"], x["shares"], x["member"]) for x in c["classes"]] == [
+        ("BRK.A", 480476.0, "Common Class A [Member]"), ("BRK.B", 1403805594.0, "Common Class B [Member]")]   # Anleihe ohne Aktien
+    # Hershey-Fall: Titel/Symbol vor den Gattungsbloecken, Aktienzahl je Block -> der Reihe nach zugeordnet
+    h2 = _cover_html(["Sep. 27, 2026", "Oct. 26, 2026"], [
+        ("dei_Security12bTitle", "Title", ["Common Stock, one dollar par value", ""]),
+        ("dei_TradingSymbol", "Symbol", ["HSY", ""]),
+        ("us-gaap_StatementClassOfStockAxis", "Common Stock", ["", ""]),
+        ("dei_EntityCommonStockSharesOutstanding", "Shares", ["", "146,366,875"]),
+        ("us-gaap_StatementClassOfStockAxis", "Class B common stock", ["", ""]),
+        ("dei_EntityCommonStockSharesOutstanding", "Shares", ["", "54,613,514"])])
+    c2 = berichte.parse_cover(h2)
+    assert c2["date"] == "2026-10-26"
+    assert [(x["symbol"], x["shares"]) for x in c2["classes"]] == [("HSY", 146366875.0), (None, 54613514.0)]
+
+
+def test_firmen_short_quote_deckblatt_nenner():
+    import firmen
+    splits = pd.Series([4.0], index=pd.to_datetime(["2020-08-31"]))
+    hist = [(pd.Timestamp("2019-12-20"), 100e6), (pd.Timestamp("2020-07-20"), 100e6)]     # vor dem 4:1-Split
+    rows = [{"d": "2020-01-15", "q": 10e6, "dtc": 2.0}, {"d": "2020-08-31", "q": 10e6, "dtc": 1.0},
+            {"d": "2021-06-15", "q": 30e6, "dtc": 5.5}]                                   # letzter: Deckblatt > 135 Tage alt
+    short, dtc, meta = firmen.short_series(rows, hist, splits)
+    assert short["d"] == ["2020-01-15", "2020-08-31"]                                      # zu alter Nenner -> kein Wert
+    assert short["v"] == [pytest.approx(10.0), pytest.approx(10.0)]                        # 10 Mio. x 4 / (100 Mio. x 4); am Split-Tag noch vor dem Split
+    assert meta["st"] == "ok" and dtc["v"] == [2.0, 1.0]
+    # Kapitalmassnahme zwischen zwei Deckblaettern (+30 %): Stichtag dazwischen bekommt keinen Wert
+    hist2 = [(pd.Timestamp("2021-01-20"), 400e6), (pd.Timestamp("2021-04-20"), 520e6)]
+    assert firmen.short_series([{"d": "2021-03-15", "q": 10e6, "dtc": 1.0}], hist2, splits) is None
+    # DVN-Fall: Nenner = juengstes Deckblatt (1.139,7 Mio. am 23.10.2026), nicht die Jahres-Aktienzahl (627 Mio.)
+    dvn = firmen.short_series([{"d": "2026-11-13", "q": 25753104, "dtc": 1.98}],
+                              [(pd.Timestamp("2026-07-22"), 1.1e9), (pd.Timestamp("2026-10-23"), 1139714310.0)], pd.Series(dtype=float))
+    assert dvn[0]["v"][0] == pytest.approx(2.26, abs=0.005)
+    # ohne Deckblatt-Daten: Quartals-Aktienzahl, ausdruecklich als Naeherung
+    base = _base([("2020-03-31", _full(shares=400e6, filed="2020-05-01"))])
+    s4 = firmen.short_series([{"d": "2020-01-15", "q": 10e6, "dtc": 2.0}], [], splits, base)
+    assert s4[2]["st"] == "Näherung" and s4[0]["v"] == [pytest.approx(10.0)]
+
+
+# Referenzwerte aus dem erzeugten Stand (nur, wenn der Stand die Referenz-Stichtage enthaelt)
+def _firm(t):
+    out = Path(__file__).resolve().parents[1] / "makro_ml" / "output"
+    if not (out / "firmen_index.json").exists():
+        pytest.skip("firmen_index.json noch nicht erzeugt")
+    import json
+    idx = json.loads((out / "firmen_index.json").read_text())
+    f0 = next((x for x in idx["firms"] if x["t"] == t), None)
+    if f0 is None:
+        pytest.skip(f"{t} nicht im Stand")
+    return next(x for x in json.loads((out / "firmen" / f"{f0['c']}.json").read_text())["firms"] if x["t"] == t)
+
+
+def test_firmen_referenzen_aus_dem_stand():
+    a = _firm("AAPL")
+    if "meta" not in a:
+        pytest.skip("Stand vor Audit 2")
+    y, mo = map(int, a["m"]["pe"]["m0"].split("-"))
+    pe = {}
+    for v in a["m"]["pe"]["v"]:
+        pe[f"{y}-{mo:02d}"] = v
+        y, mo = (y + 1, 1) if mo == 12 else (y, mo + 1)
+    assert pe["2025-09"] == pytest.approx(38.34, abs=0.01) and pe["2025-10"] == pytest.approx(36.22, abs=0.01)
+    assert pe["2026-02"] == pytest.approx(33.22, abs=0.01)
+    t = _firm("T")["meta"]["ev_ebitda"]
+    if t.get("d") == "2026-09-30":
+        assert t["teile"]["Finanzschulden"] == pytest.approx(159.627e9, rel=5e-4)
+    k = _firm("KO")["meta"]["ev_ebitda"]
+    if k.get("d") == "2026-10-02":
+        assert k["teile"]["Finanzschulden"] == pytest.approx(41.619e9, rel=5e-4)
+    gm = _firm("GM")
+    assert "ev_ebitda" not in gm["now"] and gm["meta"]["ev_ebitda"]["st"] == "nicht vergleichbar"
+    b = _firm("BRK.B")
+    if b["meta"]["shares"].get("d") == "2026-10-28":
+        assert b["mcap"] * 1e9 / b["px"] == pytest.approx(2124519594, rel=5e-4)
+    # nirgends ein heutiger Wert ohne Status, nie "ok" mit fehlendem Bestandteil
+    for tk in ("AAPL", "T", "KO", "GM", "BRK.B", "DVN"):
+        r = _firm(tk)
+        assert set(r["now"]) <= set(r["meta"])

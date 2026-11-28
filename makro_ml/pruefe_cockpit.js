@@ -35,6 +35,24 @@ const ROOT = __dirname + path.sep;
         if (all < 15 || n < all) errs.push(`Unternehmen: nur ${n} von ${all} Grafiken mit Linien`);   // einzel = taegliche Aufzeichnung mit erst einem Wert
         const px = await p.evaluate(() => !!document.querySelector('#fi_px svg path[d^="M"]'));
         if (!px) errs.push('Unternehmen: Kurschart fehlt');
+        // Audit 2: "aktuell" nur mit heutigem Wert und Status ok; ohne heutigen Wert nie "aktuell" (Stichprobe)
+        if (name === 'Desktop') {
+          const idx = JSON.parse(fs.readFileSync(ROOT + 'output/firmen_index.json', 'utf8'));
+          const kind = Object.fromEntries(idx.metrics.map(m => [m.id, m.kind]));
+          for (const t of ['VRSN', 'GM', 'DVN', 'BRK.B', 'V', 'AAPL', 'TKO']) {
+            const f0 = idx.firms.find(x => x.t === t); if (!f0) continue;
+            const rec = JSON.parse(fs.readFileSync(ROOT + `output/firmen/${f0.c}.json`, 'utf8')).firms.find(x => x.t === t);
+            await p.fill('#fiSearch', t); await p.dispatchEvent('#fiSearch', 'change'); await p.waitForTimeout(700);
+            const labs = await p.evaluate(() => Object.fromEntries([...document.querySelectorAll('#fiCharts section[data-k]')].map(s => [s.dataset.k, (s.querySelector('.fi-st') || {}).textContent || ''])));
+            for (const [k, txt] of Object.entries(labs)) {
+              if (kind[k] === 'jahr') continue;
+              const now = rec.now && rec.now[k] != null, mt = rec.meta && rec.meta[k], ok = now && (!mt || mt.st === 'ok');
+              if (txt.startsWith('aktuell') && !ok) errs.push(`Unternehmen ${t}/${k}: "aktuell" ohne gültigen heutigen Wert`);
+              if (ok && !txt.startsWith('aktuell')) errs.push(`Unternehmen ${t}/${k}: heutiger Wert nicht als aktuell gezeigt`);
+              if (!now && mt && mt.st !== 'ok' && !txt.startsWith(mt.st)) errs.push(`Unternehmen ${t}/${k}: Status "${mt.st}" fehlt (${txt})`);
+            }
+          }
+        }
       }
       const ok = !errs.length && w <= vp.width;
       if (!ok) bad++;

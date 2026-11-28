@@ -38,21 +38,45 @@ Darüber der Kurschart je Aktie: `kurse.py` (in `pipeline.py`, ca. 3 Min.) schre
 Zeitachse je Zeiteinheit) und `output/kurse/<Buchstabe>.json` (Kurse in Cent-Differenzen, verlustfrei). Zeiteinheiten 1/5/15/30 Min,
 1/2/4/12 Std, 1 Tag, 1 Woche, 1/3/6/12 Monate; Quelle Yahoo (reguläre Handelszeit, split-bereinigt). Stand = letzter
 Tageslauf, kein Echtzeitkurs. Die Veröffentlichung ist größer als 64 MB je Vorgang und wird deshalb in zwei Schritten hochgeladen.
-Fehlt im letzten SEC-Jahresbericht eine passende Aktienzahl (Meldung je Aktiengattung, z. B. Visa, Berkshire), nimmt
-`firmen.py` die Gesamt-Aktienzahl von Yahoo (alle Gattungen umgerechnet, Historie ab ca. 2015), sonst die zuletzt gemeldete
-SEC-Aktienzahl; die Seite nennt die Quelle im Hinweis.
+**Aktienzahl heute** (Audit 2): ausstehende Aktien laut Deckblatt des jüngsten Quartals-/Jahresberichts, Splits danach
+umgerechnet, gültig höchstens 135 Tage; weicht Yahoos aktuelle Zahl um mehr als 10 % ab, gilt sie als veraltet (Yahoo nur
+Auslöser, nie Wert); widerspricht dann auch Gewinn ÷ Gewinn je Aktie des jüngsten Berichts der Deckblatt-Zahl um mehr als
+5 % (z. B. ausgegebene statt umlaufende Aktien), ist sie „nicht verfügbar“. Mehrere Aktiengattungen: Varianten aus dem Deckblatt (nur gehandelte Gattung, alle 1:1, Gewinnanteil
+je Gattung laut Gewinn je Aktie der Gattungen im Jahresbericht, kuratiertes Verhältnis BRK 1:1.500); gezeigt wird nur die
+Variante, die Gewinn der Muttergesellschaft ÷ Gewinn je Aktie auf 15 % bestätigt – sonst „nicht verfügbar“. Melden Firmen
+den Gewinn je Aktie nur je Gattung (z. B. Visa, Hershey, Berkshire), stammt er aus der GuV-Tabelle des Jahresberichts.
 Bewertung (KGV, KUV, KBV, FCF- und Dividendenrendite, EV/EBITDA) auf Basis der **letzten 12 Monate**: aus den SEC-Meldungen
 der Quartals- (10-Q) und Jahresberichte (letztes Geschäftsjahr + laufendes Jahr bis zum Quartal − gleicher Zeitraum im Vorjahr),
-Bilanz zum jüngsten Quartal, jeweils erst ab dem Einreichungstag; fehlt eine Quartalszahl, gilt der zuletzt bekannte Wert.
+Bilanz zum jüngsten Quartal, jeweils erst ab dem Einreichungstag. Alle Bestandteile einer Kennzahl stammen vom selben
+Stichtag; fehlt einer, wird nichts aufgefüllt: die Kennzahl nimmt den jüngsten vollständigen Stichtag („veraltet“, wenn mehr
+als 190 Tage hinter der jüngsten Meldung, „nicht verfügbar“ ab 2 Jahren). Jede heutige Kennzahl hat einen Status
+(`meta` je Firma: ok / veraltet / Näherung / nicht verfügbar / nicht vergleichbar, mit Grund); die Seite zeigt „aktuell“
+nur bei Status ok.
+**Finanzschulden** je Stichtag aus festen Regeln über die SEC-Posten (Gesamtposten nie neben seinen Teilen, DebtCurrent nie
+neben seinen Teilen, Commercial Paper ist Teil der kurzfristigen Kredite; mehrdeutige Posten oder Überschneidungen →
+„unvollständig“), zum Stichtag der jüngsten Bilanz gegen deren Schuldenzeilen abgeglichen (`berichte.bs_items`, auch Segmentblöcke unterhalb der Bilanz). Schulden = 0 nur, wenn weder SEC-Posten
+noch irgendein Schuldenposten in der Bilanz vorkommen; sonst „unvollständig“.
+EV = Börsenwert + Finanzschulden + Minderheitsanteile + Vorzugsaktien − Kasse − kurzfristige Wertpapiere (operatives
+Leasing nicht enthalten, aber genannt). Konzerne mit Finanzierungssparte (dieselben Schuldenposten in getrennten Blöcken,
+z. B. GM Financial, Ford Credit): EV/EBITDA „nicht vergleichbar“. KGV mit dem Gewinn der Muttergesellschaft (ohne Anteil
+Dritter); der Gesamtgewinn (ProfitLoss) gilt nur in Jahren ohne gemeldeten Gewinnanteil Dritter und ohne
+Minderheitsanteil in der Bilanz als solcher – oder wenn ihn Gewinn je Aktie × gewichtete Aktienzahl derselben Basis
+(verwässert × verwässert bzw. unverwässert × unverwässert), desselben Zeitraums und derselben SEC-Einreichung
+auf 1 % bestätigt (spätere Neudarstellungen mit den Angaben ihres eigenen Berichts); 12-Monats-Werte nur aus
+bestätigten Teilzeiträumen; sonst „nicht verfügbar“.
 Abgleich mit Yahoo (80 Firmen): KGV, KUV, KBV im Median 1–2 % Abweichung. Erwartetes KGV: die 90 Tage vor Beginn der
 Aufzeichnung stammen aus Yahoos Verlauf der Analystenschätzungen (vor 7/30/60/90 Tagen) mit dem damaligen Kurs.
-Weitere Kennzahlen je Aktie: EBIT, EV/EBITDA (Börsenwert + Finanzschulden − Kasse ÷ EBIT + Abschreibungen), Shiller-KGV
+Weitere Kennzahlen je Aktie: EBIT, EV/EBITDA (EV wie oben ÷ EBIT + Abschreibungen), Shiller-KGV
 (Kurs ÷ Mittel der 10 letzten Jahres-EPS, inflationsbereinigt mit CPI von FRED, ab 10 Jahren Historie), erwartetes KGV
 (Kurs ÷ Analystenschätzung `forwardEps` von Yahoo; Verlauf wird ab 27.11.2026 täglich in `cache/forward_pe.json`
-aufgezeichnet), Leerverkaufsquote und Tage zum Eindecken (FINRA, zweimal im Monat seit 12/2017, `api.finra.org`).
+aufgezeichnet), Leerverkaufsquote und Tage zum Eindecken (FINRA, zweimal im Monat seit 12/2017, `api.finra.org`; Nenner =
+Aktien der gehandelten Gattung laut jüngstem Deckblatt vor dem Stichtag, höchstens 135 Tage alt, kein Wert bei > 10 %
+Änderung bis zum nächsten Deckblatt).
 `berichte.py` liest die Abschluss-Tabellen direkt aus den Jahresberichten (10-K, SEC-Archiv, dauerhaft zwischengespeichert):
 Investitionen, wo der Standardposten fehlt (nur wenn eindeutig), und der Umsatzposten der Gewinn- und Verlustrechnung.
-`pruefe_firmen.py` prüft jeden Basiswert des letzten Geschäftsjahres gegen die Tabellen des Jahresberichts.
+`berichte.py` liest außerdem je jüngstem Bericht Deckblatt (Aktien je Gattung) und Bilanz (Schuldenzeilen, Segmentblöcke).
+`pruefe_firmen.py` prüft jeden Basiswert des letzten Geschäftsjahres gegen die Tabellen des Jahresberichts, dazu zum jüngsten
+Bericht Finanzschulden (Regel gegen Bilanzzeilen), Kasse und Deckblatt-Aktienzahl.
 Makrodaten: Shiller-KGV des S&P 500 (Robert Shiller, shillerdata.com, `ie_data.xls`, ab 1881) mit Durchschnitt, Hoch 1929
 und Rekord 12/1999 als Vergleichslinien.
 **Ausfall einer Quelle (z. B. Yahoo):** Unternehmensbewertung, Kurscharts und Gold behalten den letzten Stand; `pipeline.py`

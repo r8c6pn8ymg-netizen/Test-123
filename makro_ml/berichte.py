@@ -231,3 +231,214 @@ def capex_by_year(cik: int, need: set[str] | None = None) -> dict[str, dict]:
             elif rep["filed"] >= cur["filed"]:
                 cur.update(val=v, filed=rep["filed"])
     return out
+
+
+# ------------------------------------------------------------------ Quartals-/Jahresberichte: Bilanz und Deckblatt
+def all_reports(cik: int) -> list[dict]:
+    """Alle Quartals- (10-Q) und Jahresberichte (10-K) ab 2009: Nummer, Stichtag, Einreichungsdatum, CIK.
+    Zwischenspeicher 6 Tage."""
+    DIR.mkdir(parents=True, exist_ok=True)
+    path = DIR / f"{cik}_liste_q.json"
+    if path.exists() and time.time() - path.stat().st_mtime < firmen.SEC_MAX_AGE_DAYS * 86400:
+        return json.loads(path.read_text())
+    out = []
+    for c in [cik] + ([firmen.PREDECESSOR[cik]] if cik in firmen.PREDECESSOR else []):
+        s = json.loads(_get(f"https://data.sec.gov/submissions/CIK{c:010d}.json"))
+        blocks = [s["filings"]["recent"]] + [json.loads(_get(f"https://data.sec.gov/submissions/{f['name']}")) for f in s["filings"].get("files", [])]
+        for r in blocks:
+            for i, form in enumerate(r["form"]):
+                if form in ("10-K", "10-Q") and r["reportDate"][i] and r["filingDate"][i] >= "2009-06-01":
+                    out.append({"acc": r["accessionNumber"][i], "end": r["reportDate"][i], "filed": r["filingDate"][i],
+                                "form": form, "cik": c})
+    out.sort(key=lambda x: (x["end"], x["filed"]))
+    path.write_text(json.dumps(out))
+    return out
+
+
+def parse_cover(h: str) -> dict:
+    """Deckblatt (Cover) -> {"date": Stichtag der Aktienangaben, "classes": [{"symbol", "title", "shares"}]}.
+    Gattungen werden ueber die Gruppenzeilen (z. B. StatementClassOfStockAxis "Common Class A [Member]") getrennt;
+    ohne Gruppenzeilen ueber die Reihenfolge Titel -> Symbol -> Aktien. Der Stichtag ist das Datum der Spalte, in der
+    die Aktienzahl steht (bei Jahresberichten gibt es zusaetzlich eine Spalte fuer den Streubesitz-Stichtag).
+    Einheit laut Tabellenkopf (shares in Billions/Millions/Thousands)."""
+    head = re.search(r"<th[^>]*class=\"tl\"[^>]*>(.*?)</th>", h, re.S)
+    title = html.unescape(re.sub(r"<[^>]+>", " ", head.group(1))) if head else ""
+    scale = (1e9 if re.search(r"shares in Billions", title, re.I) else 1e6 if re.search(r"shares in Millions", title, re.I)
+             else 1e3 if re.search(r"shares in Thousands", title, re.I) else 1.0)
+    dates = [_date(th) for th in re.findall(r"<th[^>]*class=\"th\"[^>]*>(.*?)</th>", h, re.S)]
+    dates = [d for d in dates if d]
+    groups, cur, sdates = [], None, []
+    axis_mode = "Axis" in h and re.search(r"ClassOfStockAxis", h) is not None
+
+    def new():
+        g = {"symbol": None, "title": None, "shares": None, "member": None}
+        groups.append(g)
+        return g
+    for tr in re.findall(r"<tr[^>]*>(.*?)</tr>", h, re.S):
+        el = re.search(r"defref_([\w-]+)", tr)
+        if not el:
+            continue
+        name = el.group(1)
+        cells = [html.unescape(re.sub(r"<[^>]+>", "", c)).strip() for c in re.findall(r"<td[^>]*>(.*?)</td>", tr, re.S)]
+        vals = cells[1:]
+        if axis_mode and name.endswith("Axis"):
+            cur = new()
+            cur["member"] = cells[0] if cells else None
+            continue
+        if name == "dei_Security12bTitle":
+            if not axis_mode and (cur is None or cur["title"] or cur["shares"] is not None):
+                cur = new()
+            cur = cur or new()
+            cur["title"] = next((v for v in vals if v), None)
+        elif name == "dei_TradingSymbol":
+            cur = cur or new()
+            cur["symbol"] = next((v for v in vals if v), None)
+        elif name == "dei_EntityCommonStockSharesOutstanding":
+            idx = next((i for i, v in enumerate(vals) if _num(v) is not None), None)
+            if idx is None:
+                continue
+            if cur is None or cur["shares"] is not None:
+                cur = new()
+            cur["shares"] = _num(vals[idx]) * scale
+            if idx < len(dates):
+                sdates.append(dates[idx])
+    # Symbol und Aktienzahl in getrennten Gruppen (Gruppenzeile zwischen Symbol und Aktien): der Reihe nach zuordnen.
+    # Anleihen, Vorzugs- und Depotaktien haben keine Stamm-Aktienzahl und bleiben aussen vor.
+    common = lambda g: not re.search(r"note|debenture|bond|preferred|depositary|warrant|right", g["title"] or "", re.I)  # noqa: E731
+    sym_only = [g for g in groups if g["symbol"] and g["shares"] is None and common(g)]
+    sh_only = [g for g in groups if g["shares"] is not None and not g["symbol"]]
+    if sym_only and len(sym_only) <= len(sh_only):
+        for g_sym, g_sh in zip(sym_only, sh_only):
+            g_sh["symbol"], g_sh["title"] = g_sym["symbol"], g_sh["title"] or g_sym["title"]
+            g_sh["member"] = g_sh["member"] or g_sym["member"]
+    classes = [g for g in groups if g["shares"] is not None]
+    return {"date": max(sdates) if sdates else (dates[-1] if dates else None), "classes": classes}
+
+
+def filing_tables(cik: int, acc: str) -> dict:
+    """Bilanz (bs) und Deckblatt (cover) eines Quartals- oder Jahresberichts; dauerhaft zwischengespeichert."""
+    DIR.mkdir(parents=True, exist_ok=True)
+    path = DIR / f"{cik}_{acc}_bc2.json"
+    if path.exists():
+        return json.loads(path.read_text())
+    a = acc.replace("-", "")
+    out = {}
+    try:
+        fs = ET.fromstring(_get(f"{BASE}/{cik}/{a}/FilingSummary.xml"))
+    except Exception:
+        path.write_text(json.dumps(out))
+        return out
+    reps = [(r.findtext("ShortName") or "", r.findtext("HtmlFileName") or "", r.findtext("MenuCategory") or "") for r in fs.iter("Report")]
+    cov = [x for x in reps if re.search(r"cover|document and entity", x[0], re.I) and x[1]]
+    bs = [x for x in reps if x[2] == "Statements" and _KIND["bs"](x[0]) and not re.search(r"parenthetical", x[0], re.I) and x[1]]
+    try:
+        if cov:
+            out["cover"] = parse_cover(_get(f"{BASE}/{cik}/{a}/{cov[0][1]}").decode("utf-8", "ignore"))
+        if bs:
+            out["bs"] = parse_table(_get(f"{BASE}/{cik}/{a}/{bs[0][1]}").decode("utf-8", "ignore"))
+            out["bs"]["name"] = bs[0][0]
+    except Exception:
+        pass
+    path.write_text(json.dumps(out))
+    return out
+
+
+# Schuldenzeilen der Bilanz: Zeilenname zeigt Finanzschulden; Summenzeilen, operatives Leasing, Zinsen, Steuern usw. nicht
+_DEBT_LAB = re.compile(r"(\bdebt\b|borrowings?|notes? payable|loans? payable|loans and notes|commercial paper|finance lease|"
+                       r"capital lease|senior notes|convertible|credit facilit|term loan|debentures|bonds payable)", re.I)
+_NOT_DEBT = re.compile(r"(^total\b|operating lease|interest|accrued|deferred|income tax|held for sale|securities sold|"
+                       r"repurchase agreement|deposits?\b|policyholder|unamortized|issuance costs|guarantee)", re.I)
+
+
+def bs_items(bs: dict) -> dict:
+    """Aus der Bilanz (Spalte des Stichtags): Schuldenzeilen mit Abschnitt (kurz-/langfristig) und Gruppe, deren Summe,
+    Minderheitsanteile, Vorzugsaktien und ob dieselbe Schuldenposition in getrennten Gruppen vorkommt (z. B.
+    Industrie- und Finanzierungsgeschaeft). Die Zeilen einer Bilanz schliessen sich gegenseitig aus; Segmentzeilen
+    (Gruppen nach einer ...Axis-Zeile) werden nur gezaehlt, wenn es fuer denselben Posten keine Konzernzeile gibt."""
+    if not bs or not bs.get("dates"):
+        return {}
+    d0 = bs["dates"][0]
+    lines, sec, group = [], None, ""
+    for r in bs.get("rows", []):
+        el = r["el"]
+        if el.endswith("Axis") or (not r["vals"] and re.search(r"Member$", el)):
+            group, sec = r["label"], None
+            continue
+        if re.search(r"LiabilitiesAndStockholdersEquityAbstract$|LiabilitiesAndEquityAbstract$", el):
+            sec = "offen"     # Passivseite beginnt, Abschnitt (kurz-/langfristig) noch offen - z. B. ohne eigene Kopfzeile
+            continue
+        if re.search(r"LiabilitiesCurrentAbstract$", el):
+            sec = "kurz"
+            continue
+        # Kopfzeilen einzelner Schuldenposten (auch in Segmentbloecken unterhalb der Bilanz, z. B. CAT)
+        if re.search(r"(ShortTermBorrowings|LongTermDebtCurrent|DebtCurrent|CommercialPaper)Abstract$", el):
+            sec = "kurz"
+            continue
+        if re.search(r"LongTermDebtNoncurrentAbstract$", el):
+            sec = "lang"
+            continue
+        if re.search(r"(LiabilitiesNoncurrentAbstract|LiabilitiesAbstract)$", el):
+            sec = "lang" if sec != "kurz" or "Noncurrent" in el else sec
+            continue
+        if el.endswith("_LiabilitiesCurrent"):
+            sec = "lang"
+            continue
+        if re.search(r"(Assets\w*Abstract|EquityAbstract)$", el) or el.endswith("_Liabilities"):
+            sec = None
+            continue
+        if sec is None or d0 not in r["vals"]:
+            continue
+        if _DEBT_LAB.search(r["label"]) and not _NOT_DEBT.search(r["label"]):
+            lines.append({"el": el, "label": r["label"], "v": r["vals"][d0], "sec": sec, "group": group})
+    main = [x for x in lines if not x["group"]]
+    seg = [x for x in lines if x["group"] and not any(m["el"] == x["el"] for m in main)]
+    use = main + seg
+    els_by_group = {}
+    for x in seg:
+        els_by_group.setdefault(x["el"], set()).add(x["group"])
+    dup = sorted(e for e, g in els_by_group.items() if len(g) > 1)
+    rows = bs.get("rows", [])
+    # Minderheitsanteile: zuerst der Posten MinorityInterest, sonst eine Zeile mit passender Bezeichnung - nie eine
+    # Summenzeile (z. B. "Liabilities, noncontrolling interests, and equity")
+    nci = [r["vals"][d0] for r in rows if d0 in r["vals"] and r["el"].endswith("_MinorityInterest")
+           and not re.search(r"^total|redeemable", r["label"], re.I)]
+    if not nci:
+        nci = [r["vals"][d0] for r in rows if d0 in r["vals"] and re.search(r"noncontrolling interest", r["label"], re.I)
+               and not re.search(r"^total|redeemable|liabilities|equity|stockholders|shareholders", r["label"], re.I)
+               and not re.search(r"(Liabilities\w*|Equity\w*|_Liabilities)$", r["el"])]
+    # Hinweis auf Schulden: irgendein Schulden-Posten (auch Kopfzeile oder Segmentzeile) in der Bilanz
+    hint = any(re.search(r"(ShortTermBorrowings|LongTermDebt|DebtCurrent|CommercialPaper|NotesPayable|LinesOfCredit|"
+                         r"SecuredDebt|UnsecuredDebt|ConvertibleNotes|SeniorNotes|FinanceLeaseLiabilit|DebtInstrumentCarrying)",
+                         r["el"]) for r in rows)
+    pref = [r["vals"][d0] for r in rows if d0 in r["vals"] and re.search(r"PreferredStockValue", r["el"])]
+    return {"date": d0, "lines": use, "sum": float(sum(x["v"] for x in use)) if use else None, "dup": dup,
+            "groups": sorted({g for e in dup for g in els_by_group[e]}), "nci": nci[0] if nci else 0.0,
+            "nci_line": bool(nci), "pref": pref[0] if pref else 0.0, "pref_line": bool(pref), "debt_hint": hint}
+
+
+def class_eps(tab: dict, d: str) -> dict:
+    """Gewinn je Aktie (verwaessert, sonst unverwaessert) je Aktiengattung aus der Gewinn- und Verlustrechnung eines
+    Jahresberichts zum Stichtag d (+-10 Tage): {"blocks": {Gattungs-Bezeichnung: EPS}, "plain": EPS ohne Gattungsblock}.
+    Gattungsbloecke = Gruppenzeilen der StatementClassOfStockAxis (z. B. "Class B-1 common stock")."""
+    out = {"blocks": {}, "plain": None}
+    if not tab:
+        return out
+    dd = next((x for x in tab.get("dates", []) if abs((datetime.fromisoformat(x) - datetime.fromisoformat(str(d)[:10])).days) <= 10), None)
+    if dd is None:
+        return out
+    member, got = None, {}
+    for r in tab.get("rows", []):
+        el = r["el"]
+        if el.endswith("Axis"):
+            member = r["label"] if el.endswith("ClassOfStockAxis") else None
+            continue
+        kind = 2 if el.endswith("EarningsPerShareDiluted") or el.endswith("EarningsPerShareBasicAndDiluted") else \
+            1 if el.endswith("EarningsPerShareBasic") else 0
+        if not kind or dd not in r["vals"] or r["vals"][dd] is None:
+            continue
+        key = member or ""
+        if got.get(key, (0,))[0] < kind:
+            got[key] = (kind, float(r["vals"][dd]))
+    out["plain"] = got.pop("", (0, None))[1]
+    out["blocks"] = {k: v[1] for k, v in got.items()}
+    return out
