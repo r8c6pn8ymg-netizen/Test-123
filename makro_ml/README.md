@@ -41,5 +41,14 @@ Tageslauf, kein Echtzeitkurs. Die Veröffentlichung ist größer als 64 MB je Vo
 Fehlt im letzten SEC-Jahresbericht eine passende Aktienzahl (Meldung je Aktiengattung, z. B. Visa, Berkshire), nimmt
 `firmen.py` die Gesamt-Aktienzahl von Yahoo (alle Gattungen umgerechnet, Historie ab ca. 2015), sonst die zuletzt gemeldete
 SEC-Aktienzahl; die Seite nennt die Quelle im Hinweis.
+Weitere Kennzahlen je Aktie: EBIT, EV/EBITDA (Börsenwert + Finanzschulden − Kasse ÷ EBIT + Abschreibungen), Shiller-KGV
+(Kurs ÷ Mittel der 10 letzten Jahres-EPS, inflationsbereinigt mit CPI von FRED, ab 10 Jahren Historie), erwartetes KGV
+(Kurs ÷ Analystenschätzung `forwardEps` von Yahoo; Verlauf wird ab 27.11.2026 täglich in `cache/forward_pe.json`
+aufgezeichnet), Leerverkaufsquote und Tage zum Eindecken (FINRA, zweimal im Monat seit 12/2017, `api.finra.org`).
+`berichte.py` liest die Abschluss-Tabellen direkt aus den Jahresberichten (10-K, SEC-Archiv, dauerhaft zwischengespeichert):
+Investitionen, wo der Standardposten fehlt (nur wenn eindeutig), und der Umsatzposten der Gewinn- und Verlustrechnung.
+`pruefe_firmen.py` prüft jeden Basiswert des letzten Geschäftsjahres gegen die Tabellen des Jahresberichts.
+Makrodaten: Shiller-KGV des S&P 500 (Robert Shiller, shillerdata.com, `ie_data.xls`, ab 1881) mit Durchschnitt, Hoch 1929
+und Rekord 12/1999 als Vergleichslinien.
 **Ausfall einer Quelle (z. B. Yahoo):** Unternehmensbewertung, Kurscharts und Gold behalten den letzten Stand; `pipeline.py`
 schreibt `output/status.json` (Feld `stale`), die Seite zeigt „Alt vom …“. Alle anderen Teile werden normal aktualisiert.

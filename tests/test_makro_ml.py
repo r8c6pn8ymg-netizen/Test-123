@@ -449,15 +449,18 @@ def test_makrodaten_struktur_und_plausibel():
     if not f.exists():
         pytest.skip("makro_daten.py noch nicht gelaufen")
     d = json.loads(f.read_text())
-    assert set(d["charts"]) == {"infl", "core", "rate", "real", "yld", "spread", "curve", "gdp", "unr", "ca", "cmd", "debt"}
+    assert set(d["charts"]) == {"infl", "core", "rate", "real", "yld", "spread", "curve", "gdp", "unr", "ca", "cmd", "debt", "cape"}
+    assert list(d["charts"])[-1] == "cape"                         # Shiller-KGV als letzte Grafik
+    refs = {r["lab"].split(":")[0]: r["v"] for r in d["charts"]["cape"]["refs"]}
+    assert refs["Rekord 12/1999"] == pytest.approx(44.2, abs=0.3) and refs["Hoch 09/1929"] == pytest.approx(32.6, abs=0.3)
     for k, ch in d["charts"].items():
-        assert len(ch["series"]) >= (7 if k == "spread" or k == "curve" else 8), k
+        assert len(ch["series"]) >= (1 if k == "cape" else 7 if k == "spread" or k == "curve" else 8), k   # CAPE: nur S&P 500
         for cid, s in ch["series"].items():
             assert len(s["d"]) == len(s["v"]) and s["d"] == sorted(s["d"]), (k, cid)
             v = [x for x in s["v"] if x is not None]
             lim = {"infl": (-40, 300), "rate": (-2, 60), "real": (-300, 60), "yld": (-1.5, 25), "unr": (0, 30),
                    "core": (-15, 60), "spread": (-20, 20), "curve": (-8, 8), "gdp": (-30, 30), "ca": (-25, 25),
-                   "debt": (0, 300), "cmd": (-100, 100000)}[k]
+                   "debt": (0, 300), "cmd": (-100, 100000), "cape": (3, 60)}[k]
             assert lim[0] <= min(v) and max(v) <= lim[1], (k, cid, min(v), max(v))
     # Renditen: je Land die 10-J-Reihe, dazu 2/5/30 J wo verfuegbar
     y = d["charts"]["yld"]["series"]
@@ -693,6 +696,7 @@ def test_firmen_ersatzposten_investitionen(tmp_path, monkeypatch):
         return {"units": {"USD": [{"start": "2025-01-01", "end": end, "val": val, "filed": "2026-02-15", "form": "10-K"}]}}
     base = {"Revenues": dur(100e9), "NetIncomeLoss": dur(10e9), "NetCashProvidedByUsedInOperatingActivities": dur(20e9)}
     monkeypatch.setattr(firmen, "SEC_DIR", tmp_path)
+    monkeypatch.setattr(firmen, "_report_capex", lambda *a: pd.DataFrame(columns=["val", "filed", "val0", "filed0"]))  # kein Netz
     # vollstaendige Ersatzzeile (sonstige Sachanlagen) wird uebernommen
     monkeypatch.setattr(firmen, "_facts", lambda cik: {"us-gaap": {**base, "PaymentsToAcquireOtherPropertyPlantAndEquipment": dur(4e9),
                                                                    "DepreciationDepletionAndAmortization": dur(5e9)}})
@@ -701,3 +705,73 @@ def test_firmen_ersatzposten_investitionen(tmp_path, monkeypatch):
     monkeypatch.setattr(firmen, "_facts", lambda cik: {"us-gaap": {**base, "PaymentsForCapitalImprovements": dur(0.05e9),
                                                                    "DepreciationDepletionAndAmortization": dur(0.45e9)}})
     assert firmen.fundamentals(2, refresh=True)["capex"]["val"] == []
+
+
+def test_berichte_investitionszeile_eindeutig():
+    import berichte
+
+    def row(el, lab, v):
+        return {"el": el, "label": lab, "vals": {"2025-12-31": v}}
+    ab = row("us-gaap_NetCashProvidedByUsedInInvestingActivitiesAbstract", "Investing", None)
+    ab["vals"] = {}
+    tot = row("us-gaap_NetCashProvidedByUsedInInvestingActivities", "Net cash used", -1)
+    # Weyerhaeuser-Fall: firmeneigener Posten + Aufforstung, Kauf von Waeldern zaehlt nicht
+    cf = {"dates": ["2025-12-31"], "rows": [ab, row("wy_PaymentsForCapitalExpenditures", "Capital expenditures for property and equipment", -423e6),
+                                          row("us-gaap_PaymentsForCapitalImprovements", "Capital expenditures for timberlands reforestation", -51e6),
+                                          row("us-gaap_PaymentsToAcquireTimberlands", "Acquisition of timberlands (Note 4)", -469e6),
+                                          row("us-gaap_PaymentsForProceedsFromOtherInvestingActivities", "Other", 2e6), tot,
+                                          # zweiter Block (Tochterfirma) darf nicht mitgezaehlt werden
+                                          ab, row("us-gaap_PaymentsToAcquirePropertyPlantAndEquipment", "Capital expenditures", -99e6), tot]}
+    assert sum(r["vals"]["2025-12-31"] for r in berichte.capex_rows(cf)) == -474e6
+    # NextEra-Fall: grosser unklarer Abfluss neben der Investitionszeile -> keine Angabe (None)
+    cf2 = {"dates": ["2025-12-31"], "rows": [ab, row("nee_CapitalExpendituresOfFPL", "Capital expenditures of FPL", -8.7e9),
+                                           row("nee_IndependentPowerInvestments", "Independent power and other investments of NEER", -15.3e9),
+                                           tot]}
+    assert berichte.capex_rows(cf2) is None
+
+
+def test_berichte_tabelle_einlesen():
+    import berichte
+    h = """<table><tr><th class="tl"><div><strong>CASH FLOWS - USD ($)<br> $ in Millions</strong></div></th></tr>
+    <tr><th class="th"><div>Dec. 31, 2025</div></th><th class="th"><div>Dec. 31, 2024</div></th></tr>
+    <tr><td class="pl"><a onclick="Show.showAR( this, 'defref_us-gaap_PaymentsToAcquirePropertyPlantAndEquipment', window );">Capital expenditures</a></td>
+    <td class="nump">(1,234)</td><td class="nump">$ 56</td></tr>
+    <tr><td class="pl"><a onclick="Show.showAR( this, 'defref_us-gaap_EarningsPerShareDiluted', window );">Diluted EPS</a></td>
+    <td class="nump">$ 6.70</td><td class="nump">$ 5.10</td></tr></table>"""
+    t = berichte.parse_table(h)
+    assert t["dates"] == ["2025-12-31", "2024-12-31"] and t["scale"] == 1e6
+    assert t["rows"][0]["vals"] == {"2025-12-31": -1234e6, "2024-12-31": 56e6}
+    assert t["rows"][1]["vals"]["2025-12-31"] == 6.70          # je Aktie: nicht mit Millionen multipliziert
+
+
+def test_firmen_shiller_kgv_einzelaktie():
+    import firmen
+    years = list(range(2010, 2022))
+    ser = lambda vals: {"end": [f"{y}-12-31" for y in years], "val": vals, "filed": [f"{y + 1}-02-15" for y in years],  # noqa: E731
+                        "val0": vals, "filed0": [f"{y + 1}-02-15" for y in years]}
+    eps = [float(i + 1) for i in range(len(years))]            # 1, 2, ..., 12 $ je Aktie
+    f = {"rev": ser([100e9] * len(years)), "ni": ser([10e9] * len(years)), "eps": ser(eps), "shares": ser([1e9] * len(years))}
+    close = pd.Series(100.0, index=pd.date_range("2019-01-01", "2023-06-01", freq="MS"))
+    cpi = pd.Series(100.0, index=pd.date_range("2005-01-01", "2023-12-01", freq="MS"))   # ohne Inflation
+    m = firmen.compute(f, close, pd.Series(dtype=float), cpi=cpi)
+    cape = dict(zip(m["cape"]["d"], m["cape"]["v"]))
+    assert "2020-01" not in cape                                  # erst 10 Jahre (2010-2019) ab 15.02.2020 bekannt
+    assert cape["2020-02"] == pytest.approx(100 / 5.5, abs=1e-3)   # Mittel 1..10 = 5,5
+    assert cape["2023-03"] == pytest.approx(100 / 7.5, abs=1e-3)   # 2012-2021: Mittel 3..12 = 7,5
+    cpi2 = cpi.copy(); cpi2[cpi2.index >= "2015-01-01"] = 200.0    # Preise verdoppeln sich 2015
+    m2 = firmen.compute(f, close, pd.Series(dtype=float), cpi=cpi2)
+    real = [e * 2 for e in eps[:5]] + eps[5:10]                    # Gewinne vor 2015 in heutiger Kaufkraft doppelt
+    assert dict(zip(m2["cape"]["d"], m2["cape"]["v"]))["2020-02"] == pytest.approx(100 / np.mean(real), abs=1e-3)
+
+
+def test_firmen_short_quote():
+    import firmen
+    rows = [{"d": "2020-01-15", "q": 10e6, "dtc": 2.0}, {"d": "2021-01-15", "q": 30e6, "dtc": 5.5}]
+    shares = pd.Series([400e6], index=pd.to_datetime(["2019-12-31"]))   # heutige Basis (nach 4:1-Split)
+    splits = pd.Series([4.0], index=pd.to_datetime(["2020-08-31"]))
+    short, dtc = firmen.short_series(rows, shares, splits)
+    assert short["v"] == [pytest.approx(10.0), pytest.approx(7.5)]     # 10 Mio. x 4 / 400 Mio.; 30 Mio. / 400 Mio.
+    assert dtc == {"d": ["2020-01-15", "2021-01-15"], "v": [2.0, 5.5]}
+    # FINRA-Stichtag genau am Split-Tag zaehlt noch die Aktien vor dem Split
+    s2, _ = firmen.short_series([{"d": "2020-08-31", "q": 10e6, "dtc": 1.0}], shares, splits)
+    assert s2["v"] == [pytest.approx(10.0)]

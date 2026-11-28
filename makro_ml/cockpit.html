@@ -1613,7 +1613,12 @@ window.renderFirmen = async function () {
     const keep = t.map(x => x >= tStart);
     t = t.filter((_, i) => keep[i]); v = v.filter((_, i) => keep[i]);
     const W = Math.max(320, Math.min(900, Math.round(box.clientWidth || 600))), H = W < 520 ? 280 : 330;
-    if (v.length < 2) { box.innerHTML = `<svg viewBox="0 0 ${W} ${H}"><text x="${W / 2}" y="${H / 2}" text-anchor="middle" fill="${C('muted')}">Zu wenig Daten in diesem Zeitraum</text></svg>`; c0.ok = false; return; }
+    if (v.length < 2) {   // taeglich aufgezeichnete Reihe (erwartetes KGV): erst ein Wert vorhanden
+      const msg = m.kind === 'tag' && v.length === 1 ? [`Heute: ${fmtU(v[0], m.unit)}`, `Aufzeichnung läuft seit ${s.d[0].split('-').reverse().join('.')} – der Verlauf wächst jeden Tag`] : ['Zu wenig Daten in diesem Zeitraum'];
+      box.dataset.einzel = m.kind === 'tag' && v.length === 1 ? '1' : '';   // Aufzeichnung laeuft (fuer die Seitenpruefung)
+      box.innerHTML = `<svg viewBox="0 0 ${W} ${H}">${msg.map((t, i) => `<text x="${W / 2}" y="${H / 2 - 10 + i * 24}" text-anchor="middle" fill="${C(i ? 'muted' : 'fg')}" font-size="${i ? 13 : 17}">${esc(t)}</text>`).join('')}</svg>`;
+      c0.ok = false; return;
+    }
     const mn = Math.min(...v), mx = Math.max(...v), md = median(v);
     let lo = Math.min(mn, 0 < mn && mn / (mx || 1) < 0.35 ? 0 : mn), hi = mx; if (hi - lo < 1e-9) { hi += 1; lo -= 1; }
     const pad = (hi - lo) * 0.08; lo -= pad; hi += pad;
@@ -1660,7 +1665,7 @@ window.renderFirmen = async function () {
       + `<rect x="${Math.max(0, L - bw0 - 2)}" y="${(yy - 9).toFixed(1)}" width="${bw0}" height="18" rx="4" fill="${C('fg')}"/><text x="${L - 6}" y="${(yy + 4).toFixed(1)}" text-anchor="end" fill="${C('bg')}" font-family="var(--mono)" font-size="10.5" font-weight="600">${lab}</text>`
       + `<circle cx="${lx}" cy="${c.Y(c.v[i]).toFixed(1)}" r="4" fill="${C('accent')}" stroke="${C('bg')}" stroke-width="1.4"/>`;
     const dt = new Date(c.t[i]), isNow = c.m.kind === 'monat' && i === c.t.length - 1 && c.now != null;
-    const dl = c.m.kind === 'jahr' ? `Geschäftsjahr bis ${String(dt.getUTCDate()).padStart(2, '0')}.${String(dt.getUTCMonth() + 1).padStart(2, '0')}.${dt.getUTCFullYear()}` : isNow ? `heute (${c.pxd.split('-').reverse().join('.')})` : `${String(dt.getUTCMonth() + 1).padStart(2, '0')}.${dt.getUTCFullYear()}`;
+    const dl = c.m.kind === 'tag' ? `${String(dt.getUTCDate()).padStart(2, '0')}.${String(dt.getUTCMonth() + 1).padStart(2, '0')}.${dt.getUTCFullYear()}` : c.m.kind === 'jahr' ? `Geschäftsjahr bis ${String(dt.getUTCDate()).padStart(2, '0')}.${String(dt.getUTCMonth() + 1).padStart(2, '0')}.${dt.getUTCFullYear()}` : isNow ? `heute (${c.pxd.split('-').reverse().join('.')})` : `${String(dt.getUTCMonth() + 1).padStart(2, '0')}.${dt.getUTCFullYear()}`;
     const rank = c.mx > c.mn ? Math.round((c.v[i] - c.mn) / (c.mx - c.mn) * 100) : 50;
     const tip = box.querySelector('.fi-tip');
     tip.innerHTML = `<div class="t">${dl}</div><div class="r"><span>${esc(c.m.title)}</span><b>${fmtU(c.v[i], c.m.unit)}</b></div><div class="r"><span>Lage in der Bandbreite</span><b>${rank} %</b></div><div class="r"><span>Median Zeitraum</span><b>${fmtU(c.md, c.m.unit)}</b></div>`;
@@ -1676,6 +1681,9 @@ window.renderFirmen = async function () {
 
   function noDataWhy(id) {
     if (!CUR.fy) return 'Noch kein Jahresbericht bei der SEC – die Kennzahl erscheint automatisch mit dem ersten Jahresbericht.';
+    if (id === 'fpe') return 'Für diese Aktie gibt es bei Yahoo Finance keine Analystenschätzung des Gewinns je Aktie.';
+    if (id === 'cape') return 'Das Shiller-KGV braucht 10 Geschäftsjahre mit Gewinn je Aktie (SEC-Daten ab 2009) und einen positiven Durchschnitt; das liegt hier nicht vor.';
+    if (id === 'ev_ebitda' || id === 'ebit') return 'Die Firma weist kein operatives Ergebnis (EBIT) bzw. keine Abschreibungen in der auswertbaren Form aus – bei Banken und Versicherungen üblich.';
     if (['gm', 'cr'].includes(id)) return 'Diese Firma meldet die nötigen Posten nicht (z. B. haben Banken und Versicherungen keine Herstellkosten und keine Trennung in kurz- und langfristige Bilanzposten). Bei anderen Firmen erscheint hier die Grafik.';
     if (['pe', 'ps', 'fcf_y', 'pb', 'dy', 'eps', 'shares'].includes(id) && CUR.hint) return 'Keine Bewertung: ' + CUR.hint + '.';
     return 'Die Firma meldet diese Angabe in ihren Jahresberichten nicht in der von der SEC auswertbaren Form (oder es gab z. B. nie eine Dividende).';
@@ -1807,16 +1815,16 @@ window.renderFirmen = async function () {
     $('#fiHead').innerHTML = `<section class="panel"><div class="pb">
       <div class="fi-head"><span class="big">${esc(F.n)} (${esc(F.t)})</span><span class="dim">${esc(F.s)} · ${esc(F.i)}</span></div>
       <div class="fi-kv"><span class="pill">Kurs <b>${F.px != null ? nf(F.px, 2) + ' $' : '–'}</b>${F.pxd ? ' am ' + F.pxd.split('-').reverse().join('.') : ''}</span><span class="pill">Börsenwert <b>${F.mcap != null ? nf(F.mcap, 0) + ' Mrd. $' : '–'}</b></span><span class="pill">Letztes Geschäftsjahr bis <b>${F.fy ? F.fy.split('-').reverse().join('.') : '–'}</b></span>
-        ${pv('pe', 'KGV')}${pv('ps', 'KUV')}${pv('fcf_y', 'FCF-Rendite')}${pv('pb', 'KBV')}${pv('dy', 'Dividendenrendite')}</div>
+        ${pv('pe', 'KGV')}${pv('fpe', 'KGV erwartet')}${pv('cape', 'Shiller-KGV')}${pv('ps', 'KUV')}${pv('ev_ebitda', 'EV/EBITDA')}${pv('fcf_y', 'FCF-Rendite')}${pv('pb', 'KBV')}${pv('dy', 'Dividendenrendite')}${pv('short', 'Short-Quote')}${pv('dtc', 'Tage zum Eindecken')}</div>
       ${F.hint ? `<div class="note"><b>Hinweis:</b> ${esc(F.hint)}.</div>` : ''}
       <div class="note">Heutige Bewertung = heutiger Kurs mit den Zahlen des letzten Jahresberichts. Die Grafiken zeigen je Kennzahl den Verlauf; die Fläche und die gestrichelten Linien markieren Minimum, Median und Maximum im gewählten Zeitraum.</div>
     </div></section>`;
     for (const k of Object.keys(CH)) delete CH[k];
     $('#fiCharts').innerHTML = MET.map(m => {
       const s = F.m[m.id], now = F.now ? F.now[m.id] : null;
-      const last = s && s.v.length ? s.v[s.v.length - 1] : null, cur = m.kind === 'monat' && now != null ? now : last;
+      const last = s && s.v.length ? s.v[s.v.length - 1] : null, cur = m.kind !== 'jahr' && now != null ? now : last;
       const per = ST.per[m.id] || 'max';
-      return `<section class="panel" data-k="${m.id}"><div class="ph"><span>${esc(m.title)}</span><span class="eyebrow">${m.kind === 'monat' ? 'aktuell' : 'letztes Jahr'}: ${fmtU(cur, m.unit)}</span></div>
+      return `<section class="panel" data-k="${m.id}"><div class="ph"><span>${esc(m.title)}</span><span class="eyebrow">${m.kind === 'jahr' ? 'letztes Jahr' : 'aktuell'}: ${fmtU(cur, m.unit)}</span></div>
         <div class="pb"><div class="seg" data-per="${m.id}">${['max', '10', '5'].map(v => `<button type="button" data-v="${v}" aria-pressed="${per === v}">${v === 'max' ? 'Max' : v + ' J'}</button>`).join('')}</div>
         ${s && s.v.length ? `<div class="chartbox" id="fi_${m.id}" data-fi="${m.id}"></div><div class="note fi-band"></div>` : `<div class="chartbox fi-empty" id="fi_${m.id}"><svg viewBox="0 0 600 330"><rect x="58" y="12" width="484" height="294" fill="none" stroke="${C('line')}" stroke-dasharray="4 4"/><text x="300" y="160" text-anchor="middle" fill="${C('muted')}" font-size="15">Keine Daten für diese Firma</text></svg></div><div class="note">${esc(noDataWhy(m.id))}</div>`}
         <div class="md-explain"><b>Was ist das?</b> ${esc(m.explain)}</div></div></section>`;
@@ -1846,7 +1854,7 @@ window.renderMakrodaten = async function () {
                   spread: { name: 'Laufzeit', opts: ['2', '5', '10', '30'], def: ['2', '10'], lab: v => v + ' J' },
                   curve: { name: 'Abschnitt', opts: ['10-2', '30-10'], def: ['10-2'], lab: v => v === '10-2' ? '10 J − 2 J' : '30 J − 10 J' } };
   const DASH = { '2': '2 3', '5': '7 3', '10': '', '30': '12 3 2 3', '10-2': '', '30-10': '7 3' };
-  const UNIT = k => (k === 'spread' || k === 'curve') ? ' Pp' : (k === 'cmd' && ST.cmd && ST.cmd.mode === 'idx') ? '' : ' %';
+  const UNIT = k => (k === 'spread' || k === 'curve') ? ' Pp' : k === 'cape' || (k === 'cmd' && ST.cmd && ST.cmd.mode === 'idx') ? '' : ' %';
   // Rohstoffe: Auswahl nach Rohstoff statt nach Land
   const CMD = M.commodities || [], CMDM = Object.fromEntries(CMD.map(c => [c.id, c]));
   const esc = v => String(v ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -1880,13 +1888,14 @@ window.renderMakrodaten = async function () {
     // neuester Wert je Land (bei Laufzeiten: der neueste der Laufzeiten)
     const lastD = c => Object.entries(ch.series).filter(([id]) => (mu ? id.split('_')[0] : id) === c).map(([, s]) => s.d[s.d.length - 1]).sort().pop();
     const ends = isC ? [...new Set(cids.map(c => (c === 'GOLD' ? 'Gold ' : 'IWF ') + ch.series[c + '_lvl'].d.slice(-1)[0].split('-').reverse().join('/') + ((M.stale || []).includes(c) ? ' (alt – Quelle heute nicht erreichbar)' : '')))].join(' · ')
+      : k === 'cape' ? (cids.length ? `S&P 500 ${lastD('USD').split('-').reverse().join('/')}${(M.stale || []).includes('CAPE') ? ' (alt – Quelle heute nicht erreichbar)' : ''}` : '')
       : cids.map(c => `${short(c)} ${lastD(c).split('-').reverse().join('/')}`).join(' · ');
     const chips = isC ? CMD.filter(c => cids.includes(c.id)).map(c => `<button type="button" class="mdc" data-id="${c.id}" title="wichtig für ${esc(c.rel)}" aria-pressed="${st.on.includes(c.id)}"><i style="background:${c.color}"></i>${esc(c.label)}</button>`).join('')
       : M.countries.filter(c => cids.includes(c.id)).map(c => `<button type="button" class="mdc" data-id="${c.id}" title="${esc(c.label)}" aria-pressed="${st.on.includes(c.id)}"><i style="background:${COLOR[c.id]}"></i>${short(c.id)}</button>`).join('');
     const tens = mu ? `<div class="fld"><label>${mu.name}</label><div class="seg" data-ctl="ten">${mu.opts.map(t => `<button type="button" data-v="${t}" aria-pressed="${st.ten.includes(t)}"><svg width="22" height="8" aria-hidden="true" style="margin-right:5px;vertical-align:middle"><line x1="0" x2="22" y1="4" y2="4" stroke="currentColor" stroke-width="1.8" ${DASH[t] ? `stroke-dasharray="${DASH[t]}"` : ''}/></svg>${mu.lab(t)}</button>`).join('')}</div></div>` : '';
     return `<section class="panel" data-key="${k}"><div class="ph"><span>${esc(ch.title)}</span><span class="eyebrow">${esc(ch.unit)}</span></div>
       <div class="pb">
-        <div class="filters"><div class="fld"><label>${isC ? 'Rohstoffe' : 'Länder'}</label><div class="seg" data-ctl="on">${chips}</div></div>${tens}</div>
+        ${k === 'cape' ? '' : `<div class="filters"><div class="fld"><label>${isC ? 'Rohstoffe' : 'Länder'}</label><div class="seg" data-ctl="on">${chips}</div></div>${tens}</div>`}
         ${isC ? `<div class="filters"><div class="fld"><label>Darstellung</label><div class="seg" data-ctl="mode">${segBtns(['yoy', 'idx'], st.mode, v => v === 'yoy' ? 'Veränderung ggü. Vorjahr' : 'Index (Beginn Zeitraum = 100)')}</div></div></div>` : ''}
         <div class="filters">
           <div class="fld"><label>Zeitraum</label><div class="seg" data-ctl="per">${segBtns(['max', '50', '20', '10', '5'], st.per, v => v === 'max' ? 'Max' : v + ' J')}</div></div>
@@ -1931,6 +1940,7 @@ window.renderMakrodaten = async function () {
     const st = ST[k], ser = SER[k];
     if (k === 'cmd') return CMD.filter(c => st.on.includes(c.id) && ser[`${c.id}_${st.mode === 'idx' ? 'lvl' : 'yoy'}`])
       .map(c => ({ id: `${c.id}_${st.mode === 'idx' ? 'lvl' : 'yoy'}`, cid: c.id, t: null, col: c.color, lab: c.label + ` (${c.rel})` }));
+    if (k === 'cape') return ser.USD ? [{ id: 'USD', cid: 'USD', t: null, col: C('accent'), lab: 'S&P 500' }] : [];   // nur eine Reihe
     if (!MULTI[k]) return st.on.filter(id => ser[id]).map(id => ({ id, cid: id, t: null }));
     const out = []; for (const cid of ALLC) if (st.on.includes(cid)) for (const t of MULTI[k].opts) if (st.ten.includes(t) && ser[`${cid}_${t}`]) out.push({ id: `${cid}_${t}`, cid, t });
     return out;
@@ -1976,6 +1986,12 @@ window.renderMakrodaten = async function () {
       + `<text x="${L - 6}" y="${+y + 4}" text-anchor="end" fill="${C('muted')}" font-family="var(--mono)" font-size="11">${nf(v, Number.isInteger(v) && sym ? 0 : dec)}${UNIT(key)}</text>`
       + `<text x="${W - R + 6}" y="${+y + 4}" fill="${C('muted')}" font-family="var(--mono)" font-size="11">${nf(v, Number.isInteger(v) && sym ? 0 : dec)}${UNIT(key)}</text>`; }
     for (const [t, lab] of yearTicks(t0, t1)) { const x = X(t).toFixed(1); g += `<line x1="${x}" x2="${x}" y1="${T}" y2="${H - B}" stroke="${C('line')}" stroke-dasharray="2 4"/><text x="${x}" y="${H - 8}" text-anchor="middle" fill="${C('muted')}" font-family="var(--mono)" font-size="11">${lab}</text>`; }
+    // Vergleichslinien (z. B. Shiller-KGV: Durchschnitt, Hoch 1929, Rekord) - nur wenn im sichtbaren Bereich
+    for (const r of (ch.refs || [])) {
+      const y = Y(r.v); if (!(y >= T && y <= H - B)) continue;
+      g += `<line x1="${L}" x2="${W - R}" y1="${y.toFixed(1)}" y2="${y.toFixed(1)}" stroke="${C('warn')}" stroke-dasharray="6 4" opacity=".85"/>`
+        + `<text x="${L + 6}" y="${(y - 5).toFixed(1)}" fill="${C('warn')}" font-family="var(--mono)" font-size="11">${esc(r.lab)}</text>`;
+    }
     g += `<g clip-path="url(#mdclip_${key})">`;
     for (const l of ln) {
       const s = ser[l.id]; let d = '', pen = false;

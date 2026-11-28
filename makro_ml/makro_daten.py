@@ -131,6 +131,17 @@ CHARTS = {
                          "sie Druck auf Anleihen und Währung bringen.",
                  source="BIS (Kredite an den Staat zum Nominalwert, quartalsweise); die bekannten Maastricht-Quoten liegen "
                         "teils höher. Euroraum und Deutschland ab 2000"),
+    "cape": dict(title="Shiller-KGV des S&P 500 (CAPE)", unit="Kurs ÷ 10-Jahres-Gewinn",
+                 explain="Das Shiller-KGV (CAPE) misst, wie teuer der US-Aktienmarkt im Verhältnis zu seinen Gewinnen ist. "
+                         "Statt nur des letzten Jahresgewinns nimmt es den Durchschnitt der Gewinne der letzten 10 Jahre, jeweils "
+                         "um die Inflation bereinigt – so verzerren Rekord- oder Krisenjahre das Bild nicht. Berechnung: "
+                         "S&P-500-Kurs ÷ Durchschnitt der inflationsbereinigten Gewinne je Aktie der letzten 10 Jahre. Beispiel: "
+                         "30 heißt, der Markt kostet das 30-Fache des durchschnittlichen Jahresgewinns. Die gestrichelten Linien "
+                         "zeigen den langjährigen Durchschnitt und die historischen Höchststände (1929 vor dem großen Crash, "
+                         "Dezember 1999 in der Dotcom-Blase). Hohe Werte hießen in der Vergangenheit oft niedrigere Renditen in den "
+                         "folgenden 10 Jahren – als Zeitpunkt für einen Absturz taugt das Maß aber nicht.",
+                 source="Robert J. Shiller, Yale (shillerdata.com, Datei ie_data.xls), monatlich ab 1881; aktueller Monat mit "
+                        "Kurs vom Stichtag der Datei"),
 }
 
 # Laender-Ratings (langfristige Fremdwaehrungs-Ratings). Keine freie Datenquelle -> recherchiert, NICHT automatisch
@@ -150,7 +161,7 @@ RATINGS = [
 ]
 
 # Reihenfolge der Grafiken im Cockpit
-ORDER = ["infl", "core", "rate", "real", "yld", "spread", "curve", "gdp", "unr", "ca", "debt", "cmd"]
+ORDER = ["infl", "core", "rate", "real", "yld", "spread", "curve", "gdp", "unr", "ca", "debt", "cmd", "cape"]
 # Rohstoffe: id, Name, FRED-ID (IWF), wichtig fuer, Farbe, standardmaessig an
 COMMODITIES = [
     ("OIL_BRENT", "Öl Brent", "POILBREUSDM", "CAD", "#d95926", True),
@@ -456,10 +467,60 @@ def load(refresh: bool) -> tuple[dict, list]:
         put("gdp", cid, lambda: gdp.get(code) if code in gdp else gdp.get("EA20") if cid == "EUR" else None)
         put("ca", cid, lambda: ca.get(code) if code in ca else ca.get("EA20") if cid == "EUR" else None)
         put("debt", cid, lambda: bis_debt(BIS_TC[cid], refresh))
+    # Shiller-KGV des S&P 500 (Yale); Quelle nicht erreichbar -> letzter Stand bleibt, als veraltet gemeldet
+    try:
+        cape = shiller_cape(refresh)
+    except Exception as e:
+        cape = previous_series("cape", "USD")
+        if cape is not None:
+            missing.append(f"cape:USD veraltet, Stand {cape.index[-1]:%m/%Y} ({type(e).__name__})")
+            STALE.append("CAPE")
+        else:
+            missing.append(f"cape:USD ({type(e).__name__})")
+    if cape is not None:
+        put("cape", "USD", lambda: cape)
     return data, missing
 
 
-STALE: list[str] = []   # Reihen, die heute nicht neu geladen werden konnten (letzter Stand weiterverwendet)
+STALE: list[str] = []
+SHILLER_PAGE = "https://shillerdata.com/"
+
+
+def shiller_cape(refresh: bool) -> pd.Series:
+    """S&P-500-Shiller-KGV (CAPE) aus Robert Shillers Datei ie_data.xls (Blatt "Data", Spalte "CAPE"), monatlich."""
+    import re
+    import time
+    import urllib.request
+    path = ds.CACHE / "shiller_ie_data.xls"
+    if refresh or not path.exists() or time.time() - path.stat().st_mtime > 3 * 86400:
+        ua = {"User-Agent": "Mozilla/5.0 (compatible; makro-ml-cockpit)"}
+        page = urllib.request.urlopen(urllib.request.Request(SHILLER_PAGE, headers=ua), timeout=60).read().decode("utf-8", "ignore")
+        m = re.search(r"(?:https?:)?//img1\.wsimg\.com/blobby/[^\"' ]+/ie_data\.xls[^\"' ]*", page)
+        if not m:
+            raise ValueError("Link auf ie_data.xls nicht gefunden")
+        url = m.group(0) if m.group(0).startswith("http") else "https:" + m.group(0)
+        raw = urllib.request.urlopen(urllib.request.Request(url, headers=ua), timeout=120).read()
+        if raw[:4] != b"\xd0\xcf\x11\xe0":   # Excel-97-Datei
+            raise ValueError("ie_data.xls: unerwartetes Format")
+        path.write_bytes(raw)
+    d = pd.read_excel(path, sheet_name="Data", header=None)
+    hdr = next(i for i in range(20) if str(d.iloc[i, 0]).strip() == "Date")
+    col = next(j for j in range(d.shape[1]) if str(d.iloc[hdr, j]).strip() == "CAPE")
+    rows = d.iloc[hdr + 1:, [0, col]].dropna()
+    rows = rows[pd.to_numeric(rows.iloc[:, 0], errors="coerce").notna() & pd.to_numeric(rows.iloc[:, 1], errors="coerce").notna()]
+    dates = [pd.Timestamp(int(float(x)), int(round(float(x) % 1 * 100)) or 10, 1) for x in rows.iloc[:, 0]]
+    return pd.Series(pd.to_numeric(rows.iloc[:, 1]).values, index=dates).sort_index()
+
+
+def cape_refs(s: pd.Series) -> list[dict]:
+    """Vergleichslinien fuer das Shiller-KGV: Durchschnitt seit Beginn, Hoch 1929, Rekordhoch."""
+    pre = s[(s.index >= "1925-01-01") & (s.index <= "1932-12-01")]
+    top = s.idxmax()
+    out = [{"v": round(float(s.mean()), 1), "lab": f"Durchschnitt seit {s.index[0].year}: {s.mean():.1f}".replace(".", ",")}]
+    if len(pre):
+        out.append({"v": round(float(pre.max()), 1), "lab": f"Hoch {pre.idxmax():%m/%Y}: {pre.max():.1f}".replace(".", ",")})
+    out.append({"v": round(float(s.max()), 1), "lab": f"Rekord {top:%m/%Y}: {s.max():.1f}".replace(".", ",")})
+    return out   # Reihen, die heute nicht neu geladen werden konnten (letzter Stand weiterverwendet)
 
 
 def previous_series(chart: str, sid: str) -> pd.Series | None:
@@ -487,6 +548,8 @@ def main(refresh: bool = True) -> dict:
            "commodities": [{"id": c, "label": lab, "rel": rel, "color": col, "on": on, "unit": COMMODITY_UNITS[c]}
                            for c, lab, _, rel, col, on in COMMODITIES],
            "missing": missing}
+    if "USD" in data["cape"]:   # Vergleichslinien (Durchschnitt, Hoch 1929, Rekord)
+        out["charts"]["cape"]["refs"] = cape_refs(data["cape"]["USD"])
     OUT.mkdir(exist_ok=True)
     (OUT / "makro.json").write_text(ds.to_json(out), encoding="utf-8")
     for ch in out["charts"].values():

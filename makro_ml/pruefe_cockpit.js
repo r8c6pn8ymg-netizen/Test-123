@@ -31,8 +31,8 @@ const ROOT = __dirname + path.sep;
         if (all < 11 || n < all) errs.push(`Makrodaten: nur ${n} von ${all} Grafiken mit Linien`);
       }
       if (tab === 'firmen') {  // gewaehlte Firma: mindestens 15 Kennzahl-Grafiken mit Linie
-        const [n, all] = await p.evaluate(() => { const b = [...document.querySelectorAll('#fiCharts .chartbox[data-fi]')]; return [b.filter(x => x.querySelector('svg path[d^="M"]')).length, b.length]; });
-        if (all < 15 || n < all) errs.push(`Unternehmen: nur ${n} von ${all} Grafiken mit Linien`);
+        const [n, all] = await p.evaluate(() => { const b = [...document.querySelectorAll('#fiCharts .chartbox[data-fi]')]; return [b.filter(x => x.querySelector('svg path[d^="M"]') || x.dataset.einzel === '1').length, b.length]; });
+        if (all < 15 || n < all) errs.push(`Unternehmen: nur ${n} von ${all} Grafiken mit Linien`);   // einzel = taegliche Aufzeichnung mit erst einem Wert
         const px = await p.evaluate(() => !!document.querySelector('#fi_px svg path[d^="M"]'));
         if (!px) errs.push('Unternehmen: Kurschart fehlt');
       }

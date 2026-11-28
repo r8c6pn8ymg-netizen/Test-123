@@ -70,3 +70,4 @@ Erwartete Fehlschläge (xfail) sind von tatsächlichen Testfehlern zu unterschei
 * Testsuite: `python3 -m pytest -q` (Ergebnis nach passed / failed / xfailed getrennt angeben)
 * Codeprüfung: `ruff check .` (muss ohne Befund durchlaufen, Konfiguration in `ruff.toml`)
 * Cockpit (`makro_ml/`): `node makro_ml/pruefe_cockpit.js` (Seitenprüfung aller Tabs, Desktop und Handy) und `cd makro_ml && python3 pruefe_termine.py` (Termine gegen offizielle Seiten)
+* Unternehmensbewertung: `cd makro_ml && python3 pruefe_firmen.py` (jeder Basiswert gegen die Tabellen des Jahresberichts bei der SEC)
