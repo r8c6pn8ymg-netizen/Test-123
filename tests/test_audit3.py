@@ -177,6 +177,37 @@ def test_vorwaerts_nur_anhaengen_und_manipulation_erkannt():
     assert leer == [dict(art="keine", tag="2026-12-04", text="0 belastbare Modelle")]
 
 
+def test_vorwaerts_auswertung_erst_ab_30_fenstern_und_zusammenfassung():
+    tage = pd.date_range("2026-12-04", periods=900, freq="D")
+    rng = np.random.default_rng(7)
+    kurse = {"EUR": pd.Series(np.cumprod(1 + rng.normal(0, 0.01, len(tage))), index=tage)}
+    start = pd.Timestamp("2026-12-03")                               # Donnerstag: Start ohne Freitagseintrag
+    log, gesehen = A.anhaengen([], A.vorwaerts_neue([], start, [], kurse, start=True)), []
+    for fr in [d for d in tage if d.weekday() == 4][:70]:
+        prog = [dict(asset="EUR", basis="CPI-Diff", h=10, prob_raw=0.6, prob=0.53, pred="Bullish", naive=0.0,
+                     d=str(fr.date()), px=float(kurse["EUR"][fr]))]
+        alt = list(log)
+        log = A.anhaengen(log, A.vorwaerts_neue(log, fr, prog, kurse), A.anker(log))
+        assert log[:len(alt)] == alt and A.kette_pruefen(log)[0]       # nur angehaengt, Kette intakt
+        gesehen += A.vorwaerts_auswertung(log)["modelle"]          # leer, bis das erste Ergebnis feststeht
+    fenster = [m["fenster"] for m in gesehen]
+    assert fenster == sorted(fenster) and fenster[-1] >= 30
+    for m in gesehen:                                               # vor 30 Fenstern keine Aussage, danach Doppeltest + BY
+        if m["fenster"] < 30:
+            assert m["status"] == "läuft – noch keine Aussage" and "p" not in m
+        else:
+            assert "p" in m and "p_by" in m and m["status"] in ("belastbar", "nicht statistisch nachgewiesen")
+            assert m["p"] == max(m["p_a"], m["p_b"]) and m["n"] == m["fenster"]
+    z = A.vorwaerts_auswertung(log)
+    assert z["mindestfenster"] == 30 and z["kette"] == "ok" and z["eintraege"] == len(log) and z["start"] == "2026-12-03"
+    assert z["prognosen"] == 70 and z["freitage"] == 70 and z["letzter_hash"] == log[-1]["hash"] and len(z["letzte"]) == 8
+    falsch = json.loads(json.dumps(log)); falsch[3]["px"] = 9.9
+    assert A.vorwaerts_auswertung(falsch)["kette"] != "ok"          # Manipulation wird angezeigt
+    leer = A.vorwaerts_auswertung(A.anhaengen([], A.vorwaerts_neue([], tage[0], [], kurse, start=True)))
+    assert leer["modelle"] == [] and leer["eintraege"] == 2 and leer["kette"] == "ok"          # Freitag: start + "keine"
+    assert [e["art"] for e in leer["letzte"]] == ["start", "keine"] and leer["freitage"] == 1 and leer["prognosen"] == 0
+
+
 # ------------------------------------------------------------------ Ensemble mit Kosten (R-Kosten, R-NW)
 def test_ensemble_kosten_handrechnung_und_newey_west():
     import pipeline as P

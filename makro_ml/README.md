@@ -13,9 +13,12 @@ python3 returns_stats.py     # Reiter Statistik: Kurse laden (yfinance/FRED), al
 python3 returns_stats.py --cache  # dasselbe ohne Neudownload
 ```
 
-Ergebnis in `output/`: `data_fred.json`, `data_alfred.json`, `factors.json`, `termine.json`, `research_52w.json`.
-`cockpit.html` ist die Oberfläche und wird als Claude-Artifact veröffentlicht. Die fünf JSON-Dateien
-liegen dort unter genau diesen Namen neben der Seite (`files`: `data_fred.json` → `output/data_fred.json` usw.).
+Ergebnis in `output/`: `data_fred.json`, `data_alfred.json`, `factors.json`, `termine.json`, `research_52w.json`, `makro.json`,
+`status.json`, `vorwaerts_protokoll.json`, `vorwaerts_anker.json`, `vorwaerts_auswertung.json`, `stats_index.json` + `stats/`,
+`firmen_index.json` + `firmen/`, `kurse_index.json` + `kurse/`. `cockpit.html` ist die Oberfläche und wird als Claude-Artifact
+veröffentlicht; die Dateien liegen dort unter denselben Namen ohne `output/` neben der Seite (`files`: `data_fred.json` →
+`output/data_fred.json` usw.). Wegen der Grenze von 64 MB je Veröffentlichung in zwei Aufrufen (Firmen und Kurse im zweiten);
+das Veröffentlichungswerkzeug liest nur aus dem Scratchpad, darum werden die Dateien vorher unverändert dorthin kopiert.
 
 Reiter **Statistik** zusätzlich: `strategie.js` (aus `makro_ml/`), `stats_index.json` und `stats/<id>.json`
 (aus `output/`, 46 Dateien, zusammen ca. 50 MB). Tests: `python3 -m pytest tests/test_returns_stats.py tests/test_strategie.py -q`
@@ -38,8 +41,16 @@ zeigen nur diese Modelle, sonst „Kein belastbares Signal“; die übrigen Kand
 Forschungsliste ohne Prognose. Bullish/Bearish folgt der angezeigten, kalibrierten Wahrscheinlichkeit (≥ 52 % / ≤ 48 %).
 Der Zeitraum ab 2022 ist ein Nachtest (bereits eingesehen, nicht unabhängig); Ensemble-Backtest netto nach 5 Bp, nur beschreibend.
 Rückgriffe auf gespeicherte Stände (Quelle heute nicht erreichbar) stehen in `status.json` (`quelle:<Datei>`) und als Hinweis
-auf der Seite. Vorwärtstest: Append-only-Protokoll mit Hash-Kette (`auswahl.vorwaerts_*`); die Anbindung an die tägliche
-Aufgabe erfolgt erst mit der Freigabe der Veröffentlichung.
+auf der Seite.
+
+**Vorwärtstest** (Vorab-Registrierung Abschnitt 8, `auswahl.vorwaerts_*`): Append-only-Protokoll mit SHA-256-Prüfsummenkette,
+seit 28.11.2026 an die tägliche Aufgabe angebunden. Der tägliche Lauf liest zuerst die veröffentlichten Dateien
+`vorwaerts_protokoll.json` und `vorwaerts_anker.json` aus dem Artifact nach `output/`, `pipeline.py` prüft Kette und Anker und
+hängt nur neue Einträge an (freitags je eingefrorenem Modell eine Prognose bzw. „0 belastbare Modelle“, Ergebnisse als eigene
+spätere Einträge), schreibt `vorwaerts_auswertung.json` und veröffentlicht alle drei Dateien wieder. Gebrochene Kette oder
+fehlende Einträge → Exit-Code 1, keine Veröffentlichung. `--vorwaerts-start` nur beim einmaligen Anlegen (erledigt).
+Anzeige im FX-Reiter (Feld „Vorwärtstest“): Einträge, Freitage, Prognosen, Ergebnisse, Status der Prüfsummenkette und je Modell
+die Doppelbedingung mit BY-Korrektur – erst ab 30 abgeschlossenen nicht überlappenden Fenstern, vorher „läuft – noch keine Aussage“.
 
 Reiter **Unternehmensbewertung (Mikro)**: `firmen.py` (läuft in `pipeline.py` mit, ca. 10–15 Min., SEC-Daten 6 Tage zwischengespeichert)
 schreibt `output/firmen_index.json` und `output/firmen/<Buchstabe>.json` für alle S&P-500-Firmen (Liste Wikipedia).

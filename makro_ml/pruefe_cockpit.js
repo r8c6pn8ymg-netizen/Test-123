@@ -31,6 +31,17 @@ const ROOT = __dirname + path.sep;
           if (d.models.length && hm.includes('Kein belastbares Signal')) errs.push(`${tab}: belastbare Modelle, aber "Kein belastbares Signal"`);
           if (!aw.includes('Modellauswahl')) errs.push(`${tab}: Zusammenfassung der Auswahl fehlt`);
           if (!nb.includes(`${d.models.length} belastbare Modelle`)) errs.push(`${tab}: Zahl der belastbaren Modelle im Kopf falsch`);
+          // Vorwaertstest (Registrierung Abschnitt 8): vor 30 Fenstern "laeuft - noch keine Aussage", Kette geprueft
+          const vf = ROOT + 'output/vorwaerts_auswertung.json';
+          const vw = await p.evaluate(() => (document.querySelector('#fxVorwaerts') || {}).textContent || '');
+          if (fs.existsSync(vf)) {
+            const v = JSON.parse(fs.readFileSync(vf, 'utf8'));
+            const bew = (v.modelle || []).filter(m => m.p != null).length;
+            if (!bew && !vw.includes('läuft – noch keine Aussage')) errs.push(`${tab}: Vorwärtstest ohne "läuft – noch keine Aussage"`);
+            if (bew && !vw.includes(`${bew} Modell(e) bewertet`)) errs.push(`${tab}: Vorwärtstest-Ergebnisse fehlen`);
+            if (v.kette === 'ok' && !vw.includes('geprüft, unverändert')) errs.push(`${tab}: Prüfsummenkette nicht angezeigt`);
+            if (!vw.includes(`Einträge: ${(v.eintraege ?? 0).toLocaleString('de-DE')}`)) errs.push(`${tab}: Zahl der Protokolleinträge falsch`);
+          } else if (!vw.includes('nicht verfügbar')) errs.push(`${tab}: fehlendes Vorwärtsprotokoll nicht gemeldet`);
         }
       }
       if (tab === 'statistik') {  // Inhalt muss da sein: Kennzahlen-Spalte, Histogramm, Backtest-Ergebnis

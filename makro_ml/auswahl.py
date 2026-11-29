@@ -252,6 +252,9 @@ def vorwaerts_neue(log: list[dict], heute: pd.Timestamp, prognosen: list[dict], 
     return neu
 
 
+VORWAERTS_MIN = 30   # Vorab-Registrierung Abschnitt 8: Aussage erst ab 30 abgeschlossenen nicht ueberlappenden Fenstern
+
+
 def vorwaerts_auswertung(log: list[dict]) -> dict:
     """Je Modell: Doppelbedingung auf nicht ueberlappenden Fenstern ab dem Einfriertag; erst ab 30 Fenstern."""
     erg = {e["ref"]: e for e in log if e.get("art") == "ergebnis"}
@@ -263,7 +266,7 @@ def vorwaerts_auswertung(log: list[dict]) -> dict:
     for key, rows in je.items():
         rows.sort(key=lambda x: x[0])
         sub = rows[::schritt(key[2])]             # Prognosen sind woechentlich (freitags) -> jede s-te
-        if len(sub) < 30:
+        if len(sub) < VORWAERTS_MIN:
             out.append(dict(asset=key[0], basis=key[1], h=key[2], fenster=len(sub), status="läuft – noch keine Aussage"))
             continue
         pred = np.array([float(x[1]["prob"] > 0.5) for x in sub])
@@ -275,7 +278,15 @@ def vorwaerts_auswertung(log: list[dict]) -> dict:
         rej, adj = by(np.array([o["p"] for o in bewertbar]))
         for o, r, a in zip(bewertbar, rej, adj):
             o["p_by"], o["status"] = float(a), ("belastbar" if r else "nicht statistisch nachgewiesen")
-    return dict(modelle=out, test=TESTNAME)
+    ok, msg = kette_pruefen(log)
+    start = next((e for e in log if e.get("art") == "start"), {})
+    letzte = [dict(art=e.get("art"), tag=e.get("tag"), **{k: e[k] for k in ("asset", "basis", "h", "pred", "text", "ziel", "treffer")
+                                                          if k in e}) for e in log[-8:]]
+    return dict(modelle=out, test=TESTNAME, mindestfenster=VORWAERTS_MIN, eintraege=len(log),
+                prognosen=sum(e.get("art") == "prognose" for e in log), ergebnisse=len(erg),
+                freitage=len({e["tag"] for e in log if e.get("art") in ("prognose", "keine")}),
+                kette="ok" if ok else msg, start=start.get("tag"), registrierung=start.get("registrierung"),
+                letzter_hash=log[-1]["hash"] if log else None, letzte=letzte)
 
 
 if __name__ == "__main__":

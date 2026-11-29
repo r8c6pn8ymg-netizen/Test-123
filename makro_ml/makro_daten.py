@@ -495,12 +495,21 @@ def shiller_cape(refresh: bool) -> pd.Series:
     path = ds.CACHE / "shiller_ie_data.xls"
     if refresh or not path.exists() or time.time() - path.stat().st_mtime > 3 * 86400:
         ua = {"User-Agent": "Mozilla/5.0 (compatible; makro-ml-cockpit)"}
-        page = urllib.request.urlopen(urllib.request.Request(SHILLER_PAGE, headers=ua), timeout=60).read().decode("utf-8", "ignore")
+
+        def hole(u: str, t: int) -> bytes:      # Verbindungsabbrueche sind bei dieser Seite meist voruebergehend: 3 Versuche
+            for versuch in range(3):
+                try:
+                    return urllib.request.urlopen(urllib.request.Request(u, headers=ua), timeout=t).read()
+                except OSError:
+                    if versuch == 2:
+                        raise
+                    time.sleep(10 * (versuch + 1))
+        page = hole(SHILLER_PAGE, 60).decode("utf-8", "ignore")
         m = re.search(r"(?:https?:)?//img1\.wsimg\.com/blobby/[^\"' ]+/ie_data\.xls[^\"' ]*", page)
         if not m:
             raise ValueError("Link auf ie_data.xls nicht gefunden")
         url = m.group(0) if m.group(0).startswith("http") else "https:" + m.group(0)
-        raw = urllib.request.urlopen(urllib.request.Request(url, headers=ua), timeout=120).read()
+        raw = hole(url, 120)
         if raw[:4] != b"\xd0\xcf\x11\xe0":   # Excel-97-Datei
             raise ValueError("ie_data.xls: unerwartetes Format")
         path.write_bytes(raw)

@@ -290,6 +290,7 @@ textarea { width: 100%; resize: vertical; }
   </section>
 
   <section class="panel" id="fxAuswahl"></section>
+  <section class="panel" id="fxVorwaerts"></section>
 
   <section class="panel">
     <div class="ph"><span>Makro ML Charts · Heatmap (Long Ratio je Asset &amp; Horizont)</span>
@@ -2251,6 +2252,39 @@ window.renderMakrodaten = async function () {
     const gp = AW.gegenpruefung;
     $('#fxAuswahl').innerHTML = `<div class="ph"><span>Modellauswahl · ${LEER ? 'Kein belastbares Signal' : f0(ALL.length) + ' belastbare Modelle'}</span><span class="eyebrow">Registrierung ${esc((AW.registrierung || '').slice(0, 7))} · eingefroren ${esc(AW.eingefroren_am || '–')}</span></div>
       <div class="pb"><div class="note" style="max-width:none">${LEER ? '<b>Kein belastbares Signal.</b> ' : ''}Von ${f0(AW.familie_eingefroren)} geprüften Kandidaten (ALFRED, Auswahlzeitraum 2008–2021) bestehen <b>${f0(ALL.length)}</b> die vorab registrierte Prüfung: ${esc(AW.test || '')}, Korrektur ${esc(AW.korrektur || '')} q = ${fmt(AW.q ?? 0.1, 2)}. Zum Vergleich BH: ${f0(AW.bh_vergleich_eigen)}. Zufallskontrolle: ${f0(AW.zufall_belastbar)} von ${f0(AW.zufall_familie)} Zufallsmodellen bestehen.${MODE === 'fred' && gp ? ` Gegenprüfung mit FRED-Daten (entscheidet nichts): ${f0(gp.belastbar)} von ${f0(gp.familie)} bestehen, davon ${f0(gp.gemeinsam_mit_eingefroren)} auch in der eingefrorenen Auswahl.` : ''} ${LEER ? 'Darum zeigen Heatmap, Rangliste, Paar-Rechner und Tabelle keine Richtung. Die übrigen Kandidaten stehen in der eingeklappten Forschungsliste – ohne Prognose.' : ''}</div></div>`;
+  }
+  // Vorwärtstest (Vorab-Registrierung Abschnitt 8): Append-only-Protokoll, Aussage erst ab 30 abgeschlossenen Fenstern
+  {
+    let VW = null;
+    try { const r = await fetch('vorwaerts_auswertung.json', { cache: 'no-store' }); if (r.ok) VW = await r.json(); } catch (e) { VW = null; }
+    const LAEUFT = 'läuft – noch keine Aussage';
+    let h = `<div class="ph"><span>Vorwärtstest · eingefrorene Auswahl ab ${esc((VW && VW.start) || '–')}</span><span class="eyebrow">Append-only-Protokoll mit Prüfsummenkette</span></div><div class="pb">`;
+    if (!VW) {
+      h += `<div class="warnbox">Vorwärtsprotokoll nicht verfügbar – keine Aussage.</div>`;
+    } else {
+      const mf = VW.mindestfenster || 30, mods = VW.modelle || [];
+      const bewertet = mods.filter(m => m.p != null);
+      const kOk = VW.kette === 'ok';
+      h += `<div class="st-info"><span>Status: <b id="vwStatus">${bewertet.length ? bewertet.length + ' Modell(e) bewertet' : LAEUFT}</b></span>
+        <span>Einträge: <b>${(VW.eintraege ?? 0).toLocaleString('de-DE')}</b></span><span>Freitage: <b>${VW.freitage ?? 0}</b></span>
+        <span>Prognosen: <b>${VW.prognosen ?? 0}</b></span><span>Ergebnisse: <b>${VW.ergebnisse ?? 0}</b></span>
+        <span>Prüfsummenkette: <b class="${kOk ? 'pos' : 'negv'}">${kOk ? 'geprüft, unverändert' : 'FEHLER: ' + esc(VW.kette || '')}</b></span>
+        <span>Registrierung: <b>${esc((VW.registrierung || '').slice(0, 7) || '–')}</b></span></div>`;
+      if (!mods.length) {
+        h += `<div class="note" style="max-width:none"><b>${LAEUFT}.</b> Die eingefrorene Auswahl enthält 0 belastbare Modelle. Darum wird jeden Freitag der Eintrag „0 belastbare Modelle“ geschrieben; es gibt keine Prognose, die bewertet werden könnte.</div>`;
+      } else {
+        const pc = x => x == null ? '–' : fmt(100 * x, 1) + ' %';
+        const pv = x => x == null ? '–' : x < 0.0001 ? x.toExponential(1) : fmt(x, 4);
+        h += `<div class="scroll-x"><table class="rc" id="vwTbl"><thead><tr><th>Modell</th><th>Fenster</th><th>DA</th><th>DA naiv</th><th>p gegen 50 %</th><th>p gegen naiv</th><th>p</th><th>p BY</th><th>Urteil</th></tr></thead><tbody>` +
+          mods.map(m => `<tr><td>${esc(m.asset)} · ${esc(m.basis)} · ${m.h} T.</td><td>${m.fenster} / ${mf}</td>` + (m.p == null
+            ? `<td colspan="6" class="dim">–</td><td>${LAEUFT}</td>`
+            : `<td>${pc(m.da)}</td><td>${pc(m.da_naiv)}</td><td>${pv(m.p_a)}</td><td>${pv(m.p_b)}</td><td>${pv(m.p)}</td><td>${pv(m.p_by)}</td><td>${esc(m.status)}</td>`) + '</tr>').join('') + '</tbody></table></div>';
+      }
+      const L = VW.letzte || [];
+      if (L.length) h += `<div class="note" style="max-width:none">Letzte Einträge: ${L.map(e => `${esc(e.tag)} ${esc(e.art)}${e.asset ? ' ' + esc(e.asset) + ' ' + esc(e.basis) + ' ' + e.h + ' T.' : ''}${e.text ? ' (' + esc(e.text) + ')' : ''}`).join(' · ')}</div>`;
+      h += `<div class="note" style="max-width:none">Jeden Freitag wird je Modell der eingefrorenen Auswahl die Prognose festgehalten; das Ergebnis folgt als eigener späterer Eintrag, sobald Prognosetag + Horizont erreicht ist. Bestehende Einträge werden nie verändert, jeder enthält die Prüfsumme des vorherigen. Ausgewertet wird mit derselben Doppelbedingung (${esc(VW.test || '')}) auf nicht überlappenden Fenstern, Korrektur Benjamini-Yekutieli q = 0,10 innerhalb der eingefrorenen Liste – angezeigt erst ab <b>${mf} abgeschlossenen Fenstern</b>, vorher „${LAEUFT}“.</div>`;
+    }
+    $('#fxVorwaerts').innerHTML = h + '</div>';
   }
   $('#stamp').innerHTML = `${window.freshPill(D.generated)}<span class="pill">FX-Kurse bis ${esc(D.fx_through)}</span><span class="pill">${M.length} belastbare Modelle</span>`;
 
