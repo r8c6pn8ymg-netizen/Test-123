@@ -34,7 +34,11 @@ const ROOT = __dirname + path.sep;
         const [aw, nb, hm, lb] = await p.evaluate(() => ['#fxAuswahl', '#stamp', '#heatmap', '#leader'].map(s => document.querySelector(s).textContent));
         if (!d.models.length && !aw.includes('Kein belastbares Signal')) errs.push(`${tab0}: offizielles Ergebnis "Kein belastbares Signal" fehlt`);
         if (!nb.includes(`${d.models.length} belastbare Modelle`)) errs.push(`${tab0}: Zahl der belastbaren Modelle im Kopf falsch`);
-        for (const [k, t] of [['Heatmap', hm], ['Rangliste', lb]]) if (t.includes('NICHT BELASTBAR') || t.includes('Kein belastbares Signal')) errs.push(`${tab0}: ${k} zeigt Hinweis statt Werten`);
+        // gelber Hinweiskasten: in "Alle Kandidaten" Pflicht, in "Top 50" (wie frueher) nicht
+        for (const [k, t] of [['Heatmap', hm], ['Rangliste', lb]]) {
+          if (VIEW === 'alle' && !t.includes('NICHT BELASTBAR')) errs.push(`${tab0}: ${k} ohne Hinweiskasten`);
+          if (VIEW === 'top50' && (t.includes('NICHT BELASTBAR') || t.includes('Kein belastbares Signal'))) errs.push(`${tab0}: ${k} mit Hinweiskasten`);
+        }
         if (!/\d+ (Mod\.|neutral)/.test(hm)) errs.push(`${tab0}: Heatmap leer`);
         if (VIEW === 'top50' && !/\d+%/.test(hm)) errs.push(`${tab0}: Heatmap ohne Richtung (Top 50 wie frueher erwartet)`);
         const fi = F.felder.indexOf('asset');
@@ -55,7 +59,7 @@ const ROOT = __dirname + path.sep;
           if (rows !== Math.min(soll, 500)) errs.push(`${tab0}: ${a} ${rows} Zeilen statt ${Math.min(soll, 500)}`);
           const nbSoll = Math.min(soll, 500) - d.models.filter(m => m.asset === a).length;
           if (nbRows < nbSoll) errs.push(`${tab0}: ${a} nur ${nbRows} von ${nbSoll} Zeilen als "nicht belastbar" gekennzeichnet`);
-          if (banner.includes('NICHT BELASTBAR')) errs.push(`${tab0}: ${a} Tabelle mit Warnhinweis`);
+          if ((VIEW === 'alle') !== banner.includes('NICHT BELASTBAR')) errs.push(`${tab0}: ${a} Hinweiskasten der Tabelle falsch`);
         }
         if (sum !== nAll) errs.push(`${tab0}: Summe ${sum} statt ${nAll}`);
         // Stichprobe je Waehrung: Kandidat mit kleinstem p, seine Werte muessen unveraendert in der Tabelle stehen
@@ -84,6 +88,8 @@ const ROOT = __dirname + path.sep;
           const [hm, aw, nb] = await p.evaluate(() => [document.querySelector('#heatmap').textContent, document.querySelector('#fxAuswahl').textContent,
             document.querySelector('#stamp').textContent]);
           if (!d.models.length && !hm.includes('Kein belastbares Signal')) errs.push(`${tab}: leere Auswahl ohne "Kein belastbares Signal"`);
+          if (!d.models.length && !(await p.evaluate(() => ['#heatmap', '#leader', '#tblBanner', '#histBanner', '#valBanner'].every(s => document.querySelector(s + ' .warnbox')))))
+            errs.push(`${tab}: leere offizielle Ansicht ohne gelben Hinweiskasten`);
           if (d.models.length && hm.includes('Kein belastbares Signal')) errs.push(`${tab}: belastbare Modelle, aber "Kein belastbares Signal"`);
           if (!aw.includes('Modellauswahl')) errs.push(`${tab}: Zusammenfassung der Auswahl fehlt`);
           if (!nb.includes(`${d.models.length} belastbare Modelle`)) errs.push(`${tab}: Zahl der belastbaren Modelle im Kopf falsch`);
