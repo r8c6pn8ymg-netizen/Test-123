@@ -1,0 +1,575 @@
+"""Reiter "Makrodaten": lange Historien je Land (nur Anzeige, keine Modelle, keine Prognosen).
+
+Reihen (monatlich, Quartalsreihen bleiben quartalsweise):
+  * Inflation      Verbraucherpreise ggü. Vorjahr in %          BIS WS_LONG_CPI (…771)        ab 1914 (je nach Land)
+  * Leitzins       Leitzins der Notenbank in %                   BIS WS_CBPOL                   ab 1946 (je nach Land)
+  * Realzins       Leitzins minus Inflation                      aus den beiden Reihen oben
+  * Renditen       Staatsanleihen 2/5/10/30 J in %               10 J: FRED/OECD, Euroraum EZB; 2/5/30 J: nationale Quellen
+  * Arbeitslos     Arbeitslosenquote in %                        FRED (UNRATE, OECD LRHUTTTT…), Euroraum: EZB
+Quellen sind dieselben, die das Cockpit schon nutzt. Fehlt eine Reihe, entfaellt sie (wird in "missing" genannt).
+
+Aufruf aus makro_ml/:  python3 makro_daten.py [--cache]   -> output/makro.json
+"""
+from __future__ import annotations
+
+import io
+import math
+import sys
+import zipfile
+from pathlib import Path
+
+import pandas as pd
+
+import data_sources as ds
+
+OUT = Path(__file__).parent / "output"
+
+# id, Anzeige, BIS-Land, OECD-Land
+COUNTRIES = [
+    ("USD", "USA", "US", "US"),
+    ("EUR", "Euroraum", "XM", "EZ"),
+    ("JPY", "Japan", "JP", "JP"),
+    ("GBP", "Großbritannien", "GB", "GB"),
+    ("CHF", "Schweiz", "CH", "CH"),
+    ("CAD", "Kanada", "CA", "CA"),
+    ("AUD", "Australien", "AU", "AU"),
+    ("NZD", "Neuseeland", "NZ", "NZ"),
+    ("DEU", "Deutschland (vor dem Euro)", "DE", "DE"),
+]
+
+# Je Grafik: Titel, Einheit, einfache Erklaerung mit Beispiel, Quelle (kurz)
+CHARTS = {
+    "infl": dict(title="Inflation", unit="% ggü. Vorjahr",
+                 explain="Inflation zeigt, wie stark die Preise eines typischen Warenkorbs (Lebensmittel, Miete, Energie, "
+                         "Kleidung …) gegenüber dem Vorjahr gestiegen sind. Beispiel: 3 % heißt, was vor einem Jahr 100 € "
+                         "kostete, kostet heute 103 €. Die meisten Notenbanken zielen auf rund 2 %. Für Währungen: Hohe "
+                         "Inflation kostet Kaufkraft und führt oft zu Zinserhöhungen.",
+                 source="BIS (lange Reihen, je nach Land ab 1914)"),
+    "core": dict(title="Kerninflation", unit="% ggü. Vorjahr",
+                 explain="Kerninflation ist die Inflation ohne die stark schwankenden Preise für Energie und Lebensmittel. "
+                         "Sie zeigt den zugrunde liegenden Preistrend. Beispiel: Springt der Ölpreis, steigt die normale "
+                         "Inflation vielleicht von 2 % auf 4 %, die Kerninflation bleibt aber bei 2,5 %. Notenbanken achten "
+                         "besonders auf sie, weil sie zeigt, ob sich der Preisanstieg festsetzt.",
+                 source="USA FRED (CPILFESL), Euroraum EZB (HICP ohne Energie, Lebensmittel, Alkohol, Tabak), übrige OECD. "
+                        "Japan bei der OECD nur bis 2021, Kanada bis 04/2025, Schweiz bis 12/2025"),
+    "rate": dict(title="Leitzins", unit="%",
+                 explain="Der Leitzins ist der Zins, zu dem sich Banken bei der Notenbank Geld leihen oder dort anlegen. Er "
+                         "bestimmt das allgemeine Zinsniveau für Kredite und Sparzinsen. Beispiel: Hebt die Fed von 2 % auf "
+                         "5 % an, werden Kredite teurer, die Wirtschaft kühlt ab, und Dollar-Anlagen werden attraktiver – der "
+                         "Dollar steigt dann oft. Negativ (z. B. Schweiz bis 2022: −0,75 %) heißt: Banken zahlen fürs Parken.",
+                 source="BIS (Monatsende). Euroraum = EZB-Hauptrefinanzierungssatz, Deutschland = Bundesbank bis 1998. "
+                        "Frühe Werte AUD/NZD sind Geldmarktzinsen mit starken Ausschlägen"),
+    "real": dict(title="Realzins", unit="%",
+                 explain="Realzins = Leitzins minus Inflation. Er zeigt, ob Geld nach Abzug der Preissteigerung wirklich "
+                         "Zins bringt. Beispiel: Leitzins 4 %, Inflation 3 % ergibt +1 %. Leitzins 0 %, Inflation 5 % ergibt "
+                         "−5 %: Erspartes verliert real an Wert. Höhere Realzinsen machen eine Währung für Anleger meist attraktiver.",
+                 source="berechnet aus Leitzins und Inflation (gleicher Monat)"),
+    "yld": dict(title="Renditen Staatsanleihen", unit="% · 2 / 5 / 10 / 30 Jahre",
+                explain="Die Rendite ist der jährliche Zins, den man bekommt, wenn man eine Staatsanleihe heute kauft und bis "
+                        "zum Ende hält. Die Laufzeit (2, 5, 10, 30 Jahre) sagt, wie lange der Staat das Geld leiht. Kurze "
+                        "Laufzeiten folgen eng den Erwartungen zum Leitzins, lange spiegeln Wachstum, Inflation und Risiko über "
+                        "viele Jahre. Beispiel: 4 % auf 10 Jahre heißt rund 40 € Zins pro Jahr für 1.000 €. Steigen die "
+                        "Renditen, fallen die Kurse bereits ausgegebener Anleihen.",
+                source="10 J: FRED (USA GS10, sonst OECD), Euroraum EZB-Langfristzins (Ø aller Euroländer). 2/5/30 J: USA FRED, "
+                       "Euroraum EZB-Zinskurve AAA, Japan Finanzministerium, Großbritannien Bank of England, Schweiz SNB, "
+                       "Kanada Bank of Canada (30 J = langfristig), Australien RBA (kein 30 J)"),
+    "spread": dict(title="Zinsdifferenz zum USD", unit="Prozentpunkte (Pp) · Rendite Land minus USA",
+                   explain="Die Zinsdifferenz ist die Rendite eines Landes minus die US-Rendite derselben Laufzeit. Beispiel: "
+                           "Euroraum 2 J 2 %, USA 2 J 4 % ergibt −2 Pp – wer in Dollar anlegt, bekommt 2 Prozentpunkte mehr. "
+                           "Wird die Differenz kleiner (z. B. von −2 auf −1 Pp), wird der Euro relativ attraktiver; das stützt "
+                           "oft den Euro gegenüber dem Dollar. Die 2-J-Differenz reagiert am stärksten auf Notenbank-Erwartungen "
+                           "und ist für Wechselkurse besonders wichtig – ein fester Zusammenhang ist es aber nicht.",
+                   source="berechnet aus „Renditen“ (Euroraum 10 J = Ø aller Euroländer, 2/5/30 J = AAA-Kurve)"),
+    "curve": dict(title="Zinskurve", unit="Prozentpunkte (Pp) · lange minus kurze Laufzeit",
+                  explain="Die Zinskurve vergleicht lange und kurze Renditen desselben Landes. "
+                          "Normal (deutlich über 0): Lange Laufzeiten bringen mehr Zins, der Markt erwartet Wachstum und eher "
+                          "steigende Zinsen. Beispiel: 10 J 4 %, 2 J 3 % ergibt +1 Pp. "
+                          "Flach (um 0): Übergang, oft spät im Zyklus, nachdem die Notenbank die Zinsen erhöht hat. "
+                          "Invers (unter 0): Kurze Zinsen liegen über langen, der Markt erwartet sinkende Zinsen. Beispiel: "
+                          "10 J 3,5 %, 2 J 4,5 % ergibt −1 Pp. In den USA ging das vielen Rezessionen voraus, ist aber kein "
+                          "sicheres Signal und sagt nichts über den Zeitpunkt. 30 J − 10 J zeigt, wie viel mehr Anleger für "
+                          "sehr lange Bindung verlangen (z. B. aus Sorge um Schulden oder Inflation).",
+                  source="berechnet, je Land aus einer Quelle (Euroraum: AAA-Kurve der EZB)"),
+    "gdp": dict(title="Wirtschaftswachstum", unit="% ggü. Vorjahresquartal",
+                explain="Das Wachstum zeigt, wie viel mehr Waren und Dienstleistungen ein Land herstellt als ein Jahr zuvor, "
+                        "bereinigt um Preissteigerungen. Beispiel: +2 % heißt, die Wirtschaft ist um 2 % gewachsen; Werte unter "
+                        "0 bedeuten Schrumpfen, wie 2009 und 2020. Wächst ein Land stärker als andere, stützt das meist seine Währung.",
+                source="OECD (reales BIP, Quarterly National Accounts)"),
+    "unr": dict(title="Arbeitslosenquote", unit="%",
+                explain="Die Arbeitslosenquote ist der Anteil der Erwerbspersonen, die Arbeit suchen, aber keine haben. "
+                        "Beispiel: 4 % heißt, 4 von 100 sind arbeitslos. Steigt sie schnell, ist das ein Warnzeichen für eine "
+                        "Abschwächung; Notenbanken senken dann eher die Zinsen, was die Währung tendenziell schwächt.",
+                source="FRED (USA UNRATE, sonst OECD), Euroraum EZB ab 2000; Schweiz und Neuseeland quartalsweise"),
+    "ca": dict(title="Leistungsbilanz", unit="% des BIP",
+               explain="Die Leistungsbilanz zeigt, ob ein Land mit dem Ausland mehr einnimmt (Exporte, Zinsen und Gewinne aus "
+                       "dem Ausland) als es ausgibt. Beispiel: Schweiz rund +9 % – das Ausland muss für Schweizer Waren und "
+                       "Leistungen Franken kaufen, das stützt den Franken. USA rund −3 % – die USA brauchen dauerhaft Geld aus "
+                       "dem Ausland, das sie über den Verkauf von Anleihen und Aktien bekommen.",
+               source="OECD (Zahlungsbilanz, saisonbereinigt), Euroraum ab 2013"),
+    "cmd": dict(title="Rohstoffpreise", unit="Veränderung ggü. Vorjahr bzw. Index",
+                explain="Rohstoffpreise bewegen vor allem die Währungen von Ländern, die viel davon exportieren. "
+                        "Welche Währung woran hängt: CAD – Öl (Brent, WTI), Erdgas, Holz, Weizen. AUD – Eisenerz, Kohle, "
+                        "Kupfer, Gold, Rindfleisch, Weizen. NZD – Agrarprodukte: Lamm, Rind, Wolle, Holz und der "
+                        "Nahrungsmittel-Index (Milch, das wichtigste Exportgut, ist nicht frei verfügbar). CHF – Gold als "
+                        "sicherer Hafen. Umgekehrt leiden Länder, die Rohstoffe einführen (Japan, Euroraum), unter steigenden "
+                        "Preisen, vor allem bei Öl und Gas. "
+                        "So nutzt du die Grafik: Wähle die Rohstoffe der Währung, die dich interessiert, und vergleiche den "
+                        "Verlauf mit dem Kurs (z. B. Eisenerz mit AUD/USD im Reiter Statistik). Beispiel: Steigt Eisenerz "
+                        "gegenüber dem Vorjahr um 30 %, nimmt Australien deutlich mehr ein, der AUD wird oft stärker. "
+                        "Auch für andere Fragen nützlich: Öl und Gas wirken mit einigen Monaten Verzögerung auf die Inflation "
+                        "(siehe Grafik Inflation), Kupfer gilt als Frühindikator für die Weltkonjunktur, Gold steigt oft bei "
+                        "fallenden Realzinsen und in Krisen. "
+                        "Darstellung: „Veränderung ggü. Vorjahr“ zeigt, wie stark sich ein Preis in 12 Monaten bewegt hat. "
+                        "„Index“ setzt jeden Rohstoff zu Beginn des Zeitraums auf 100 – so lassen sich Rohstoffe mit "
+                        "verschiedenen Einheiten (Dollar je Barrel, je Tonne, je Unze) direkt vergleichen. Kein fester "
+                        "Zusammenhang: Wechselkurse hängen immer auch an Zinsen und Stimmung.",
+                source="IWF-Rohstoffpreise über FRED (Monatsdurchschnitt, USD), Gold: Yahoo Finance (Future, Monatsdurchschnitt)"),
+    "debt": dict(title="Staatsverschuldung", unit="% des BIP",
+                 explain="Die Staatsverschuldung setzt die Schulden des Staates ins Verhältnis zur jährlichen Wirtschaftsleistung. "
+                         "Beispiel: 100 % heißt, die Schulden sind so groß wie ein ganzes Jahres-BIP. Hohe Schulden sind tragbar, "
+                         "solange Zinsen niedrig und Wachstum ausreichend sind (Japan über 190 %); steigen die Zinsen, können "
+                         "sie Druck auf Anleihen und Währung bringen.",
+                 source="BIS (Kredite an den Staat zum Nominalwert, quartalsweise); die bekannten Maastricht-Quoten liegen "
+                        "teils höher. Euroraum und Deutschland ab 2000"),
+    "cape": dict(title="Shiller-KGV des S&P 500 (CAPE)", unit="Kurs ÷ 10-Jahres-Gewinn",
+                 explain="Das Shiller-KGV (CAPE) misst, wie teuer der US-Aktienmarkt im Verhältnis zu seinen Gewinnen ist. "
+                         "Statt nur des letzten Jahresgewinns nimmt es den Durchschnitt der Gewinne der letzten 10 Jahre, jeweils "
+                         "um die Inflation bereinigt – so verzerren Rekord- oder Krisenjahre das Bild nicht. Berechnung: "
+                         "S&P-500-Kurs ÷ Durchschnitt der inflationsbereinigten Gewinne je Aktie der letzten 10 Jahre. Beispiel: "
+                         "30 heißt, der Markt kostet das 30-Fache des durchschnittlichen Jahresgewinns. Die gestrichelten Linien "
+                         "zeigen den langjährigen Durchschnitt und die historischen Höchststände (1929 vor dem großen Crash, "
+                         "Dezember 1999 in der Dotcom-Blase). Hohe Werte hießen in der Vergangenheit oft niedrigere Renditen in den "
+                         "folgenden 10 Jahren – als Zeitpunkt für einen Absturz taugt das Maß aber nicht.",
+                 source="Robert J. Shiller, Yale (shillerdata.com, Datei ie_data.xls), monatlich ab 1881; aktueller Monat mit "
+                        "Kurs vom Stichtag der Datei"),
+}
+
+# Laender-Ratings (langfristige Fremdwaehrungs-Ratings). Keine freie Datenquelle -> recherchiert, NICHT automatisch
+# aktualisiert. Quellen: Agenturmeldungen laut Wirtschaftspresse (Reuters, Morningstar/Dow Jones, Il Sole 24 Ore, RNZ u. a.).
+RATINGS_ASOF = "27.11.2026"
+RATINGS = [
+    dict(land="USA", sp="AA+", sp_out="stabil", moody="Aa1", moody_out="stabil", note="S&P bestätigt 06/2026, Moody's 11/2026"),
+    dict(land="Deutschland", sp="AAA", sp_out="stabil", moody="Aaa", moody_out="stabil", note="Euroraum hat kein eigenes Rating"),
+    dict(land="Frankreich", sp="A+", sp_out="stabil", moody="Aa3", moody_out="negativ", note="S&P-Überprüfung am 27.11.2026, Ergebnis offen"),
+    dict(land="Italien", sp="BBB+", sp_out="positiv", moody="Baa2", moody_out="stabil", note="S&P 01/2026"),
+    dict(land="Japan", sp="A+", sp_out="stabil", moody="A1", moody_out="stabil", note="Moody's bestätigt 10/2025"),
+    dict(land="Großbritannien", sp="AA", sp_out="stabil", moody="Aa3", moody_out="stabil", note=""),
+    dict(land="Schweiz", sp="AAA", sp_out="stabil", moody="Aaa", moody_out="stabil", note=""),
+    dict(land="Kanada", sp="AAA", sp_out="stabil", moody="Aaa", moody_out="stabil", note=""),
+    dict(land="Australien", sp="AAA", sp_out="stabil", moody="Aaa", moody_out="stabil", note=""),
+    dict(land="Neuseeland", sp="AA+", sp_out="stabil", moody="Aaa", moody_out="negativ", note="Moody's Ausblick negativ seit 04/2026"),
+]
+
+# Reihenfolge der Grafiken im Cockpit
+ORDER = ["infl", "core", "rate", "real", "yld", "spread", "curve", "gdp", "unr", "ca", "debt", "cmd", "cape"]
+# Rohstoffe: id, Name, FRED-ID (IWF), wichtig fuer, Farbe, standardmaessig an
+COMMODITIES = [
+    ("OIL_BRENT", "Öl Brent", "POILBREUSDM", "CAD", "#d95926", True),
+    ("OIL_WTI", "Öl WTI", "POILWTIUSDM", "CAD", "#b8461b", False),
+    ("GAS_US", "Erdgas USA", "PNGASUSUSDM", "CAD", "#e8a33d", False),
+    ("GAS_EU", "Erdgas Europa", "PNGASEUUSDM", "EUR (Import)", "#c98500", False),
+    ("COAL_AU", "Kohle Australien", "PCOALAUUSDM", "AUD", "#8a8f98", False),
+    ("IRON", "Eisenerz", "PIORECRUSDM", "AUD", "#e66767", True),
+    ("COPPER", "Kupfer", "PCOPPUSDM", "AUD", "#b5651d", True),
+    ("ALU", "Aluminium", "PALUMUSDM", "AUD, CAD", "#9fb3c8", False),
+    ("GOLD", "Gold", None, "AUD, CHF", "#e5c100", True),
+    ("WHEAT", "Weizen", "PWHEAMTUSDM", "AUD, CAD", "#d4b483", False),
+    ("SOY", "Sojabohnen", "PSOYBUSDM", "USD", "#7a9e3e", False),
+    ("CORN", "Mais", "PMAIZMTUSDM", "USD", "#c4c94a", False),
+    ("BEEF", "Rindfleisch", "PBEEFUSDM", "AUD, NZD", "#a83a4a", False),
+    ("LAMB", "Lammfleisch", "PLAMBUSDM", "NZD", "#9085e9", False),
+    ("WOOL", "Wolle", "PWOOLFUSDM", "NZD, AUD", "#c7b8ea", False),
+    ("LOGS", "Holz", "PLOGSKUSDM", "NZD, CAD", "#5f8a5f", False),
+    ("FOOD", "Nahrungsmittel-Index", "PFOODINDEXM", "NZD", "#199e70", True),
+    ("ALL", "Rohstoff-Gesamtindex", "PALLFNFINDEXM", "alle", "#3987e5", False),
+]
+# Preiseinheit je Rohstoff (IWF-Rohstoffpreise ueber FRED, Gold Yahoo GC=F) - fuer die Anzeige im Fadenkreuz
+COMMODITY_UNITS = {
+    "OIL_BRENT": "$/Barrel", "OIL_WTI": "$/Barrel", "GAS_US": "$/MMBtu", "GAS_EU": "$/MMBtu", "COAL_AU": "$/Tonne",
+    "IRON": "$/Tonne", "COPPER": "$/Tonne", "ALU": "$/Tonne", "GOLD": "$/Feinunze", "WHEAT": "$/Tonne", "SOY": "$/Tonne",
+    "CORN": "$/Tonne", "BEEF": "US-Cent/Pfund", "LAMB": "US-Cent/Pfund", "WOOL": "US-Cent/kg", "LOGS": "$/Kubikmeter",
+    "FOOD": "Indexpunkte (2016 = 100)", "ALL": "Indexpunkte (2016 = 100)",
+}
+OECD_CC = {"USD": "USA", "EUR": "EA", "JPY": "JPN", "GBP": "GBR", "CHF": "CHE", "CAD": "CAN", "AUD": "AUS", "NZD": "NZL", "DEU": "DEU"}
+BIS_TC = {"USD": "US", "EUR": "XM", "JPY": "JP", "GBP": "GB", "CHF": "CH", "CAD": "CA", "AUD": "AU", "NZD": "NZ", "DEU": "DE"}
+
+
+def monthly_end(s: pd.Series) -> pd.Series:
+    """Ein Wert je Monat (letzter), Index = Monatsanfang."""
+    s = s.dropna().sort_index()
+    return s.groupby(s.index.to_period("M")).last().to_timestamp()
+
+
+TENORS = (2, 5, 10, 30)
+
+
+def monthly_mean(s: pd.Series) -> pd.Series:
+    s = pd.to_numeric(s, errors="coerce").dropna().sort_index()
+    return s.groupby(s.index.to_period("M")).mean().to_timestamp()
+
+
+def _csv(name: str, url: str, refresh: bool) -> bytes:
+    """Wie data_sources._cached, aber mit Browser-Kennung (die Bank of England lehnt die Python-Kennung ab)."""
+    import time
+    import urllib.request
+    path = ds.CACHE / name
+    if path.exists() and not refresh and time.time() - path.stat().st_mtime < 20 * 3600:
+        return path.read_bytes()
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (compatible; makro-ml-cockpit)"})
+        raw = urllib.request.urlopen(req, timeout=120).read()
+        if len(raw) < 50 or raw[:200].lstrip()[:1] in (b"<", b"{"):
+            raise ValueError(f"Unerwartete Antwort von {url[:60]}")
+        path.with_suffix(".tmp").write_bytes(raw)
+        path.with_suffix(".tmp").replace(path)
+        return raw
+    except Exception as e:
+        if path.exists():  # offline -> letzter Stand
+            ds.note_fallback(path, e)
+            return path.read_bytes()
+        raise
+
+
+def _period_index(p: pd.Series) -> pd.DatetimeIndex:
+    """'2026-Q2' -> Quartalsanfang, '2026-05' -> Monatsanfang, '2025' -> Januar."""
+    def one(x):
+        x = str(x)
+        if "-Q" in x:
+            y, q = x.split("-Q")
+            return pd.Timestamp(int(y), 3 * int(q) - 2, 1)
+        return pd.Timestamp(x + ("-01" if len(x) == 7 else "-01-01"))
+    return pd.DatetimeIndex([one(x) for x in p])
+
+
+def oecd(flow: str, key: str, name: str, refresh: bool) -> dict[str, pd.Series]:
+    """OECD-SDMX (CSV): je Land (REF_AREA) eine Reihe. Gibt es Monats- und Quartalswerte, gelten die Monatswerte,
+    davor (wenn die Monatsreihe spaeter beginnt) die Quartalswerte."""
+    raw = _csv(name, f"https://sdmx.oecd.org/public/rest/data/{flow}/{key}?format=csvfile", refresh).decode("utf-8-sig")
+    d = pd.read_csv(io.StringIO(raw))
+    out = {}
+    def ser(h):
+        x = pd.Series(pd.to_numeric(h["OBS_VALUE"], errors="coerce").values, index=_period_index(h["TIME_PERIOD"]))
+        return x[~x.index.duplicated(keep="last")].dropna().sort_index()
+    for area, g in d.groupby("REF_AREA"):
+        if "FREQ" not in g:
+            out[area] = ser(g)
+            continue
+        m, q = (ser(g[g["FREQ"] == f]) if (g["FREQ"] == f).any() else None for f in ("M", "Q"))
+        if m is not None and len(m) and q is not None and len(q):
+            out[area] = pd.concat([q[q.index < m.index[0]], m])
+        elif m is not None and len(m):
+            out[area] = m
+        elif q is not None and len(q):
+            out[area] = q
+    return out
+
+
+def bis_debt(cc: str, refresh: bool) -> pd.Series:
+    raw = _csv(f"bis_tc_gov_{cc}.csv", f"https://stats.bis.org/api/v2/data/dataflow/BIS/WS_TC/2.0/Q.{cc}.G.A.N.770.A?format=csv",
+               refresh).decode("utf-8-sig")
+    d = pd.read_csv(io.StringIO(raw))
+    return pd.Series(pd.to_numeric(d["OBS_VALUE"], errors="coerce").values, index=_period_index(d["TIME_PERIOD"])).dropna().sort_index()
+
+
+def yields_jp(refresh: bool) -> dict[int, pd.Series]:
+    """Finanzministerium Japan: Tageswerte je Laufzeit (Historie + laufender Monat)."""
+    base = "https://www.mof.go.jp/english/policy/jgbs/reference/interest_rate/"
+    parts = []
+    for name, url in (("mof_jgb_all.csv", base + "historical/jgbcme_all.csv"), ("mof_jgb_cur.csv", base + "jgbcme.csv")):
+        txt = _csv(name, url, refresh).decode("utf-8-sig", "ignore")  # Fusszeile enthaelt japanische Zeichen
+        d = pd.read_csv(io.StringIO(txt), skiprows=1, na_values=["-"])
+        d = d[pd.to_datetime(d["Date"], format="%Y/%m/%d", errors="coerce").notna()]
+        d.index = pd.to_datetime(d["Date"], format="%Y/%m/%d")
+        parts.append(d)
+    d = pd.concat(parts)
+    d = d[~d.index.duplicated(keep="last")]
+    return {t: monthly_mean(d[f"{t}Y"]) for t in TENORS}
+
+
+def yields_ch(refresh: bool) -> dict[int, pd.Series]:
+    """SNB: Kassazinssaetze Bundesobligationen (Monatswerte)."""
+    d = pd.read_csv(io.BytesIO(_csv("snb_rendoblim.csv", "https://data.snb.ch/api/cube/rendoblim/data/csv/en", refresh)),
+                    sep=";", skiprows=3)
+    d["Date"] = pd.to_datetime(d["Date"], format="%Y-%m")
+    out = {}
+    for t in TENORS:
+        x = d[d["D0"] == f"{t}J"].set_index("Date")["Value"]
+        out[t] = pd.to_numeric(x, errors="coerce").dropna()
+    return out
+
+
+def yields_ca(refresh: bool) -> dict[int, pd.Series]:
+    """Bank of Canada (Valet): Benchmark-Renditen, taeglich."""
+    ids = {2: "BD.CDN.2YR.DQ.YLD", 5: "BD.CDN.5YR.DQ.YLD", 10: "BD.CDN.10YR.DQ.YLD", 30: "BD.CDN.LONG.DQ.YLD"}
+    raw = _csv("boc_benchmark.csv", "https://www.bankofcanada.ca/valet/observations/" + ",".join(ids.values())
+               + "/csv?start_date=1950-01-01", refresh).decode("utf-8-sig")
+    body = raw[raw.index('"OBSERVATIONS"') + len('"OBSERVATIONS"'):].strip()
+    d = pd.read_csv(io.StringIO(body))
+    d.index = pd.to_datetime(d["date"])
+    return {t: monthly_mean(d[sid]) for t, sid in ids.items() if sid in d}
+
+
+def yields_au(refresh: bool) -> dict[int, pd.Series]:
+    """RBA Tabelle F2.1 (Monatswerte), Spalten 2/3/5/10 Jahre."""
+    raw = _csv("rba_f21.csv", "https://www.rba.gov.au/statistics/tables/csv/f2.1-data.csv", refresh).decode("utf-8-sig", "ignore")
+    lines = raw.splitlines()
+    titles = lines[1].split(",")
+    start = next(i for i, ln in enumerate(lines) if ln.startswith("Series ID")) + 1
+    d = pd.read_csv(io.StringIO("\n".join(lines[start:])), header=None, names=range(len(titles)))
+    d.index = pd.to_datetime(d[0], format="%d-%b-%Y", errors="coerce")
+    d = d[d.index.notna()]
+    out = {}
+    for t in (2, 5, 10):
+        col = next(i for i, ti in enumerate(titles) if ti.strip() == f"Australian Government {t} year bond")
+        out[t] = monthly_mean(d[col])
+    return out
+
+
+def yields_gb(refresh: bool) -> dict[int, pd.Series]:
+    """Bank of England: nominale Kassazinskurve (Monatsende), Blatt '4. spot curve'."""
+    z = zipfile.ZipFile(io.BytesIO(_csv(
+        "boe_glc_nominal_month.zip",
+        "https://www.bankofengland.co.uk/-/media/boe/files/statistics/yield-curves/glcnominalmonthedata.zip", refresh)))
+    parts = []
+    for n in sorted(z.namelist()):
+        x = pd.read_excel(io.BytesIO(z.read(n)), sheet_name="4. spot curve", header=None)
+        yrs = x.iloc[3, 1:].tolist()
+        body = x.iloc[4:].copy()
+        body.index = pd.to_datetime(body[0], errors="coerce")
+        body = body[body.index.notna()].iloc[:, 1:]
+        body.columns = yrs
+        parts.append(body)
+    d = pd.concat(parts)
+    d = d[~d.index.duplicated(keep="last")].sort_index()
+    return {t: monthly_end(pd.to_numeric(d[float(t)], errors="coerce")) for t in TENORS if float(t) in d.columns}
+
+
+def load(refresh: bool) -> tuple[dict, list]:
+    data = {k: {} for k in CHARTS}
+    missing = []
+    nat10: dict[str, pd.Series] = {}
+
+    def put(chart, cid, fn):
+        try:
+            s = fn()
+            if s is not None and len(s.dropna()) >= 12:
+                data[chart][cid] = s.dropna().sort_index()
+                return
+            missing.append(f"{chart}:{cid}")
+        except Exception as e:  # Quelle fehlt -> Reihe entfaellt
+            missing.append(f"{chart}:{cid} ({type(e).__name__})")
+
+    for cid, _, bis_cc, oe in COUNTRIES:
+        put("infl", cid, lambda: monthly_end(ds.bis("WS_LONG_CPI", f"M.{bis_cc}.771", refresh)))
+        put("rate", cid, lambda: monthly_end(ds.bis("WS_CBPOL", f"M.{bis_cc}", refresh)))
+        if cid == "EUR":  # EZB-Reihe ist aktuell (OECD-Euroraum endet 01/2026); Euroraum gibt es erst ab 1990/99
+            put("yld", f"{cid}_10", lambda: monthly_end(ds.ecb("IRS", "M.U2.L.L40.CI.0000.EUR.N.Z", refresh)))
+        else:
+            put("yld", f"{cid}_10", lambda: monthly_end(ds.fred("GS10" if cid == "USD" else f"IRLTLT01{oe}M156N", refresh)))
+        if cid == "USD":
+            put("unr", cid, lambda: monthly_end(ds.fred("UNRATE", refresh)))
+        elif cid == "EUR":
+            put("unr", cid, lambda: monthly_end(ds.ecb("LFSI", "M.I9.S.UNEHRT.TOTAL0.15_74.T", refresh)))
+        elif oe in ("CH", "NZ"):
+            put("unr", cid, lambda: ds.fred(f"LRHUTTTT{oe}Q156S", refresh))
+        else:
+            put("unr", cid, lambda: monthly_end(ds.fred(f"LRHUTTTT{oe}M156S", refresh)))
+        if cid in data["infl"] and cid in data["rate"]:
+            j = pd.concat([data["rate"][cid], data["infl"][cid]], axis=1, join="inner").dropna()
+            if len(j) >= 12:
+                data["real"][cid] = j.iloc[:, 0] - j.iloc[:, 1]
+    # weitere Laufzeiten (2/5/30 J) aus den nationalen Quellen; 10 J bleibt die lange Reihe oben
+    for t in (2, 5, 30):
+        put("yld", f"USD_{t}", lambda: monthly_end(ds.fred(f"GS{t}", refresh)))
+        put("yld", f"EUR_{t}", lambda: monthly_mean(ds.ecb("YC", f"B.U2.EUR.4F.G_N_A.SV_C_YM.SR_{t}Y", refresh)))
+    for cid, fn in (("JPY", yields_jp), ("GBP", yields_gb), ("CHF", yields_ch), ("CAD", yields_ca), ("AUD", yields_au)):
+        try:
+            got = fn(refresh)
+        except Exception as e:
+            missing.append(f"yld:{cid} 2/5/30 ({type(e).__name__})")
+            continue
+        for t in (2, 5, 30):
+            if t in got:
+                put("yld", f"{cid}_{t}", lambda: got[t])
+        if 10 in got:
+            nat10[cid] = got[10]
+    # Zinsdifferenz zum USD je Laufzeit
+    y = data["yld"]
+    for t in TENORS:
+        if f"USD_{t}" not in y:
+            continue
+        for cid, *_ in COUNTRIES:
+            if cid != "USD" and f"{cid}_{t}" in y:
+                j = pd.concat([y[f"{cid}_{t}"], y[f"USD_{t}"]], axis=1, join="inner").dropna()
+                if len(j) >= 12:
+                    data["spread"][f"{cid}_{t}"] = j.iloc[:, 0] - j.iloc[:, 1]
+    # Zinskurve je Land aus EINER Quelle (10 J national, sonst die lange 10-J-Reihe)
+    try:
+        nat10["EUR"] = monthly_mean(ds.ecb("YC", "B.U2.EUR.4F.G_N_A.SV_C_YM.SR_10Y", refresh))  # AAA-Kurve wie 2/30 J
+    except Exception as e:
+        missing.append(f"curve:EUR 10 J AAA ({type(e).__name__})")
+    for cid, *_ in COUNTRIES:
+        ten = nat10.get(cid, y.get(f"{cid}_10"))
+        for lo, hi, lab in ((2, 10, "10-2"), (10, 30, "30-10")):
+            a = ten if hi == 10 else y.get(f"{cid}_30")
+            b = ten if lo == 10 else y.get(f"{cid}_2")
+            if a is not None and b is not None:
+                j = pd.concat([a, b], axis=1, join="inner").dropna()
+                if len(j) >= 12:
+                    data["curve"][f"{cid}_{lab}"] = j.iloc[:, 0] - j.iloc[:, 1]
+    # Kerninflation
+    put("core", "USD", lambda: monthly_end(ds.fred("CPILFESL", refresh)).pct_change(12, fill_method=None).mul(100).dropna())
+    put("core", "EUR", lambda: monthly_end(ds.ecb("HICP", "M.U2.N.XEF000.4D0.ANR", refresh)))
+    areas = "+".join(OECD_CC[c] for c in ("GBP", "CHF", "CAD", "AUD", "NZD", "DEU", "JPY"))
+    try:
+        core = oecd("OECD.SDD.TPS,DSD_PRICES@DF_PRICES_ALL,1.0", f"{areas}..N.CPI.PA._TXCP01_NRG.N.GY", "oecd_core_cpi.csv", refresh)
+    except Exception as e:
+        core = {}
+        missing.append(f"core:OECD ({type(e).__name__})")
+    for cid in ("JPY", "GBP", "CHF", "CAD", "AUD", "NZD", "DEU"):
+        put("core", cid, lambda: core.get(OECD_CC[cid]))
+    # Wachstum, Leistungsbilanz (OECD), Staatsverschuldung (BIS)
+    allc = "+".join(dict.fromkeys(OECD_CC.values())) + "+EA20"
+    try:
+        gdp = oecd("OECD.SDD.NAD,DSD_NAMAIN1@DF_QNA_EXPENDITURE_GROWTH_OECD,1.1", f"Q..{allc}.S1..B1GQ......GY.", "oecd_gdp_growth.csv", refresh)
+    except Exception as e:
+        gdp = {}
+        missing.append(f"gdp:OECD ({type(e).__name__})")
+    try:
+        ca = oecd("OECD.SDD.TPS,DSD_BOP@DF_BOP,1.1", f"{allc}.WXD.CA.B.T.Q.PT_B1GQ.Y", "oecd_bop_ca.csv", refresh)
+    except Exception as e:
+        ca = {}
+        missing.append(f"ca:OECD ({type(e).__name__})")
+    # Rohstoffpreise: Niveau (Monat) und Veraenderung ggue. Vorjahr
+    def gold():
+        import yfinance as yf
+        d = yf.download("GC=F", period="max", interval="1mo", auto_adjust=True, progress=False, threads=False)
+        c = d["Close"]
+        c = c.iloc[:, 0] if isinstance(c, pd.DataFrame) else c
+        c.index = pd.DatetimeIndex(c.index).tz_localize(None) if getattr(c.index, "tz", None) else pd.DatetimeIndex(c.index)
+        return monthly_mean(c)
+    for cid_, _lab, sid, *_ in COMMODITIES:
+        try:
+            lvl = gold() if sid is None else monthly_mean(ds.fred(sid, refresh))
+            if not len(lvl.dropna()):
+                raise ValueError("keine Daten")
+        except Exception as e:
+            old = previous_series("cmd", f"{cid_}_lvl")
+            if old is None:
+                missing.append(f"cmd:{cid_} ({type(e).__name__})")
+                continue
+            lvl = old   # Quelle (z. B. Yahoo) nicht erreichbar -> letzter Stand bleibt, als veraltet gemeldet
+            missing.append(f"cmd:{cid_} veraltet, Stand {old.index[-1]:%m/%Y} ({type(e).__name__})")
+            STALE.append(cid_)
+        put("cmd", f"{cid_}_lvl", lambda: lvl)
+        put("cmd", f"{cid_}_yoy", lambda: lvl.pct_change(12, fill_method=None).mul(100).dropna())
+    for cid, *_ in COUNTRIES:
+        code = OECD_CC[cid]
+        put("gdp", cid, lambda: gdp.get(code) if code in gdp else gdp.get("EA20") if cid == "EUR" else None)
+        put("ca", cid, lambda: ca.get(code) if code in ca else ca.get("EA20") if cid == "EUR" else None)
+        put("debt", cid, lambda: bis_debt(BIS_TC[cid], refresh))
+    # Shiller-KGV des S&P 500 (Yale); Quelle nicht erreichbar -> letzter Stand bleibt, als veraltet gemeldet
+    try:
+        cape = shiller_cape(refresh)
+    except Exception as e:
+        cape = previous_series("cape", "USD")
+        if cape is not None:
+            missing.append(f"cape:USD veraltet, Stand {cape.index[-1]:%m/%Y} ({type(e).__name__})")
+            STALE.append("CAPE")
+        else:
+            missing.append(f"cape:USD ({type(e).__name__})")
+    if cape is not None:
+        put("cape", "USD", lambda: cape)
+    return data, missing
+
+
+STALE: list[str] = []
+SHILLER_PAGE = "https://shillerdata.com/"
+
+
+def shiller_cape(refresh: bool) -> pd.Series:
+    """S&P-500-Shiller-KGV (CAPE) aus Robert Shillers Datei ie_data.xls (Blatt "Data", Spalte "CAPE"), monatlich."""
+    import re
+    import time
+    import urllib.request
+    path = ds.CACHE / "shiller_ie_data.xls"
+    if refresh or not path.exists() or time.time() - path.stat().st_mtime > 3 * 86400:
+        ua = {"User-Agent": "Mozilla/5.0 (compatible; makro-ml-cockpit)"}
+
+        def hole(u: str, t: int) -> bytes:      # Verbindungsabbrueche sind bei dieser Seite meist voruebergehend: 3 Versuche
+            for versuch in range(3):
+                try:
+                    return urllib.request.urlopen(urllib.request.Request(u, headers=ua), timeout=t).read()
+                except OSError:
+                    if versuch == 2:
+                        raise
+                    time.sleep(10 * (versuch + 1))
+        page = hole(SHILLER_PAGE, 60).decode("utf-8", "ignore")
+        m = re.search(r"(?:https?:)?//img1\.wsimg\.com/blobby/[^\"' ]+/ie_data\.xls[^\"' ]*", page)
+        if not m:
+            raise ValueError("Link auf ie_data.xls nicht gefunden")
+        url = m.group(0) if m.group(0).startswith("http") else "https:" + m.group(0)
+        raw = hole(url, 120)
+        if raw[:4] != b"\xd0\xcf\x11\xe0":   # Excel-97-Datei
+            raise ValueError("ie_data.xls: unerwartetes Format")
+        path.write_bytes(raw)
+    d = pd.read_excel(path, sheet_name="Data", header=None)
+    hdr = next(i for i in range(20) if str(d.iloc[i, 0]).strip() == "Date")
+    col = next(j for j in range(d.shape[1]) if str(d.iloc[hdr, j]).strip() == "CAPE")
+    rows = d.iloc[hdr + 1:, [0, col]].dropna()
+    rows = rows[pd.to_numeric(rows.iloc[:, 0], errors="coerce").notna() & pd.to_numeric(rows.iloc[:, 1], errors="coerce").notna()]
+    dates = [pd.Timestamp(int(float(x)), int(round(float(x) % 1 * 100)) or 10, 1) for x in rows.iloc[:, 0]]
+    return pd.Series(pd.to_numeric(rows.iloc[:, 1]).values, index=dates).sort_index()
+
+
+def cape_refs(s: pd.Series) -> list[dict]:
+    """Vergleichslinien fuer das Shiller-KGV: Durchschnitt seit Beginn, Hoch 1929, Rekordhoch."""
+    pre = s[(s.index >= "1925-01-01") & (s.index <= "1932-12-01")]
+    top = s.idxmax()
+    out = [{"v": round(float(s.mean()), 1), "lab": f"Durchschnitt seit {s.index[0].year}: {s.mean():.1f}".replace(".", ",")}]
+    if len(pre):
+        out.append({"v": round(float(pre.max()), 1), "lab": f"Hoch {pre.idxmax():%m/%Y}: {pre.max():.1f}".replace(".", ",")})
+    out.append({"v": round(float(s.max()), 1), "lab": f"Rekord {top:%m/%Y}: {s.max():.1f}".replace(".", ",")})
+    return out   # Reihen, die heute nicht neu geladen werden konnten (letzter Stand weiterverwendet)
+
+
+def previous_series(chart: str, sid: str) -> pd.Series | None:
+    """Reihe aus der zuletzt geschriebenen makro.json (Ersatz bei Ausfall einer Quelle)."""
+    try:
+        import json
+        old = json.loads((OUT / "makro.json").read_text(encoding="utf-8"))["charts"][chart]["series"][sid]
+        s = pd.Series(old["v"], index=pd.to_datetime(old["d"], format="%Y-%m"), dtype=float).dropna()
+        return s if len(s) else None
+    except Exception:
+        return None
+
+
+def pack(s: pd.Series) -> dict:
+    vals = [None if not math.isfinite(v) else round(float(v), 3) for v in s.values]
+    return {"d": [d.strftime("%Y-%m") for d in s.index], "v": vals}
+
+
+def main(refresh: bool = True) -> dict:
+    data, missing = load(refresh)
+    out = {"generated": pd.Timestamp.now(tz="UTC").strftime("%Y-%m-%dT%H:%MZ"), "stale": STALE,
+           "countries": [{"id": c, "label": lab} for c, lab, _, _ in COUNTRIES],
+           "charts": {k: dict(CHARTS[k], series={cid: pack(s) for cid, s in data[k].items()}) for k in ORDER},
+           "ratings": {"asof": RATINGS_ASOF, "rows": RATINGS},
+           "commodities": [{"id": c, "label": lab, "rel": rel, "color": col, "on": on, "unit": COMMODITY_UNITS[c]}
+                           for c, lab, _, rel, col, on in COMMODITIES],
+           "missing": missing}
+    if "USD" in data["cape"]:   # Vergleichslinien (Durchschnitt, Hoch 1929, Rekord)
+        out["charts"]["cape"]["refs"] = cape_refs(data["cape"]["USD"])
+    OUT.mkdir(exist_ok=True)
+    (OUT / "makro.json").write_text(ds.to_json(out), encoding="utf-8")
+    for ch in out["charts"].values():
+        rng = ", ".join(f"{c} {s['d'][0][:4]}–{s['d'][-1]}" for c, s in ch["series"].items())
+        print(f"{ch['title']:34s} {rng}")
+    if missing:
+        print("Fehlt:", ", ".join(missing))
+    return out
+
+
+if __name__ == "__main__":
+    o = main(refresh="--cache" not in sys.argv)
+    sys.exit(1 if o["missing"] else 0)

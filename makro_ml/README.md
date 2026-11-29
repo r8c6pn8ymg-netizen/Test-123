@@ -1,0 +1,107 @@
+# Makro ML Cockpit
+
+FX-Bias (DXY, EUR, JPY, GBP, CHF, CAD, AUD, NZD) aus Makrodaten über 10–300 Tage, dazu
+Faktor-Portfolio (Carry, Value, Momentum), Termine der Woche und der Reiter **Statistik** (Rendite-Statistik,
+Walk-Forward-VaR-Test und Strategie-Tester für 46 Instrumente). Ausführlicher Stand: `PROJEKT_STAND.md`,
+Definitionen des Statistik-Reiters: `SPEC_STATISTIK.md`.
+
+```bash
+python3 pipeline.py          # alles neu laden und rechnen (warmer Zwischenspeicher ca. 20–25 Min., mit kaltem SEC-Zwischenspeicher bis ca. 2 Std.), Exit-Code 1, wenn ein Teil fehlschlägt
+python3 pipeline.py --cache  # dasselbe ohne Neudownload
+python3 termine.py           # nur die Termine neu
+python3 returns_stats.py     # Reiter Statistik: Kurse laden (yfinance/FRED), alle Kennzahlen rechnen (ca. 2 Min.)
+python3 returns_stats.py --cache  # dasselbe ohne Neudownload
+```
+
+Ergebnis in `output/`: `data_fred.json`, `data_alfred.json`, `factors.json`, `termine.json`, `research_52w.json`, `makro.json`,
+`status.json`, `vorwaerts_protokoll.json`, `vorwaerts_anker.json`, `vorwaerts_auswertung.json`, `stats_index.json` + `stats/`,
+`firmen_index.json` + `firmen/`, `kurse_index.json` + `kurse/`. `cockpit.html` ist die Oberfläche und wird als Claude-Artifact
+veröffentlicht; die Dateien liegen dort unter denselben Namen ohne `output/` neben der Seite (`files`: `data_fred.json` →
+`output/data_fred.json` usw.). Wegen der Grenze von 64 MB je Veröffentlichung in zwei Aufrufen (Firmen und Kurse im zweiten);
+das Veröffentlichungswerkzeug liest nur aus dem Scratchpad, darum werden die Dateien vorher unverändert dorthin kopiert.
+
+Reiter **Statistik** zusätzlich: `strategie.js` (aus `makro_ml/`), `stats_index.json` und `stats/<id>.json`
+(aus `output/`, 46 Dateien, zusammen ca. 50 MB). Tests: `python3 -m pytest tests/test_returns_stats.py tests/test_strategie.py -q`
+(offline; der Strategie-Test vergleicht `strategie.js` per Node mit der Python-Gegenrechnung `strategie_ref.py`).
+
+Reiter **Makrodaten**: `makro_daten.py` (läuft in `pipeline.py` mit, einzeln ca. 30 Sek.) schreibt `output/makro.json`
+(Inflation, Kerninflation, Leitzins, Realzins, Renditen 2/5/10/30 J, Zinsdifferenz zum USD, Zinskurve, Wachstum,
+Arbeitslosenquote, Leistungsbilanz, Rohstoffpreise (18, IWF/FRED, Gold Yahoo), Staatsverschuldung je Währungsraum, ab 1914 je nach Land; Quellen BIS, FRED, EZB,
+OECD, Finanzministerium Japan, Bank of England, SNB, Bank of Canada, RBA). Jede Grafik hat
+ihre eigene Auswahl (Länder, Laufzeit, Zeitraum, Skala) und ein Fadenkreuz beim Antippen. Veröffentlicht als `makro.json` → `output/makro.json`. Nur Anzeige, keine Modelle.
+Die Reiter „Makro ML · FRED/ALFRED“ heißen auf der Seite jetzt „Währungsdaten FRED/ALFRED“.
+
+**Modellauswahl (Audit 3, Vorab-Registrierung `research/VORAB_REGISTRIERUNG_modellauswahl.md`, Commit 7e59694):** Ein Modell
+gilt nur als belastbar, wenn es im Auswahlzeitraum (Prognosen ab 04.01.2008, Ergebnis vor 2022) auf nicht überlappenden
+Fenstern (jede ⌈h/7⌉-te Woche, fester Start) sowohl im Binomialtest besser als 50 % als auch im McNemar-Test besser als die
+naive Regel ist und der größere p-Wert die Korrektur nach Benjamini-Yekutieli (q = 0,10) über alle echten ALFRED-Kandidaten
+übersteht („empirisch geprüft, nicht exakt“). Die Liste wird einmal eingefroren (`python3 auswahl.py --einfrieren`,
+`research/auswahl_eingefroren.json`) und nie neu bestimmt. Heatmap, Rangliste, Paar-Rechner, Streudiagramm und Bias-Verlauf
+zeigen nur diese Modelle, sonst „Kein belastbares Signal“; die übrigen Kandidaten stehen in einer eingeklappten
+Forschungsliste ohne Prognose. Bullish/Bearish folgt der angezeigten, kalibrierten Wahrscheinlichkeit (≥ 52 % / ≤ 48 %).
+Der Zeitraum ab 2022 ist ein Nachtest (bereits eingesehen, nicht unabhängig); Ensemble-Backtest netto nach 5 Bp, nur beschreibend.
+Rückgriffe auf gespeicherte Stände (Quelle heute nicht erreichbar) stehen in `status.json` (`quelle:<Datei>`) und als Hinweis
+auf der Seite.
+
+**Vorwärtstest** (Vorab-Registrierung Abschnitt 8, `auswahl.vorwaerts_*`): Append-only-Protokoll mit SHA-256-Prüfsummenkette,
+seit 28.11.2026 an die tägliche Aufgabe angebunden. Der tägliche Lauf liest zuerst die veröffentlichten Dateien
+`vorwaerts_protokoll.json` und `vorwaerts_anker.json` aus dem Artifact nach `output/`, `pipeline.py` prüft Kette und Anker und
+hängt nur neue Einträge an (freitags je eingefrorenem Modell eine Prognose bzw. „0 belastbare Modelle“, Ergebnisse als eigene
+spätere Einträge), schreibt `vorwaerts_auswertung.json` und veröffentlicht alle drei Dateien wieder. Gebrochene Kette oder
+fehlende Einträge → Exit-Code 1, keine Veröffentlichung. `--vorwaerts-start` nur beim einmaligen Anlegen (erledigt).
+Anzeige im FX-Reiter (Feld „Vorwärtstest“): Einträge, Freitage, Prognosen, Ergebnisse, Status der Prüfsummenkette und je Modell
+die Doppelbedingung mit BY-Korrektur – erst ab 30 abgeschlossenen nicht überlappenden Fenstern, vorher „läuft – noch keine Aussage“.
+
+Reiter **Unternehmensbewertung (Mikro)**: `firmen.py` (läuft in `pipeline.py` mit; warm ca. 4 Min. (gemessen 3 Min. 48 s, vorher 17 Min. 13 s bei byte-gleichen Ergebnissen), an Tagen mit abgelaufenem SEC-Zwischenspeicher – 6 Tage – oder nach einer Änderung von `CACHE_VERSION` ca. 12–17 s je Firma, also ca. 100–140 Min., begrenzt durch die SEC-Abfragegrenze)
+schreibt `output/firmen_index.json` und `output/firmen/<Buchstabe>.json` für alle S&P-500-Firmen (Liste Wikipedia).
+Jahreszahlen aus den 10-K-Berichten der SEC (XBRL), Kurse Yahoo (monatlich, split-bereinigt). 20 Kennzahlen (Umsatz, Margen,
+Free Cashflow, ROE, Verschuldung, KGV, KUV, KBV, FCF-Rendite, Dividendenrendite …), je mit Zeitraum Max/10/5 J, Bandbreite
+(Min/Median/Max) und Fadenkreuz. Bewertung über die Zeit nutzt nur die Erstveröffentlichung ab ihrem Einreichungsdatum
+(kein Blick in die Zukunft); die Jahresgrafiken zeigen den zuletzt gemeldeten (ggf. korrigierten) Wert. Nur Anzeige, keine Modelle.
+Darüber der Kurschart je Aktie: `kurse.py` (in `pipeline.py`, ca. 3 Min.) schreibt `output/kurse_index.json` (gemeinsame
+Zeitachse je Zeiteinheit) und `output/kurse/<Buchstabe>.json` (Kurse in Cent-Differenzen, verlustfrei). Zeiteinheiten 1/5/15/30 Min,
+1/2/4/12 Std, 1 Tag, 1 Woche, 1/3/6/12 Monate; Quelle Yahoo (reguläre Handelszeit, split-bereinigt). Stand = letzter
+Tageslauf, kein Echtzeitkurs. Die Veröffentlichung ist größer als 64 MB je Vorgang und wird deshalb in zwei Schritten hochgeladen.
+**Aktienzahl heute** (Audit 2): ausstehende Aktien laut Deckblatt des jüngsten Quartals-/Jahresberichts, Splits danach
+umgerechnet, gültig höchstens 135 Tage; weicht Yahoos aktuelle Zahl um mehr als 10 % ab, gilt sie als veraltet (Yahoo nur
+Auslöser, nie Wert); widerspricht dann auch Gewinn ÷ Gewinn je Aktie des jüngsten Berichts der Deckblatt-Zahl um mehr als
+5 % (z. B. ausgegebene statt umlaufende Aktien), ist sie „nicht verfügbar“. Mehrere Aktiengattungen: Varianten aus dem Deckblatt (nur gehandelte Gattung, alle 1:1, Gewinnanteil
+je Gattung laut Gewinn je Aktie der Gattungen im Jahresbericht, kuratiertes Verhältnis BRK 1:1.500); gezeigt wird nur die
+Variante, die Gewinn der Muttergesellschaft ÷ Gewinn je Aktie auf 15 % bestätigt – sonst „nicht verfügbar“. Melden Firmen
+den Gewinn je Aktie nur je Gattung (z. B. Visa, Hershey, Berkshire), stammt er aus der GuV-Tabelle des Jahresberichts.
+Bewertung (KGV, KUV, KBV, FCF- und Dividendenrendite, EV/EBITDA) auf Basis der **letzten 12 Monate**: aus den SEC-Meldungen
+der Quartals- (10-Q) und Jahresberichte (letztes Geschäftsjahr + laufendes Jahr bis zum Quartal − gleicher Zeitraum im Vorjahr),
+Bilanz zum jüngsten Quartal, jeweils erst ab dem Einreichungstag. Alle Bestandteile einer Kennzahl stammen vom selben
+Stichtag; fehlt einer, wird nichts aufgefüllt: die Kennzahl nimmt den jüngsten vollständigen Stichtag („veraltet“, wenn mehr
+als 190 Tage hinter der jüngsten Meldung, „nicht verfügbar“ ab 2 Jahren). Jede heutige Kennzahl hat einen Status
+(`meta` je Firma: ok / veraltet / Näherung / nicht verfügbar / nicht vergleichbar, mit Grund); die Seite zeigt „aktuell“
+nur bei Status ok.
+**Finanzschulden** je Stichtag aus festen Regeln über die SEC-Posten (Gesamtposten nie neben seinen Teilen, DebtCurrent nie
+neben seinen Teilen, Commercial Paper ist Teil der kurzfristigen Kredite; mehrdeutige Posten oder Überschneidungen →
+„unvollständig“), zum Stichtag der jüngsten Bilanz gegen deren Schuldenzeilen abgeglichen (`berichte.bs_items`, auch Segmentblöcke unterhalb der Bilanz). Schulden = 0 nur, wenn weder SEC-Posten
+noch irgendein Schuldenposten in der Bilanz vorkommen; sonst „unvollständig“.
+EV = Börsenwert + Finanzschulden + Minderheitsanteile + Vorzugsaktien − Kasse − kurzfristige Wertpapiere (operatives
+Leasing nicht enthalten, aber genannt). Konzerne mit Finanzierungssparte (dieselben Schuldenposten in getrennten Blöcken,
+z. B. GM Financial, Ford Credit): EV/EBITDA „nicht vergleichbar“. KGV mit dem Gewinn der Muttergesellschaft (ohne Anteil
+Dritter); der Gesamtgewinn (ProfitLoss) gilt nur in Jahren ohne gemeldeten Gewinnanteil Dritter und ohne
+Minderheitsanteil in der Bilanz als solcher – oder wenn ihn Gewinn je Aktie × gewichtete Aktienzahl derselben Basis
+(verwässert × verwässert bzw. unverwässert × unverwässert), desselben Zeitraums und derselben SEC-Einreichung
+auf 1 % bestätigt (spätere Neudarstellungen mit den Angaben ihres eigenen Berichts); 12-Monats-Werte nur aus
+bestätigten Teilzeiträumen; sonst „nicht verfügbar“.
+Abgleich mit Yahoo (80 Firmen): KGV, KUV, KBV im Median 1–2 % Abweichung. Erwartetes KGV: die 90 Tage vor Beginn der
+Aufzeichnung stammen aus Yahoos Verlauf der Analystenschätzungen (vor 7/30/60/90 Tagen) mit dem damaligen Kurs.
+Weitere Kennzahlen je Aktie: EBIT, EV/EBITDA (EV wie oben ÷ EBIT + Abschreibungen), Shiller-KGV
+(Kurs ÷ Mittel der 10 letzten Jahres-EPS, inflationsbereinigt mit CPI von FRED, ab 10 Jahren Historie), erwartetes KGV
+(Kurs ÷ Analystenschätzung `forwardEps` von Yahoo; Verlauf wird ab 27.11.2026 täglich in `cache/forward_pe.json`
+aufgezeichnet), Leerverkaufsquote und Tage zum Eindecken (FINRA, zweimal im Monat seit 12/2017, `api.finra.org`; Nenner =
+Aktien der gehandelten Gattung laut jüngstem Deckblatt vor dem Stichtag, höchstens 135 Tage alt, kein Wert bei > 10 %
+Änderung bis zum nächsten Deckblatt).
+`berichte.py` liest die Abschluss-Tabellen direkt aus den Jahresberichten (10-K, SEC-Archiv, dauerhaft zwischengespeichert):
+Investitionen, wo der Standardposten fehlt (nur wenn eindeutig), und der Umsatzposten der Gewinn- und Verlustrechnung.
+`berichte.py` liest außerdem je jüngstem Bericht Deckblatt (Aktien je Gattung) und Bilanz (Schuldenzeilen, Segmentblöcke).
+`pruefe_firmen.py` prüft jeden Basiswert des letzten Geschäftsjahres gegen die Tabellen des Jahresberichts, dazu zum jüngsten
+Bericht Finanzschulden (Regel gegen Bilanzzeilen), Kasse und Deckblatt-Aktienzahl.
+Makrodaten: Shiller-KGV des S&P 500 (Robert Shiller, shillerdata.com, `ie_data.xls`, ab 1881) mit Durchschnitt, Hoch 1929
+und Rekord 12/1999 als Vergleichslinien.
+**Ausfall einer Quelle (z. B. Yahoo):** Unternehmensbewertung, Kurscharts und Gold behalten den letzten Stand; `pipeline.py`
+schreibt `output/status.json` (Feld `stale`), die Seite zeigt „Alt vom …“. Alle anderen Teile werden normal aktualisiert.
