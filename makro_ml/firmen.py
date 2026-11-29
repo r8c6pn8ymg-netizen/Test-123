@@ -620,11 +620,27 @@ def prices(tickers: list[str]) -> tuple[pd.DataFrame, pd.DataFrame, pd.Series, p
 
 
 # ------------------------------------------------------------------ Kennzahlen
+_S_CACHE: dict[int, tuple[dict, pd.DataFrame]] = {}
+
+
 def _s(f: dict, k: str) -> pd.DataFrame:
-    x = f.get(k) or {"end": [], "val": [], "filed": [], "val0": [], "filed0": []}
-    d = pd.DataFrame({"val": x["val"], "filed": pd.to_datetime(x["filed"]), "val0": x.get("val0", x["val"]),
-                      "filed0": pd.to_datetime(x.get("filed0", x["filed"]))}, index=pd.to_datetime(x["end"]))
-    return d[~d.index.duplicated(keep="last")].sort_index()
+    """Reihe k einer Firma als Tabelle. Laufzeit: dieselbe Reihe wird je Firma hunderte Male gebraucht; die fertige
+    Tabelle wird daher je Reihen-Objekt zwischengespeichert (Schluessel = Objekt selbst, nicht nur sein Name; ersetzt
+    main() eine Reihe, z. B. f["eps"], entsteht ein neuer Eintrag) und als Kopie zurueckgegeben - Ergebnis identisch."""
+    x = f.get(k)
+    hit = _S_CACHE.get(id(x)) if x else None
+    if hit is not None and hit[0] is x:
+        return hit[1].copy()
+    y = x or {"end": [], "val": [], "filed": [], "val0": [], "filed0": []}
+    d = pd.DataFrame({"val": y["val"], "filed": pd.to_datetime(y["filed"]), "val0": y.get("val0", y["val"]),
+                      "filed0": pd.to_datetime(y.get("filed0", y["filed"]))}, index=pd.to_datetime(y["end"]))
+    d = d[~d.index.duplicated(keep="last")].sort_index()
+    if x:
+        if len(_S_CACHE) > 4000:      # Speicher begrenzen (eine Firma hat weit weniger Reihen)
+            _S_CACHE.clear()
+        _S_CACHE[id(x)] = (x, d)
+        return d.copy()
+    return d
 
 
 def split_factor(splits: pd.Series, after: pd.Timestamp) -> float:

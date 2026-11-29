@@ -36,7 +36,7 @@ Code-Stand e2f25c6, bis der Nutzer eine neue Veröffentlichung freigibt. Audit 2
 | `strategie.js` / `strategie_ref.py` | Strategie-Tester im Browser (Regeln frei wählbar) und unabhängige Python-Gegenrechnung für die Tests |
 | `../tests/test_makro_ml.py` | Selbsttests (Lecks, Fristen, Euro ab 1999, Kosten, Phantom-Monat) |
 
-Neu rechnen: `cd makro_ml && python3 -W ignore pipeline.py` (ca. 10 Min., Exit-Code 1 = ein Teil ist fehlgeschlagen und zeigt den alten Stand).
+Neu rechnen: `cd makro_ml && python3 -W ignore pipeline.py` (warm ca. 20–25 Min., mit kaltem SEC-Zwischenspeicher bis ca. 2 Std., Exit-Code 1 = ein Teil ist fehlgeschlagen und zeigt den alten Stand).
 Danach `cockpit.html` veröffentlichen mit `files` = {`data_fred.json`, `data_alfred.json`, `factors.json`, `termine.json`, `research_52w.json`} jeweils aus `output/`.
 Reiter Statistik (seit 21.11. live und Teil der täglichen Aufgabe): nach der Pipeline `python3 returns_stats.py`, dann zusätzlich `strategie.js`, `stats_index.json`, `stats/<id>.json` veröffentlichen (ca. 50 MB, Grenze je Veröffentlichung 64 MB). Das Artifact hat die Fähigkeit `downloads` (HTML-Bericht); sie bleibt bei jeder Veröffentlichung ohne `capabilities` erhalten.
 Tests: `python3 -m pytest tests/test_makro_ml.py -q` – erst **nach** einem Pipeline-Lauf, sonst werden sie mangels Cache übersprungen („skipped“ heißt nicht bestanden).

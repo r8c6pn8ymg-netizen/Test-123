@@ -6,7 +6,7 @@ Walk-Forward-VaR-Test und Strategie-Tester für 46 Instrumente). Ausführlicher 
 Definitionen des Statistik-Reiters: `SPEC_STATISTIK.md`.
 
 ```bash
-python3 pipeline.py          # alles neu laden und rechnen (ca. 10 Min.), Exit-Code 1, wenn ein Teil fehlschlägt
+python3 pipeline.py          # alles neu laden und rechnen (warmer Zwischenspeicher ca. 20–25 Min., mit kaltem SEC-Zwischenspeicher bis ca. 2 Std.), Exit-Code 1, wenn ein Teil fehlschlägt
 python3 pipeline.py --cache  # dasselbe ohne Neudownload
 python3 termine.py           # nur die Termine neu
 python3 returns_stats.py     # Reiter Statistik: Kurse laden (yfinance/FRED), alle Kennzahlen rechnen (ca. 2 Min.)
@@ -52,7 +52,7 @@ fehlende Einträge → Exit-Code 1, keine Veröffentlichung. `--vorwaerts-start`
 Anzeige im FX-Reiter (Feld „Vorwärtstest“): Einträge, Freitage, Prognosen, Ergebnisse, Status der Prüfsummenkette und je Modell
 die Doppelbedingung mit BY-Korrektur – erst ab 30 abgeschlossenen nicht überlappenden Fenstern, vorher „läuft – noch keine Aussage“.
 
-Reiter **Unternehmensbewertung (Mikro)**: `firmen.py` (läuft in `pipeline.py` mit, ca. 10–15 Min., SEC-Daten 6 Tage zwischengespeichert)
+Reiter **Unternehmensbewertung (Mikro)**: `firmen.py` (läuft in `pipeline.py` mit; warm ca. 4 Min. (gemessen 3 Min. 48 s, vorher 17 Min. 13 s bei byte-gleichen Ergebnissen), an Tagen mit abgelaufenem SEC-Zwischenspeicher – 6 Tage – oder nach einer Änderung von `CACHE_VERSION` ca. 12–17 s je Firma, also ca. 100–140 Min., begrenzt durch die SEC-Abfragegrenze)
 schreibt `output/firmen_index.json` und `output/firmen/<Buchstabe>.json` für alle S&P-500-Firmen (Liste Wikipedia).
 Jahreszahlen aus den 10-K-Berichten der SEC (XBRL), Kurse Yahoo (monatlich, split-bereinigt). 20 Kennzahlen (Umsatz, Margen,
 Free Cashflow, ROE, Verschuldung, KGV, KUV, KBV, FCF-Rendite, Dividendenrendite …), je mit Zeitraum Max/10/5 J, Bandbreite
