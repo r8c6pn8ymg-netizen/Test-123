@@ -782,26 +782,52 @@ def run_mode(mode: str, refresh: bool, today: pd.Timestamp, familie_zurueck: boo
                     p_hh=None if bw["hh_p"] is None else float(f"{bw['hh_p']:.3g}"),  # Hansen-Hodrick: nur Information
                     date=str(b.series.index[-1].date()), oos_from=r["oos_from"], vintage=meta_bases[bid]["vintage"])
 
+    # Zusatzangaben je Kandidat, reine Anzeige zur Nachvollziehbarkeit: dieselben Walk-Forward-Ergebnisse, keine neue
+    # Auswahl, kein Einfluss auf eingefrorene Liste oder Vorwaertstest. Ganzer OOS-Zeitraum (da_alle, 1./2. Haelfte),
+    # Nachtest ab 2022 (bereits eingesehen, nicht unabhaengig) und Placebo-Vergleich mit den Zufallsmodellen derselben
+    # Waehrung und desselben Horizonts (Anteil Zufallsmodelle mit mindestens gleicher DA im Auswahlzeitraum).
+    plac = {}
+    for k in fam["zufall"]:
+        if k["da"] is not None:
+            plac.setdefault((k["asset"], k["h"]), []).append(k["da"] * 100)
+
+    def zusatz(key, r, e):
+        nt = A.bewerte(r["cal_d"], r["cal_p"], r["cal_y"], r["cal_n"], key[2], "nachtest")
+        pz = plac.get((key[0], key[2]), [])
+        e.update(da_alle=round(r["da"] * 100, 1), da1=round(r["da1"] * 100, 1), da2=round(r["da2"] * 100, 1),
+                 naive_alle=round(r["naive"] * 100, 1), nt_n=nt["n"],
+                 nt_da=None if nt["da"] is None else round(nt["da"] * 100, 1),
+                 nt_naiv=None if nt["da_naiv"] is None else round(nt["da_naiv"] * 100, 1),
+                 nt_p=None if nt["p"] is None else float(f"{nt['p']:.3g}"),
+                 plac_da=round(float(np.mean(pz)), 1) if pz else None,
+                 plac_anteil=(round(float(np.mean([z >= e["da_sel"] for z in pz])) * 100, 1)
+                              if pz and e["da_sel"] is not None else None), plac_n=len(pz))
+        return e
+
     # Hauptanzeige: NUR die eingefrorenen belastbaren Modelle (ALFRED-Auswahl), Etikett aus kalibrierter Wahrscheinlichkeit
     models, hist_of = [], {}
     for key in sorted(frozen_keys):
         if key in rec:
             b, r, bw = rec[key]
-            e = entry(key, b, r, bw)
+            e = zusatz(key, r, entry(key, b, r, bw))
             e["tier"] = "belastbar"
             e["naive_now"] = r["naive_now"]
             models.append(e)
             hist_of[key] = r["hist"]
     models.sort(key=lambda m: (ASSET_ORDER.index(m["asset"]), m["p_sel"]))
-    # Forschungsliste: alle uebrigen echten Kandidaten, kompakt - "nicht signifikant – keine Prognose"
-    forschung = dict(felder=["asset", "basis", "h", "p_sel", "p_by", "da_sel", "naive_sel", "prob", "dir_raw", "p_hh"], rows=[])
+    # Forschungsliste: alle uebrigen echten Kandidaten - "nicht belastbar" (Pruefregel nicht bestanden)
+    forschung = dict(felder=["asset", "basis", "h", "p_sel", "p_by", "da_sel", "naive_sel", "prob", "dir_raw", "p_hh",
+                             "pred", "prob_raw", "p_a", "p_b", "n_sel", "da_alle", "da1", "da2", "naive_alle", "date",
+                             "nt_n", "nt_da", "nt_naiv", "nt_p", "plac_da", "plac_anteil", "plac_n"], rows=[])
+    hist_alle = {}
     for k in sorted(fam["real"], key=lambda k: (ASSET_ORDER.index(k["asset"]), k["p"])):
         key = A.schluessel(k)
         if key in frozen_keys:
             continue
         b, r, bw = rec[key]
-        e = entry(key, b, r, bw)
+        e = zusatz(key, r, entry(key, b, r, bw))
         forschung["rows"].append([e[f] for f in forschung["felder"]])
+        hist_alle[key] = r["hist"]
 
     # Bias-Verlauf: Anteil bullischer belastbarer Modelle je Woche (OOS-Prognosen)
     history = {}
@@ -814,6 +840,19 @@ def run_mode(mode: str, refresh: bool, today: pd.Timestamp, familie_zurueck: boo
             p = px[a].reindex(share.index, method="ffill")
             history[a] = dict(d=[str(x.date()) for x in share.index], bull=[round(v * 100, 1) for v in share.values],
                               px=[round(float(v), 5) for v in p.values])
+    # Dasselbe fuer ALLE uebrigen Kandidaten (nicht belastbar, nur Transparenz) - je Basis eine Stimme
+    history_alle, backtest_alle = {}, {}
+    for a in ASSET_ORDER:
+        ks = [k for k in hist_alle if k[0] == a]
+        if not ks:
+            continue
+        df = pd.concat([(hist_alle[k] > 0.5).astype(float) for k in ks], axis=1)
+        share = df.T.groupby([k[1] for k in ks]).mean().T.mean(1)   # je Basis eine Stimme, dann Mittel der Basen
+        share = share[share.index >= "2015-01-01"].dropna()
+        p = px[a].reindex(share.index, method="ffill")
+        history_alle[a] = dict(d=[str(x.date()) for x in share.index], bull=[round(v * 100, 1) for v in share.values],
+                               px=[round(float(v), 5) for v in p.values])
+        backtest_alle[a] = ensemble_backtest([(k[1], hist_alle[k]) for k in ks], px[a].dropna())
 
     # Realitaets-Check: Welch-t-Test echte gegen Zufallsbasen (je Basis ein Wert, Auswahlzeitraum), Holm ueber 8 Waehrungen.
     # Fehlerquote unter Abhaengigkeit NICHT geprueft -> kein Nachweis, nur Hinweis.
@@ -853,7 +892,8 @@ def run_mode(mode: str, refresh: bool, today: pd.Timestamp, familie_zurueck: boo
     for a in ASSET_ORDER:
         ks = [k for k in hist_of if k[0] == a]
         bt = ensemble_backtest([(k[1], hist_of[k]) for k in ks], px[a].dropna()) if ks else None
-        validation[a] = dict(n_modelle=len(ks), urteil=urteil.get(a), backtest=bt)
+        validation[a] = dict(n_modelle=len(ks), urteil=urteil.get(a), backtest=bt,
+                             backtest_alle=backtest_alle.get(a))  # alle Kandidaten: nicht belastbar, nur beschreibend
 
     gegen = None
     if mode == "fred":  # Gegenpruefung: dieselbe Regel auf die FRED-Familie, entscheidet nichts
@@ -923,7 +963,7 @@ def run_mode(mode: str, refresh: bool, today: pd.Timestamp, familie_zurueck: boo
     out = dict(generated=pd.Timestamp.now(tz="UTC").strftime("%Y-%m-%dT%H:%MZ"),
                fx_through=str(min(p.index[-1] for p in px.values()).date()),
                assets=ASSET_ORDER, horizons=HORIZONS, models=models, candidates=cand,
-               bases=meta_bases, latest=latest, milex=milex, history=history, forschung=forschung, auswahl=auswahl_info,
+               bases=meta_bases, latest=latest, milex=milex, history=history, history_alle=history_alle, forschung=forschung, auswahl=auswahl_info,
                priced=priced, validation=validation, realitaet=realitaet, calibration=calibration, cot=cot_view,
                fx_last={a: round(float(px[a].iloc[-1]), 5) for a in ASSET_ORDER})
     basis_stats = {k: dict(da=round(float(np.mean(v["da"])) * 100, 1), pass_=v["pass_"], n=len(v["da"]),

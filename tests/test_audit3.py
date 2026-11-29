@@ -253,8 +253,43 @@ def test_ausgabe_etikett_aus_kalibrierter_wahrscheinlichkeit(mode):
         want = "Bullish" if m["prob"] >= 0.52 else "Bearish" if m["prob"] <= 0.48 else "Neutral"
         assert m["pred"] == want, m
     assert all(m.get("tier") == "belastbar" for m in d["models"])
-    assert all("pred" not in r and r["dir_raw"] in ("steigt", "fällt") for r in rows[len(d["models"]):])
+    # Ansicht "Alle Kandidaten": auch nicht belastbare Kandidaten tragen das Etikett nach DERSELBEN Regel aus der
+    # kalibrierten Wahrscheinlichkeit; die unkalibrierte Roh-Richtung bleibt daneben erhalten
+    for r in rows[len(d["models"]):]:
+        assert r["dir_raw"] in ("steigt", "fällt")
+        want = "Bullish" if r["prob"] >= 0.52 else "Bearish" if r["prob"] <= 0.48 else "Neutral"
+        assert r["pred"] == want, r
     assert "p_hh" in d["forschung"]["felder"] and all("p_hh" in m for m in d["models"])     # HH nur als Information
+
+
+@pytest.mark.parametrize("mode", ["fred", "alfred"])
+def test_ausgabe_alle_kandidaten_vollstaendig_und_unveraendert(mode):
+    """Ansicht "Alle Kandidaten": jeder echte Kandidat genau einmal (eingefrorene in models, alle uebrigen in forschung),
+    Statistik identisch zur Pruefregel, alle uebrigen nicht belastbar, Zusatzangaben in gueltigen Grenzen."""
+    d = _ausgabe(mode)
+    F = d["forschung"]
+    for f in ("p_a", "p_b", "n_sel", "da_alle", "da1", "da2", "nt_n", "nt_da", "nt_p", "plac_da", "plac_anteil", "plac_n"):
+        assert f in F["felder"], f
+    rows = [dict(zip(F["felder"], r)) for r in F["rows"]]
+    keys = [A.schluessel(r) for r in rows] + [A.schluessel(m) for m in d["models"]]
+    assert len(keys) == len(set(keys))
+    assert len(keys) == sum(c["n"] for c in d["candidates"].values())           # nichts fehlt, nichts doppelt
+    for a in d["assets"]:
+        assert sum(r["asset"] == a for r in rows) + sum(m["asset"] == a for m in d["models"]) == d["candidates"][a]["n"]
+    fr = A.lade_eingefroren()
+    frozen = {A.schluessel(m) for m in fr["belastbar"]} if fr else set()
+    assert not ({A.schluessel(r) for r in rows} & frozen)                       # Forschungsliste = nicht belastbar
+    for r in rows:
+        assert r["p_sel"] == pytest.approx(max(r["p_a"], r["p_b"]), rel=1e-2)   # Doppelbedingung: p = max(p_a, p_b)
+        assert r["p_by"] >= r["p_sel"] * (1 - 1e-2) and r["p_by"] <= 1
+        assert 0 <= r["plac_anteil"] <= 100 and r["plac_n"] == 12
+        assert r["nt_n"] >= 0 and (r["nt_da"] is None) == (r["nt_n"] == 0)
+        assert 0 <= r["da1"] <= 100 and 0 <= r["da2"] <= 100
+    if d["auswahl"]["n_belastbar"] == 0:                                       # offizielle Auswahl bleibt leer
+        assert d["models"] == [] and d["history"] == {}
+        assert all(v["backtest"] is None for v in d["validation"].values())
+    assert set(d["history_alle"]) == set(d["assets"])
+    assert all(v["backtest_alle"] is not None for v in d["validation"].values())
 
 
 @pytest.mark.parametrize("mode", ["fred", "alfred"])
