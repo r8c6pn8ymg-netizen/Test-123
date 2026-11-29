@@ -268,7 +268,8 @@ def test_ausgabe_alle_kandidaten_vollstaendig_und_unveraendert(mode):
     Statistik identisch zur Pruefregel, alle uebrigen nicht belastbar, Zusatzangaben in gueltigen Grenzen."""
     d = _ausgabe(mode)
     F = d["forschung"]
-    for f in ("p_a", "p_b", "n_sel", "da_alle", "da1", "da2", "nt_n", "nt_da", "nt_p", "plac_da", "plac_anteil", "plac_n"):
+    for f in ("p_a", "p_b", "n_sel", "da_alle", "da1", "da2", "nt_n", "nt_da", "nt_p", "plac_da", "plac_anteil", "plac_n",
+              "p_voll", "stufe_alt", "top50"):
         assert f in F["felder"], f
     rows = [dict(zip(F["felder"], r)) for r in F["rows"]]
     keys = [A.schluessel(r) for r in rows] + [A.schluessel(m) for m in d["models"]]
@@ -290,6 +291,31 @@ def test_ausgabe_alle_kandidaten_vollstaendig_und_unveraendert(mode):
         assert all(v["backtest"] is None for v in d["validation"].values())
     assert set(d["history_alle"]) == set(d["assets"])
     assert all(v["backtest_alle"] is not None for v in d["validation"].values())
+
+
+@pytest.mark.parametrize("mode", ["fred", "alfred"])
+def test_ausgabe_top50_wie_frueher(mode):
+    """Ansicht "Top 50 je Waehrung": hoechstens 50 je Waehrung, nur Kandidaten mit frueherer Stufe A/B, Rang 1..n
+    in der frueheren Reihenfolge (A vor B, dann DA absteigend, dann p), und kein uebergangener Kandidat waere besser."""
+    d = _ausgabe(mode)
+    F = d["forschung"]
+    rows = [dict(zip(F["felder"], r)) for r in F["rows"]]
+    key = lambda r: (r["stufe_alt"], -r["da_alle"], r["p_voll"])
+    for a in d["assets"]:
+        pool = [r for r in rows if r["asset"] == a and r["stufe_alt"]]
+        top = sorted([r for r in rows if r["asset"] == a and r["top50"]], key=lambda r: r["top50"])
+        assert len(top) == min(50, len(pool))
+        assert [r["top50"] for r in top] == list(range(1, len(top) + 1))
+        assert all(r["stufe_alt"] in ("A", "B") for r in top)
+        assert [key(r) for r in top] == sorted(key(r) for r in top)
+        rest = [r for r in pool if not r["top50"]]
+        if top and rest:
+            assert min(key(r) for r in rest) >= key(top[-1])
+    for r in rows:                                   # Stufe nachrechnen (Grenzfaelle durch Rundung ausgenommen)
+        if r["stufe_alt"] == "A":
+            assert r["da_alle"] >= 52.9 and r["p_voll"] <= 0.05 and r["da_alle"] - r["naive_alle"] >= 1.9
+    assert set(d["history_top50"]) <= set(d["assets"])
+    assert all(("backtest_top50" in v) for v in d["validation"].values())
 
 
 @pytest.mark.parametrize("mode", ["fred", "alfred"])

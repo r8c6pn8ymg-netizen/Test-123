@@ -8,8 +8,9 @@ const ROOT = __dirname + path.sep;
 (async () => {
   const b = await chromium.launch();
   let bad = 0;
-  for (const tab0 of ['alfred', 'fred', 'alfred-alle', 'fred-alle', 'faktoren', 'termine', 'statistik', 'makrodaten', 'firmen']) {
-    const tab = tab0.replace('-alle', ''), ALLE = tab0.endsWith('-alle');  // -alle: Ansicht "Alle Kandidaten (nicht belastbar)"
+  for (const tab0 of ['alfred', 'fred', 'alfred-top50', 'fred-top50', 'alfred-alle', 'fred-alle', 'faktoren', 'termine', 'statistik', 'makrodaten', 'firmen']) {
+    // FX: ohne Zusatz = offizielle Auswahl (Standard beim Laden), -top50 = Top 50 je Waehrung (fruehere Regel), -alle = alle Kandidaten
+    const tab = tab0.split('-')[0], VIEW = tab0.split('-')[1] || 'offiziell', ALLE = VIEW !== 'offiziell', FX = tab === 'alfred' || tab === 'fred';
     for (const [name, vp] of [['Desktop', { width: 1300, height: 900 }], ['Handy', { width: 390, height: 900 }]]) {
       const p = await b.newPage({ viewport: vp });
       const errs = [];
@@ -20,20 +21,26 @@ const ROOT = __dirname + path.sep;
         if (!fs.existsSync(file)) return r.fulfill({ status: 404, body: '' });
         r.fulfill({ body: fs.readFileSync(file), contentType: f.endsWith('.json') ? 'application/json' : f.endsWith('.js') ? 'text/javascript' : 'text/html; charset=utf-8' });
       });
-      await p.goto('http://cockpit.test/index.html' + (ALLE ? '?ansicht=alle' : '') + '#' + tab);
+      await p.goto('http://cockpit.test/index.html' + (FX && VIEW !== 'offiziell' ? '?ansicht=' + VIEW : '') + '#' + tab);  // offiziell = ohne Parameter (Standard)
       await p.waitForTimeout(tab === 'statistik' ? 4000 : tab === 'firmen' ? 2500 : 1500);
       const w = await p.evaluate(() => document.documentElement.scrollWidth);
-      if (ALLE) {  // Ansicht "Alle Kandidaten": jede Waehrung mit allen Kandidaten, jeder als "nicht belastbar" gekennzeichnet
+      if (ALLE) {  // Ansichten "Top 50 je Waehrung" und "Alle Kandidaten": normale Anzeige, Status je Zeile "nicht belastbar"
         const d = JSON.parse(fs.readFileSync(ROOT + `output/data_${tab}.json`, 'utf8'));
-        const F = d.forschung, nAll = F.rows.length + d.models.length;
+        const F = d.forschung, ti = F.felder.indexOf('top50');
+        if (VIEW === 'top50') F.rows = F.rows.filter(r => r[ti] != null);
+        const nAll = F.rows.length + d.models.length;
+        const pressed = await p.evaluate(() => (document.querySelector('#viewSeg button[aria-pressed="true"]') || {}).dataset?.v);
+        if (pressed !== VIEW) errs.push(`${tab0}: Ansicht ${VIEW} nicht aktiv (${pressed})`);
         const [aw, nb, hm, lb] = await p.evaluate(() => ['#fxAuswahl', '#stamp', '#heatmap', '#leader'].map(s => document.querySelector(s).textContent));
         if (!d.models.length && !aw.includes('Kein belastbares Signal')) errs.push(`${tab0}: offizielles Ergebnis "Kein belastbares Signal" fehlt`);
         if (!nb.includes(`${d.models.length} belastbare Modelle`)) errs.push(`${tab0}: Zahl der belastbaren Modelle im Kopf falsch`);
-        for (const [k, t] of [['Heatmap', hm], ['Rangliste', lb]]) if (!t.includes('NICHT BELASTBAR')) errs.push(`${tab0}: ${k} ohne Kennzeichnung "NICHT BELASTBAR"`);
-        if (hm.includes('Kein belastbares Signal.')) errs.push(`${tab0}: Heatmap leer`);
+        for (const [k, t] of [['Heatmap', hm], ['Rangliste', lb]]) if (t.includes('NICHT BELASTBAR') || t.includes('Kein belastbares Signal')) errs.push(`${tab0}: ${k} zeigt Hinweis statt Werten`);
+        if (!/\d+ (Mod\.|neutral)/.test(hm)) errs.push(`${tab0}: Heatmap leer`);
+        if (VIEW === 'top50' && !/\d+%/.test(hm)) errs.push(`${tab0}: Heatmap ohne Richtung (Top 50 wie frueher erwartet)`);
         const fi = F.felder.indexOf('asset');
         for (const f of ['p_sel', 'p_a', 'p_b', 'p_by', 'p_hh', 'pred', 'prob', 'da_alle', 'nt_da', 'plac_anteil'])
           if (F.felder.indexOf(f) < 0) errs.push(`${tab0}: Feld ${f} fehlt in data_${tab}.json`);
+        if (VIEW === 'top50') for (const a of d.assets) if (F.rows.filter(r => r[F.felder.indexOf('asset')] === a).length > 50) errs.push(`${tab0}: ${a} mehr als 50`);
         await p.fill('#fH', '155'); await p.fill('#fW', '145'); await p.selectOption('#fTier', 'alle');
         let sum = 0;
         for (const a of d.assets) {
@@ -41,13 +48,14 @@ const ROOT = __dirname + path.sep;
           const soll = F.rows.filter(r => r[fi] === a).length + d.models.filter(m => m.asset === a).length;
           const [txt, rows, nbRows, banner] = await p.evaluate(() => [document.querySelector('#nRes').textContent, document.querySelectorAll('#tbl tbody tr').length,
             [...document.querySelectorAll('#tbl tbody tr')].filter(r => r.textContent.includes('nicht belastbar')).length, document.querySelector('#tblBanner').textContent]);
+          if (soll === 0 && VIEW === 'top50') continue;   // Waehrung ohne Kandidat nach frueherer Regel
           sum += soll;
           if (!soll) { errs.push(`${tab0}: ${a} ohne Kandidaten`); continue; }
           if (!txt.startsWith(`${soll} Ergebnisse`)) errs.push(`${tab0}: ${a} zeigt "${txt}", erwartet ${soll}`);
           if (rows !== Math.min(soll, 500)) errs.push(`${tab0}: ${a} ${rows} Zeilen statt ${Math.min(soll, 500)}`);
           const nbSoll = Math.min(soll, 500) - d.models.filter(m => m.asset === a).length;
           if (nbRows < nbSoll) errs.push(`${tab0}: ${a} nur ${nbRows} von ${nbSoll} Zeilen als "nicht belastbar" gekennzeichnet`);
-          if (!banner.includes('NICHT BELASTBAR')) errs.push(`${tab0}: ${a} Tabelle ohne Kennzeichnung`);
+          if (banner.includes('NICHT BELASTBAR')) errs.push(`${tab0}: ${a} Tabelle mit Warnhinweis`);
         }
         if (sum !== nAll) errs.push(`${tab0}: Summe ${sum} statt ${nAll}`);
         // Stichprobe je Waehrung: Kandidat mit kleinstem p, seine Werte muessen unveraendert in der Tabelle stehen
@@ -62,14 +70,15 @@ const ROOT = __dirname + path.sep;
           if (r0.plac_anteil != null) want.push(de(r0.plac_anteil, 1) + '%');
           for (const w_ of want) if (!row.includes(w_)) errs.push(`${tab0}: Stichprobe ${a} ${r0.basis} ${r0.h}d ohne "${w_}"`);
         }
-        const [nSc, hOpt, vOpt, hb, vb] = await p.evaluate(() => [document.querySelectorAll('#scatter path, #scatter rect, #scatter circle, #scatter polygon').length,
+        const nAs = d.assets.filter(a => F.rows.some(r => r[F.felder.indexOf('asset')] === a)).length;
+        const [nSc, hOpt, vOpt, hSvg, eSvg] = await p.evaluate(() => [document.querySelectorAll('#scatter path, #scatter rect, #scatter circle, #scatter polygon').length,
           document.querySelectorAll('#hAsset option').length, document.querySelectorAll('#vAsset option').length,
-          document.querySelector('#histBanner').textContent, document.querySelector('#valBanner').textContent]);
-        if (nSc < 100) errs.push(`${tab0}: Scatter fast leer (${nSc})`);
-        if (hOpt !== d.assets.length || vOpt !== d.assets.length) errs.push(`${tab0}: Verlauf/Backtest nicht für alle Währungen (${hOpt}/${vOpt})`);
-        if (!hb.includes('NICHT BELASTBAR') || !vb.includes('NICHT BELASTBAR')) errs.push(`${tab0}: Verlauf/Backtest ohne Kennzeichnung`);
+          document.querySelectorAll('#hist polyline').length, document.querySelectorAll('#eq polyline').length]);
+        if (nSc < Math.min(100, nAll)) errs.push(`${tab0}: Scatter fast leer (${nSc})`);
+        if (hOpt !== nAs || vOpt !== nAs) errs.push(`${tab0}: Verlauf/Backtest nicht für alle Währungen (${hOpt}/${vOpt} von ${nAs})`);
+        if (!hSvg || !eSvg) errs.push(`${tab0}: Verlauf oder Backtest-Grafik leer`);
       }
-      if ((tab === 'alfred' || tab === 'fred') && !ALLE) {  // Audit 3: Hauptanzeige nur belastbare Modelle, sonst "Kein belastbares Signal"
+      if (FX && !ALLE) {  // Audit 3: Hauptanzeige nur belastbare Modelle, sonst "Kein belastbares Signal"
         const d = JSON.parse(fs.readFileSync(ROOT + `output/data_${tab}.json`, 'utf8'));
         if (d.auswahl) {
           const [hm, aw, nb] = await p.evaluate(() => [document.querySelector('#heatmap').textContent, document.querySelector('#fxAuswahl').textContent,

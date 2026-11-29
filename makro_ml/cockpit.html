@@ -152,7 +152,6 @@ table.data tr:hover td { background: rgba(255,255,255,.02); }
 .tier { font: 600 10.5px var(--mono); padding: 2px 6px; border-radius: 4px; border: 1px solid var(--line-2); color: var(--fg-2); }
 .tier.A { border-color: var(--accent); color: var(--accent); }
 .tier.B { border-color: var(--line-2); color: var(--muted); }
-#tbl tr.nb td { color: var(--fg-2); }
 .nbBanner { margin: 0 0 10px; }
 .dim { color: var(--muted); }
 
@@ -305,7 +304,7 @@ textarea { width: 100%; resize: vertical; }
       </div>
     </div>
     <div class="pb"><div class="hm" id="heatmap"></div>
-      <div class="note">Zelle = Anteil der <b>belastbaren</b> Modelle mit Prognose <b>Bullish</b> unter allen bullishen und bearishen belastbaren Modellen im Fenster Horizont ±5 Tage (ab 100 Tagen: genau dieser Horizont). Prognose = kalibrierte Wahrscheinlichkeit ≥ 52 % (Bullish) bzw. ≤ 48 % (Bearish). Darunter die Anzahl der Modelle. Grün = Währung steigt gegen USD (bei DXY: Dollar steigt). Nicht signifikante Kandidaten fließen nie ein.</div>
+      <div class="note" id="hmNote">Zelle = Anteil der <b>belastbaren</b> Modelle mit Prognose <b>Bullish</b> unter allen bullishen und bearishen belastbaren Modellen im Fenster Horizont ±5 Tage (ab 100 Tagen: genau dieser Horizont). Prognose = kalibrierte Wahrscheinlichkeit ≥ 52 % (Bullish) bzw. ≤ 48 % (Bearish). Darunter die Anzahl der Modelle. Grün = Währung steigt gegen USD (bei DXY: Dollar steigt). Nicht signifikante Kandidaten fließen nie ein.</div>
     </div>
   </section>
 
@@ -2204,12 +2203,20 @@ window.renderMakrodaten = async function () {
   const FS0 = D.forschung || { felder: [], rows: [] };
   const CAND = FS0.rows.map(r => ({ ...Object.fromEntries(FS0.felder.map((f, i) => [f, r[i]])), tier: 'nb' }))
     .map(c => ({ ...c, vintage: (D.bases[c.basis] || {}).vintage }));
-  let VIEW = 'offiziell';
-  try { VIEW = localStorage.getItem('mlc_fxView') === 'alle' ? 'alle' : 'offiziell'; } catch (e) {}
-  if (/[?&]ansicht=alle/.test(location.search)) VIEW = 'alle';
-  const ALLE = VIEW === 'alle';
-  const ALL = ALLE ? OFF.concat(CAND) : OFF;
-  const NB_BANNER = `<div class="warnbox nbBanner"><b>NICHT BELASTBAR – kein Signal.</b> Ansicht „Alle Kandidaten“: Kein Modell hat die vorab registrierte Prüfung bestanden. Die Werte dienen nur der Nachvollziehbarkeit; die offizielle Auswahl lautet weiterhin „Kein belastbares Signal“.</div>`;
+  // Ansicht "top50" (Standard) = je Waehrung die 50 besten Kandidaten nach der frueheren Guete-Regel (wie vor Audit 3)
+  const VIEWS = ['offiziell', 'top50', 'alle'];
+  let VIEW = 'offiziell';                       // Standard beim Laden: offizielle, bereinigte Auswahl
+  try { const v = localStorage.getItem('mlc_fxView'); if (VIEWS.includes(v)) VIEW = v; } catch (e) {}
+  { const m = location.search.match(/[?&]ansicht=(\w+)/); if (m && VIEWS.includes(m[1])) VIEW = m[1]; }
+  const ALLE = VIEW !== 'offiziell';            // Kandidaten werden angezeigt (Top 50 oder alle)
+  const TOP = VIEW === 'top50';
+  // Nur Ansicht "Top 50" wie frueher: Prognose-Etikett aus der Roh-Ausgabe des Modells (>= 52 % Bullish, <= 48 % Bearish),
+  // daneben die kalibrierte Wahrscheinlichkeit; das kalibrierte Etikett bleibt als pred_kal erhalten
+  const LAB = p => p >= 0.52 ? 'Bullish' : p <= 0.48 ? 'Bearish' : 'Neutral';
+  const ROH = m => ({ ...m, pred_kal: m.pred, pred: m.prob_raw == null ? m.pred : LAB(m.prob_raw) });
+  const ALL = VIEW === 'alle' ? OFF.concat(CAND) : TOP ? OFF.concat(CAND.filter(c => c.top50).map(ROH)) : OFF;
+  const NB_BANNER = '';                         // Hinweis "Kein belastbares Signal" nur in der offiziellen Ansicht
+  const STUFE = { A: 'SIGNIF.', B: 'ROBUST' };
   const GROUP = id => (D.bases[id] || {}).group || 'Sonstige';
   const PRO = ['Momentum', 'Bewertung', 'Positionierung', 'Risiko', 'Rohstoffe'];
   const groupsAll = [...new Set(Object.values(D.bases).map(b => b.group))].filter(g => g !== 'Zufall');
@@ -2269,13 +2276,12 @@ window.renderMakrodaten = async function () {
     const f0 = x => (x ?? 0).toLocaleString('de-DE');
     const gp = AW.gegenpruefung;
     $('#fxAuswahl').innerHTML = `<div class="ph"><span>Modellauswahl · ${OFF_LEER ? 'Kein belastbares Signal' : f0(OFF.length) + ' belastbare Modelle'}</span><span class="eyebrow">Registrierung ${esc((AW.registrierung || '').slice(0, 7))} · eingefroren ${esc(AW.eingefroren_am || '–')}</span></div>
-      <div class="pb"><div class="note" style="max-width:none">${OFF_LEER ? '<b>Kein belastbares Signal.</b> ' : ''}Von ${f0(AW.familie_eingefroren)} geprüften Kandidaten (ALFRED, Auswahlzeitraum 2008–2021) bestehen <b>${f0(OFF.length)}</b> die vorab registrierte Prüfung: ${esc(AW.test || '')}, Korrektur ${esc(AW.korrektur || '')} q = ${fmt(AW.q ?? 0.1, 2)}. Zum Vergleich BH: ${f0(AW.bh_vergleich_eigen)}. Zufallskontrolle: ${f0(AW.zufall_belastbar)} von ${f0(AW.zufall_familie)} Zufallsmodellen bestehen.${MODE === 'fred' && gp ? ` Gegenprüfung mit FRED-Daten (entscheidet nichts): ${f0(gp.belastbar)} von ${f0(gp.familie)} bestehen, davon ${f0(gp.gemeinsam_mit_eingefroren)} auch in der eingefrorenen Auswahl.` : ''} ${ALLE ? `Angezeigt werden zusätzlich alle <b>${f0(CAND.length)}</b> übrigen Kandidaten – jeder davon <b>nicht belastbar</b>.` : OFF_LEER ? 'Darum zeigen Heatmap, Rangliste, Paar-Rechner und Tabelle in dieser Ansicht keine Richtung.' : ''}</div>
-      <div class="seg" id="viewSeg" role="group" aria-label="Ansicht der Modelle" style="margin-top:10px"><button type="button" data-v="offiziell" aria-pressed="${!ALLE}">Offizielle Auswahl (belastbar)</button><button type="button" data-v="alle" aria-pressed="${ALLE}">Alle ${f0(CAND.length + OFF.length)} Kandidaten (nicht belastbar, Transparenz)</button></div>
-      ${ALLE ? NB_BANNER : ''}</div>`;
+      <div class="pb"><div class="note" style="max-width:none">${OFF_LEER ? '<b>Kein belastbares Signal.</b> ' : ''}Von ${f0(AW.familie_eingefroren)} geprüften Kandidaten (ALFRED, Auswahlzeitraum 2008–2021) bestehen <b>${f0(OFF.length)}</b> die vorab registrierte Prüfung: ${esc(AW.test || '')}, Korrektur ${esc(AW.korrektur || '')} q = ${fmt(AW.q ?? 0.1, 2)}. Zum Vergleich BH: ${f0(AW.bh_vergleich_eigen)}. Zufallskontrolle: ${f0(AW.zufall_belastbar)} von ${f0(AW.zufall_familie)} Zufallsmodellen bestehen.${MODE === 'fred' && gp ? ` Gegenprüfung mit FRED-Daten (entscheidet nichts): ${f0(gp.belastbar)} von ${f0(gp.familie)} bestehen, davon ${f0(gp.gemeinsam_mit_eingefroren)} auch in der eingefrorenen Auswahl.` : ''} ${TOP ? `Angezeigt: je Währung die 50 besten Kandidaten nach der früheren Regel (signifikant, dann robust, nach Trefferquote). Prognose wie früher aus der Roh-Ausgabe des Modells, daneben kalibriert.` : ALLE ? `Angezeigt: alle ${f0(CAND.length)} Kandidaten mit kalibrierter Prognose.` : OFF_LEER ? 'Darum zeigen Heatmap, Rangliste, Paar-Rechner und Tabelle in dieser Ansicht keine Richtung.' : ''}</div>
+      <div class="seg" id="viewSeg" role="group" aria-label="Ansicht der Modelle" style="margin-top:10px;flex-wrap:wrap"><button type="button" data-v="offiziell" aria-pressed="${VIEW === 'offiziell'}">Offizielle Auswahl (belastbar)</button><button type="button" data-v="top50" aria-pressed="${TOP}">Top 50 je Währung</button><button type="button" data-v="alle" aria-pressed="${VIEW === 'alle'}">Alle ${f0(CAND.length + OFF.length)} Kandidaten</button></div></div>`;
     document.querySelectorAll('#viewSeg button').forEach(b => b.addEventListener('click', () => {
       if (b.dataset.v === VIEW) return;
       try { localStorage.setItem('mlc_fxView', b.dataset.v); } catch (e) {}
-      location.search = b.dataset.v === 'alle' ? '?ansicht=alle' : ''; }));
+      location.search = '?ansicht=' + b.dataset.v; }));
   }
   // Vorwärtstest (Vorab-Registrierung Abschnitt 8): Append-only-Protokoll, Aussage erst ab 30 abgeschlossenen Fenstern
   {
@@ -2310,9 +2316,10 @@ window.renderMakrodaten = async function () {
     }
     $('#fxVorwaerts').innerHTML = h + '</div>';
   }
-  $('#stamp').innerHTML = `${window.freshPill(D.generated)}<span class="pill">FX-Kurse bis ${esc(D.fx_through)}</span><span class="pill">${OFF.length} belastbare Modelle</span>${ALLE ? `<span class="pill" style="color:var(--warn)">+ ${CAND.length.toLocaleString('de-DE')} nicht belastbare angezeigt</span>` : ''}`;
+  $('#stamp').innerHTML = `${window.freshPill(D.generated)}<span class="pill">FX-Kurse bis ${esc(D.fx_through)}</span><span class="pill">${OFF.length} belastbare Modelle</span>${ALLE ? `<span class="pill">${(ALL.length - OFF.length).toLocaleString('de-DE')} Modelle angezeigt (${TOP ? 'Top 50 je Währung' : 'alle Kandidaten'})</span>` : ''}`;
 
   // ---------------------------------------------------------- Heatmap
+  if (TOP) $('#hmNote').innerHTML = 'Zelle = Anteil der Modelle mit Prognose <b>Bullish</b> unter allen bullishen und bearishen Modellen der <b>Top 50 je Währung</b> im Fenster Horizont ±5 Tage (ab 100 Tagen: genau dieser Horizont). Prognose wie früher aus der Roh-Ausgabe des Modells (≥ 52 % Bullish, ≤ 48 % Bearish). Darunter die Anzahl der Modelle. Grün = Währung steigt gegen USD (bei DXY: Dollar steigt). Auswahl nach der früheren Regel ohne Mehrfachtest-Korrektur.';
   let bucket = store.get('bucket', 'high');
   function drawHeatmap() {
     document.querySelectorAll('#bucketSeg button').forEach(b => b.setAttribute('aria-pressed', b.dataset.b === bucket));
@@ -2350,7 +2357,7 @@ window.renderMakrodaten = async function () {
   function jitter(m) { let s = 0; for (const ch of m.basis + m.asset) s = (s * 31 + ch.charCodeAt(0)) % 997; return (s / 997 - 0.5) * 3.2; }
   function drawScatter() {
     const pts = M.filter(m => sel.has(m.asset));
-    $('#scCount').textContent = `${pts.length} Modelle${ALLE ? ' · nicht belastbar' : ''}`;
+    $('#scCount').textContent = `${pts.length} Modelle`;
     const y50 = sy(0.5);
     let g = `<rect x="${ML}" y="${MT}" width="${SW - ML - MR}" height="${y50 - MT}" fill="var(--bull-bg)"/>`;
     g += `<rect x="${ML}" y="${y50}" width="${SW - ML - MR}" height="${SH - MB - y50}" fill="var(--bear-bg)"/>`;
@@ -2386,7 +2393,7 @@ window.renderMakrodaten = async function () {
     }
     // Robuste zuerst, signifikante obenauf
     scPts = pts.map(m => ({ m, x: sx(m.h * (1 + jitter(m) / 60)), y: sy(m.prob) })).sort((a, b) => (a.m.tier < b.m.tier) - (a.m.tier > b.m.tier));
-    for (const p of scPts) g += shapePath(SHAPES[p.m.asset], p.x, p.y, p.m.tier === 'belastbar' ? 4.6 : 3.2, p.m.tier === 'belastbar', COL(p.m.asset));
+    for (const p of scPts) g += shapePath(SHAPES[p.m.asset], p.x, p.y, TOP || p.m.tier === 'belastbar' ? 4.6 : 3.2, p.m.tier === 'belastbar' || p.m.stufe_alt === 'A', COL(p.m.asset));
     if (!pts.length) g += `<text x="${(ML + SW - MR) / 2}" y="${(MT + SH - MB) / 2}" text-anchor="middle" fill="var(--muted)" font-size="13">${LEER ? 'Kein belastbares Signal' : 'Keine Währung ausgewählt'}</text>`;
     g += `<g id="scHi"></g>`;
     $('#scatter').innerHTML = g;
@@ -2441,7 +2448,7 @@ window.renderMakrodaten = async function () {
       const bv = Object.values(byB).map(v => v.reduce((x, y) => x + y, 0) / v.length);
       const wlr = bv.length ? bv.reduce((x, y) => x + y, 0) / bv.length * 100 : null;
       h += `<button type="button" class="lbi" data-a="${a}"><div><div class="cur">${swatch(a)}${a}</div><div class="dir ${cls}">${dir}</div><span class="hz">${dominantH(domList) || '–'}d</span></div>
-        <div class="mid">Bias aus ${s.n} Modell(en)<small>${s.bull} bullish · ${s.bear} bearish · ${s.neu} neutral${nA ? ` · ${nA} belastbar` : ''}${nNB ? ` · <b class="negv">${nNB} nicht belastbar</b>` : ''}</small><small>Je Basis 1 Stimme (${bv.length} Basen): ${wlr == null ? '–' : Math.round(wlr) + '% Long'}</small></div>
+        <div class="mid">Bias aus ${s.n} Modell(en)<small>${s.bull} bullish · ${s.bear} bearish · ${s.neu} neutral${nA ? ` · ${nA} belastbar` : ''}${nNB && TOP ? ` · ${list.filter(m => m.stufe_alt === 'A').length} signifikant` : ''}</small><small>Je Basis 1 Stimme (${bv.length} Basen): ${wlr == null ? '–' : Math.round(wlr) + '% Long'}</small></div>
         <div class="ratio ${cls}">${dir === 'NEUTRAL' ? 'Neutral' : dir === 'BULLISH' ? 'Bullish' : 'Bearish'} · ${s.lr == null ? '–' : Math.round(s.lr)}% Long Ratio<div class="bar" aria-hidden="true"><i style="width:${s.lr ?? 50}%"></i></div></div></button>`;
     }
     $('#leader').innerHTML = (ALLE ? NB_BANNER : '') + h;
@@ -2453,16 +2460,16 @@ window.renderMakrodaten = async function () {
 
   // ------------------------------------------------------------ Tabelle
   $('#fAsset').innerHTML = '<option value="ALL">Alle</option>' + ASSETS.map(a => `<option>${a}</option>`).join('');
-  $('#fTier').innerHTML = ALLE ? '<option value="alle">Alle (belastbar + nicht belastbar)</option><option value="belastbar">Nur belastbar (eingefroren)</option><option value="nb">Nur nicht belastbar</option>' : '<option value="belastbar">Belastbar (eingefroren)</option>';
+  $('#fTier').innerHTML = TOP ? '<option value="alle">Signifikant + Robust</option><option value="A">Nur signifikant</option>' : ALLE ? '<option value="alle">Alle</option><option value="belastbar">Nur belastbar (eingefroren)</option><option value="nb">Nur nicht belastbar</option>' : '<option value="belastbar">Belastbar (eingefroren)</option>';
   const tf = store.get('tbl', { a: 'ALL', h: 50, w: 45, t: 'alle' });
-  $('#fAsset').value = tf.a; $('#fH').value = tf.h; $('#fW').value = tf.w; $('#fTier').value = ALLE ? (['alle', 'belastbar', 'nb'].includes(tf.t) ? tf.t : 'alle') : 'belastbar';
+  $('#fAsset').value = tf.a; $('#fH').value = tf.h; $('#fW').value = tf.w; $('#fTier').value = TOP ? (['alle', 'A'].includes(tf.t) ? tf.t : 'alle') : ALLE ? (['alle', 'belastbar', 'nb'].includes(tf.t) ? tf.t : 'alle') : 'belastbar';
   let sortK = 'da_sel', sortDir = -1;
   function drawTable() {
     const a = $('#fAsset').value, hc = +$('#fH').value || 50, w = Math.max(0, +$('#fW').value || 0), t = $('#fTier').value;
     store.set('tbl', { a, h: hc, w, t });
     const lo = hc - w, hi = hc + w;
     $('#rangeChip').textContent = `${Math.max(0, lo)}d – ${hi}d`;
-    let rows = M.filter(m => (a === 'ALL' || m.asset === a) && inRange(m, lo, hi) && (t === 'alle' || m.tier === t));
+    let rows = M.filter(m => (a === 'ALL' || m.asset === a) && inRange(m, lo, hi) && (t === 'alle' || m.tier === t || m.stufe_alt === t));
     rows.sort((x, y) => { const p = x[sortK], q = y[sortK]; return (p == null) - (q == null) || (p < q ? -1 : p > q ? 1 : 0) * sortDir || x.p_sel - y.p_sel; });
     $('#nRes').textContent = `${rows.length} Ergebnisse${rows.length > 500 ? ' (die ersten 500 angezeigt)' : ''}`;
     const s = stats(rows);
@@ -2481,8 +2488,8 @@ window.renderMakrodaten = async function () {
       <td>${pcf(m.da_alle)}<small class="dim">${m.da1 == null ? '' : ' ' + fmt(m.da1) + ' / ' + fmt(m.da2)}</small></td>
       <td>${pcf(m.nt_da)}<small class="dim">${m.nt_n ? ' naiv ' + pcf(m.nt_naiv) + ' · p ' + pf(m.nt_p) : ''}</small></td>
       <td class="dim" title="Anteil der ${m.plac_n || 0} Zufallsmodelle (gleiche Währung, gleicher Horizont) mit mindestens gleicher DA Auswahl; Ø DA Zufall ${pcf(m.plac_da)}">${pcf(m.plac_anteil)}<small> Ø ${pcf(m.plac_da)}</small></td>
-      <td>${fmt(m.prob * 100, 2)}%</td><td><span class="tag ${PRED[m.pred]}"><span class="${PRED[m.pred]}">${m.pred}</span></span></td>
-      <td>${m.tier === 'belastbar' ? '<b class="pos">belastbar</b>' : '<b class="negv">nicht belastbar</b>'}</td><td class="dim">${m.date}</td></tr>`).join('')
+      <td>${fmt(m.prob * 100, 2)}%</td><td><span class="tag ${PRED[m.pred]}"><span class="${PRED[m.pred]}">${m.pred}</span></span>${m.pred_kal && m.pred_kal !== m.pred ? `<small class="dim" title="Etikett aus der kalibrierten Wahrscheinlichkeit (offizielle Regel)"> kal.: ${m.pred_kal}</small>` : ''}</td>
+      <td>${m.tier === 'belastbar' ? '<b class="pos">belastbar</b>' : (m.stufe_alt ? `<span class="tier ${m.stufe_alt}" title="frühere Regel ohne Mehrfachtest-Korrektur${m.top50 ? ' · Rang ' + m.top50 + ' von 50' : ''}">${STUFE[m.stufe_alt]}</span> ` : '') + '<small class="dim">nicht belastbar</small>'}</td><td class="dim">${m.date}</td></tr>`).join('')
       : `<tr><td colspan="18" class="dim" style="text-align:center;padding:28px">${LEER ? 'Kein belastbares Signal – kein Modell besteht die registrierte Prüfung.' : 'Keine Modelle in diesem Fenster. Breite erhöhen oder anderes Asset wählen.'}</td></tr>`;
     document.querySelectorAll('#tbl th').forEach(th => th.dataset.k === sortK ? th.setAttribute('aria-sort', sortDir < 0 ? 'descending' : 'ascending') : th.removeAttribute('aria-sort'));
   }
@@ -2526,7 +2533,7 @@ window.renderMakrodaten = async function () {
   }
 
   // -------------------------------------------------------- Bias-Verlauf
-  const HIST = ALLE ? (D.history_alle || {}) : (D.history || {});
+  const HIST = TOP ? (D.history_top50 || {}) : ALLE ? (D.history_alle || {}) : (D.history || {});
   $('#histBanner').innerHTML = ALLE ? NB_BANNER : '';
   const hAssets = ASSETS.filter(a => HIST[a]);
   $('#hAsset').innerHTML = hAssets.map(a => `<option>${a}</option>`).join('');
@@ -2674,10 +2681,10 @@ window.renderMakrodaten = async function () {
   // ------------------------------------------------- Nachtest/Backtest
   const sh = v => v == null ? '<span class="dim">–</span>' : `<span class="${v > 0.2 ? 'pos' : v < -0.2 ? 'negv' : ''}">${fmt(v, 2)}</span>`;
   const pc = v => v == null ? '<span class="dim">–</span>' : fmt(v) + '%';
-  const BT = v => (v || {})[ALLE ? 'backtest_alle' : 'backtest'];
+  const BT = v => (v || {})[TOP ? 'backtest_top50' : ALLE ? 'backtest_alle' : 'backtest'];
   function drawVal() {
     const V = D.validation || {};
-    $('#valBanner').innerHTML = ALLE ? NB_BANNER.replace('</div>', ' Ensemble-Backtest und Zeiträume unten: <b>alle Kandidaten</b>, je Basis eine Stimme, netto nach Kosten – rein beschreibend.</div>') : '';
+    $('#valBanner').innerHTML = ALLE ? `<div class="note" style="max-width:none">Ensemble-Backtest und Zeiträume unten: ${TOP ? 'Top 50 je Währung' : 'alle Kandidaten'}, je Basis eine Stimme, netto nach Kosten – rein beschreibend.</div>` : '';
     let h = '<thead><tr><th>Asset</th><th>Belastbare Modelle</th><th>p je Währung (Bonferroni)</th><th>p (Holm)</th><th>Urteil Nachtest</th><th>Ensemble Sharpe netto (beschreibend)</th><th>Sharpe brutto</th><th>Trefferquote</th></tr></thead><tbody>';
     for (const a of ASSETS) {
       const v = V[a]; if (!v) continue;

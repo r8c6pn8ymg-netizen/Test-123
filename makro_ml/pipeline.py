@@ -791,11 +791,21 @@ def run_mode(mode: str, refresh: bool, today: pd.Timestamp, familie_zurueck: boo
         if k["da"] is not None:
             plac.setdefault((k["asset"], k["h"]), []).append(k["da"] * 100)
 
+    def stufe_alt(r):
+        """Fruehere Guete-Regel (vor Audit 3) - NUR fuer die Ansicht "Top 50 je Waehrung", entscheidet nichts:
+        A = signifikant, B = robust, auf allen OOS-Prognosen seit 2008, ohne Mehrfachtest-Korrektur."""
+        edge = r["da"] - r["naive"]
+        if r["da"] >= 0.53 and r["da1"] >= 0.51 and r["da2"] >= 0.51 and edge >= 0.02 and r["p"] < 0.05:
+            return "A"
+        if r["da"] >= 0.52 and r["da1"] >= 0.505 and r["da2"] >= 0.505 and edge >= 0.01:
+            return "B"
+        return None
+
     def zusatz(key, r, e):
         nt = A.bewerte(r["cal_d"], r["cal_p"], r["cal_y"], r["cal_n"], key[2], "nachtest")
         pz = plac.get((key[0], key[2]), [])
         e.update(da_alle=round(r["da"] * 100, 1), da1=round(r["da1"] * 100, 1), da2=round(r["da2"] * 100, 1),
-                 naive_alle=round(r["naive"] * 100, 1), nt_n=nt["n"],
+                 naive_alle=round(r["naive"] * 100, 1), p_voll=float(f"{r['p']:.2g}"), stufe_alt=stufe_alt(r), nt_n=nt["n"],
                  nt_da=None if nt["da"] is None else round(nt["da"] * 100, 1),
                  nt_naiv=None if nt["da_naiv"] is None else round(nt["da_naiv"] * 100, 1),
                  nt_p=None if nt["p"] is None else float(f"{nt['p']:.3g}"),
@@ -818,7 +828,8 @@ def run_mode(mode: str, refresh: bool, today: pd.Timestamp, familie_zurueck: boo
     # Forschungsliste: alle uebrigen echten Kandidaten - "nicht belastbar" (Pruefregel nicht bestanden)
     forschung = dict(felder=["asset", "basis", "h", "p_sel", "p_by", "da_sel", "naive_sel", "prob", "dir_raw", "p_hh",
                              "pred", "prob_raw", "p_a", "p_b", "n_sel", "da_alle", "da1", "da2", "naive_alle", "date",
-                             "nt_n", "nt_da", "nt_naiv", "nt_p", "plac_da", "plac_anteil", "plac_n"], rows=[])
+                             "nt_n", "nt_da", "nt_naiv", "nt_p", "plac_da", "plac_anteil", "plac_n", "p_voll",
+                             "stufe_alt", "top50"], rows=[])
     hist_alle = {}
     for k in sorted(fam["real"], key=lambda k: (ASSET_ORDER.index(k["asset"]), k["p"])):
         key = A.schluessel(k)
@@ -826,8 +837,17 @@ def run_mode(mode: str, refresh: bool, today: pd.Timestamp, familie_zurueck: boo
             continue
         b, r, bw = rec[key]
         e = zusatz(key, r, entry(key, b, r, bw))
-        forschung["rows"].append([e[f] for f in forschung["felder"]])
+        e["top50"] = None
+        forschung["rows"].append(e)
         hist_alle[key] = r["hist"]
+    hist_top50 = {}
+    for a in ASSET_ORDER:
+        pool = sorted([e for e in forschung["rows"] if e["asset"] == a and e["stufe_alt"]],
+                      key=lambda e: (e["stufe_alt"], -e["da_alle"], e["p_voll"]))[:TOP_N]
+        for i, e in enumerate(pool, 1):
+            e["top50"] = i
+            hist_top50[(a, e["basis"], e["h"])] = hist_alle[(a, e["basis"], e["h"])]
+    forschung["rows"] = [[e[f] for f in forschung["felder"]] for e in forschung["rows"]]
 
     # Bias-Verlauf: Anteil bullischer belastbarer Modelle je Woche (OOS-Prognosen)
     history = {}
@@ -841,18 +861,20 @@ def run_mode(mode: str, refresh: bool, today: pd.Timestamp, familie_zurueck: boo
             history[a] = dict(d=[str(x.date()) for x in share.index], bull=[round(v * 100, 1) for v in share.values],
                               px=[round(float(v), 5) for v in p.values])
     # Dasselbe fuer ALLE uebrigen Kandidaten (nicht belastbar, nur Transparenz) - je Basis eine Stimme
-    history_alle, backtest_alle = {}, {}
-    for a in ASSET_ORDER:
-        ks = [k for k in hist_alle if k[0] == a]
-        if not ks:
-            continue
-        df = pd.concat([(hist_alle[k] > 0.5).astype(float) for k in ks], axis=1)
-        share = df.T.groupby([k[1] for k in ks]).mean().T.mean(1)   # je Basis eine Stimme, dann Mittel der Basen
-        share = share[share.index >= "2015-01-01"].dropna()
-        p = px[a].reindex(share.index, method="ffill")
-        history_alle[a] = dict(d=[str(x.date()) for x in share.index], bull=[round(v * 100, 1) for v in share.values],
-                               px=[round(float(v), 5) for v in p.values])
-        backtest_alle[a] = ensemble_backtest([(k[1], hist_alle[k]) for k in ks], px[a].dropna())
+    history_alle, backtest_alle, history_top50, backtest_top50 = {}, {}, {}, {}
+    for src, hist_o, bt_o, je_basis in ((hist_alle, history_alle, backtest_alle, True),
+                                        (hist_top50, history_top50, backtest_top50, False)):   # Top 50: je Modell wie frueher
+        for a in ASSET_ORDER:
+            ks = [k for k in src if k[0] == a]
+            if not ks:
+                continue
+            df = pd.concat([(src[k] > 0.5).astype(float) for k in ks], axis=1)
+            share = df.T.groupby([k[1] for k in ks]).mean().T.mean(1) if je_basis else df.mean(1)[df.count(1) >= 1]
+            share = share[share.index >= "2015-01-01"].dropna()
+            p = px[a].reindex(share.index, method="ffill")
+            hist_o[a] = dict(d=[str(x.date()) for x in share.index], bull=[round(v * 100, 1) for v in share.values],
+                             px=[round(float(v), 5) for v in p.values])
+            bt_o[a] = ensemble_backtest([(k[1], src[k]) for k in ks], px[a].dropna())
 
     # Realitaets-Check: Welch-t-Test echte gegen Zufallsbasen (je Basis ein Wert, Auswahlzeitraum), Holm ueber 8 Waehrungen.
     # Fehlerquote unter Abhaengigkeit NICHT geprueft -> kein Nachweis, nur Hinweis.
@@ -893,7 +915,7 @@ def run_mode(mode: str, refresh: bool, today: pd.Timestamp, familie_zurueck: boo
         ks = [k for k in hist_of if k[0] == a]
         bt = ensemble_backtest([(k[1], hist_of[k]) for k in ks], px[a].dropna()) if ks else None
         validation[a] = dict(n_modelle=len(ks), urteil=urteil.get(a), backtest=bt,
-                             backtest_alle=backtest_alle.get(a))  # alle Kandidaten: nicht belastbar, nur beschreibend
+                             backtest_alle=backtest_alle.get(a), backtest_top50=backtest_top50.get(a))  # alle Kandidaten: nicht belastbar, nur beschreibend
 
     gegen = None
     if mode == "fred":  # Gegenpruefung: dieselbe Regel auf die FRED-Familie, entscheidet nichts
@@ -963,7 +985,7 @@ def run_mode(mode: str, refresh: bool, today: pd.Timestamp, familie_zurueck: boo
     out = dict(generated=pd.Timestamp.now(tz="UTC").strftime("%Y-%m-%dT%H:%MZ"),
                fx_through=str(min(p.index[-1] for p in px.values()).date()),
                assets=ASSET_ORDER, horizons=HORIZONS, models=models, candidates=cand,
-               bases=meta_bases, latest=latest, milex=milex, history=history, history_alle=history_alle, forschung=forschung, auswahl=auswahl_info,
+               bases=meta_bases, latest=latest, milex=milex, history=history, history_alle=history_alle, history_top50=history_top50, forschung=forschung, auswahl=auswahl_info,
                priced=priced, validation=validation, realitaet=realitaet, calibration=calibration, cot=cot_view,
                fx_last={a: round(float(px[a].iloc[-1]), 5) for a in ASSET_ORDER})
     basis_stats = {k: dict(da=round(float(np.mean(v["da"])) * 100, 1), pass_=v["pass_"], n=len(v["da"]),
