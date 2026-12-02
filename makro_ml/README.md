@@ -52,6 +52,17 @@ fehlende Einträge → Exit-Code 1, keine Veröffentlichung. `--vorwaerts-start`
 Anzeige im FX-Reiter (Feld „Vorwärtstest“): Einträge, Freitage, Prognosen, Ergebnisse, Status der Prüfsummenkette und je Modell
 die Doppelbedingung mit BY-Korrektur – erst ab 30 abgeschlossenen nicht überlappenden Fenstern, vorher „läuft – noch keine Aussage“.
 
+Ansicht **Andere Modelle** im Umschalter der Reiter FRED und ALFRED (Familie 2, `pipeline.andere_bases`, `andere_main` → `output/data_andere.json`): Konsum, Kredit,
+Immobilien, Geldmenge und Frühindikatoren – US-Konsumkredite (revolvierend = v. a. Kreditkarten, nicht revolvierend),
+reale Konsumausgaben, Sparquote, real verfügbares Einkommen, Baubeginne/-genehmigungen, Geldmenge M2, Hauspreise,
+Kreditkarten-Ausfallquote, OECD-Frühindikator; je Land Einzelhandelsvolumen, Verbrauchervertrauen und Frühindikator
+minus USA (OECD-SDMX). Eigene Vorab-Registrierung (`research/VORAB_REGISTRIERUNG_andere_modelle.md`, Prüfsumme in
+`research/auswahl_andere_eingefroren.json`), dieselbe Prüfregel wie Audit 3, eigene Familie (BY über diese Familie;
+Gegenprüfung über beide Familien nur zur Information). Eingefroren am 02.12.2026: 2.544 Kandidaten, 0 belastbar,
+Zufallskontrolle 0 von 2.304. Anzeige wie „Alle Kandidaten“ (kalibrierte Prognosen, Hinweiskasten „nicht belastbar“). Noch kein Vorwärtstest
+(erst, wenn ein Modell besteht, und nur nach Freigabe). Fällt der Teil aus, bleibt der letzte Stand (status.json „andere“).
+Einmaliges Einfrieren: `python3 auswahl.py --einfrieren-andere`.
+
 Reiter **Unternehmensbewertung (Mikro)**: `firmen.py` (läuft in `pipeline.py` mit; warm ca. 4 Min. (gemessen 3 Min. 48 s, vorher 17 Min. 13 s bei byte-gleichen Ergebnissen), an Tagen mit abgelaufenem SEC-Zwischenspeicher – 6 Tage – oder nach einer Änderung von `CACHE_VERSION` ca. 12–17 s je Firma, also ca. 100–140 Min., begrenzt durch die SEC-Abfragegrenze)
 schreibt `output/firmen_index.json` und `output/firmen/<Buchstabe>.json` für alle S&P-500-Firmen (Liste Wikipedia).
 Jahreszahlen aus den 10-K-Berichten der SEC (XBRL), Kurse Yahoo (monatlich, split-bereinigt). 20 Kennzahlen (Umsatz, Margen,

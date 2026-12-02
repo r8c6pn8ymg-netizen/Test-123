@@ -245,7 +245,7 @@ def _ausgabe(mode):
     return d
 
 
-@pytest.mark.parametrize("mode", ["fred", "alfred"])
+@pytest.mark.parametrize("mode", ["fred", "alfred", "andere"])
 def test_ausgabe_etikett_aus_kalibrierter_wahrscheinlichkeit(mode):
     d = _ausgabe(mode)
     rows = d["models"] + [dict(zip(d["forschung"]["felder"], r)) for r in d["forschung"]["rows"]]
@@ -262,7 +262,7 @@ def test_ausgabe_etikett_aus_kalibrierter_wahrscheinlichkeit(mode):
     assert "p_hh" in d["forschung"]["felder"] and all("p_hh" in m for m in d["models"])     # HH nur als Information
 
 
-@pytest.mark.parametrize("mode", ["fred", "alfred"])
+@pytest.mark.parametrize("mode", ["fred", "alfred", "andere"])
 def test_ausgabe_alle_kandidaten_vollstaendig_und_unveraendert(mode):
     """Ansicht "Alle Kandidaten": jeder echte Kandidat genau einmal (eingefrorene in models, alle uebrigen in forschung),
     Statistik identisch zur Pruefregel, alle uebrigen nicht belastbar, Zusatzangaben in gueltigen Grenzen."""
@@ -277,7 +277,7 @@ def test_ausgabe_alle_kandidaten_vollstaendig_und_unveraendert(mode):
     assert len(keys) == sum(c["n"] for c in d["candidates"].values())           # nichts fehlt, nichts doppelt
     for a in d["assets"]:
         assert sum(r["asset"] == a for r in rows) + sum(m["asset"] == a for m in d["models"]) == d["candidates"][a]["n"]
-    fr = A.lade_eingefroren()
+    fr = A.lade_eingefroren(A.DATEI_EINGEFROREN_ANDERE if mode == "andere" else A.DATEI_EINGEFROREN)
     frozen = {A.schluessel(m) for m in fr["belastbar"]} if fr else set()
     assert not ({A.schluessel(r) for r in rows} & frozen)                       # Forschungsliste = nicht belastbar
     for r in rows:
@@ -293,7 +293,7 @@ def test_ausgabe_alle_kandidaten_vollstaendig_und_unveraendert(mode):
     assert all(v["backtest_alle"] is not None for v in d["validation"].values())
 
 
-@pytest.mark.parametrize("mode", ["fred", "alfred"])
+@pytest.mark.parametrize("mode", ["fred", "alfred", "andere"])
 def test_ausgabe_top50_wie_frueher(mode):
     """Ansicht "Top 50 je Waehrung": hoechstens 50 je Waehrung, nur Kandidaten mit frueherer Stufe A/B, Rang 1..n
     in der frueheren Reihenfolge (A vor B, dann DA absteigend, dann p), und kein uebergangener Kandidat waere besser."""
@@ -318,13 +318,14 @@ def test_ausgabe_top50_wie_frueher(mode):
     assert all(("backtest_top50" in v) for v in d["validation"].values())
 
 
-@pytest.mark.parametrize("mode", ["fred", "alfred"])
+@pytest.mark.parametrize("mode", ["fred", "alfred", "andere"])
 def test_ausgabe_hauptanzeige_nur_eingefrorene_modelle(mode):
     d = _ausgabe(mode)
-    fr = A.lade_eingefroren()
+    fr = A.lade_eingefroren(A.DATEI_EINGEFROREN_ANDERE if mode == "andere" else A.DATEI_EINGEFROREN)
     keys = {A.schluessel(m) for m in fr["belastbar"]} if fr else set()
     assert {A.schluessel(m) for m in d["models"]} <= keys
-    assert d["auswahl"]["registrierung"] == A.REG_COMMIT and d["auswahl"]["korrektur"] == "Benjamini-Yekutieli"
+    reg = fr["registrierung"] if (mode == "andere" and fr) else A.REG_COMMIT
+    assert d["auswahl"]["registrierung"] == reg and d["auswahl"]["korrektur"] == "Benjamini-Yekutieli"
     if fr:
         assert d["auswahl"]["familie_eingefroren"] == fr["familie"]
     for v in d["validation"].values():
@@ -414,3 +415,30 @@ def test_hansen_hodrick_entscheidet_nicht():
     fam2 = [dict(k, hh_p=0.0, hh_t=99.0) for k in fam]                # HH-Werte beliebig verfaelscht
     b = A.auswahl(fam2)
     assert a["belastbar"] == b["belastbar"] and np.allclose(a["p_by"], b["p_by"])
+
+
+# ------------------------------------------------------------------ Familie 2 "Andere Modelle" (Registrierung 02.12.2026)
+def test_andere_registrierung_unveraendert_seit_einfrieren():
+    import hashlib
+    fr = A.lade_eingefroren(A.DATEI_EINGEFROREN_ANDERE)
+    if not fr:
+        pytest.skip("Familie 2 noch nicht eingefroren")
+    sha = hashlib.sha256(A.REG_DATEI_ANDERE.read_bytes()).hexdigest()
+    assert fr["registrierung"] == "sha256:" + sha, "Vorab-Registrierung der anderen Modelle nach dem Einfrieren geändert"
+    assert fr["korrektur"] == "Benjamini-Yekutieli" and math.isclose(fr["q"], A.Q) and fr["test"] == A.TESTNAME
+
+
+def test_andere_nur_registrierte_basen_und_keine_ueberschneidung():
+    import pipeline as P
+    d = _ausgabe("andere")
+    reg = {b[0] for b in P.ANDERE_US} | {"CLI-US", "RETAIL-Diff", "CCI-Diff", "CLI-Diff"}
+    echte = {k for k, v in d["bases"].items() if v["group"] != "Zufall"}
+    assert echte <= reg, echte - reg
+    haupt = _ausgabe("alfred")
+    assert not (echte & set(haupt["bases"])), "Basis doppelt in beiden Familien"
+    text = A.REG_DATEI_ANDERE.read_text(encoding="utf-8")
+    for b in reg:
+        assert f"| {b} |" in text, f"{b} fehlt in der Registrierung"
+    for bid, _, sid, _how, lag, _, alf in P.ANDERE_US:   # Frist und Datenstand wie registriert
+        zeile = next(z for z in text.splitlines() if z.startswith(f"| {bid} |"))
+        assert f"| {lag} |" in zeile and ("ALFRED" in zeile) == alf and sid in zeile

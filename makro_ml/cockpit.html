@@ -2189,7 +2189,16 @@ window.renderMakrodaten = async function () {
     catch (e) { $('#factorView').innerHTML = '<div class="panel err">Die Daten (factors.json) konnten nicht geladen werden. Bitte die Seite neu laden.</div>'; console.error(e); }
     return;
   }
-  try { D = await (await fetch(`data_${MODE}.json`, { cache: 'no-store' })).json(); }
+  // Ansicht: offiziell (Standard) | top50 | alle | andere (Familie 2 "Andere Modelle", eigene Datei data_andere.json)
+  const VIEWS = ['offiziell', 'top50', 'alle', 'andere'];
+  let VIEW = 'offiziell';                       // Standard beim Laden: offizielle, bereinigte Auswahl
+  try { const v = localStorage.getItem('mlc_fxView'); if (VIEWS.includes(v)) VIEW = v; } catch (e) {}
+  { const m = location.search.match(/[?&]ansicht=(\w+)/); if (m && VIEWS.includes(m[1])) VIEW = m[1]; }
+  if (VIEW === 'andere') {
+    try { const r = await fetch('data_andere.json', { cache: 'no-store' }); if (r.ok) D = await r.json(); } catch (e) { D = null; }
+    if (!D) VIEW = 'offiziell';                 // Datei fehlt -> offizielle Ansicht der Hauptfamilie
+  }
+  if (!D) try { D = await (await fetch(`data_${MODE}.json`, { cache: 'no-store' })).json(); }
   catch (e) { $('#app').innerHTML = '<div class="panel err">Die Daten (data.json) konnten nicht geladen werden. Bitte die Seite neu laden.</div>'; return; }
 
   const css = getComputedStyle(document.documentElement);
@@ -2204,20 +2213,19 @@ window.renderMakrodaten = async function () {
   const CAND = FS0.rows.map(r => ({ ...Object.fromEntries(FS0.felder.map((f, i) => [f, r[i]])), tier: 'nb' }))
     .map(c => ({ ...c, vintage: (D.bases[c.basis] || {}).vintage }));
   // Ansicht "top50" (Standard) = je Waehrung die 50 besten Kandidaten nach der frueheren Guete-Regel (wie vor Audit 3)
-  const VIEWS = ['offiziell', 'top50', 'alle'];
-  let VIEW = 'offiziell';                       // Standard beim Laden: offizielle, bereinigte Auswahl
-  try { const v = localStorage.getItem('mlc_fxView'); if (VIEWS.includes(v)) VIEW = v; } catch (e) {}
-  { const m = location.search.match(/[?&]ansicht=(\w+)/); if (m && VIEWS.includes(m[1])) VIEW = m[1]; }
-  const ALLE = VIEW !== 'offiziell';            // Kandidaten werden angezeigt (Top 50 oder alle)
+  const ALLE = VIEW !== 'offiziell';            // Kandidaten werden angezeigt (Top 50, alle oder andere Modelle)
+  const AND = VIEW === 'andere';
   const TOP = VIEW === 'top50';
   // Nur Ansicht "Top 50" wie frueher: Prognose-Etikett aus der Roh-Ausgabe des Modells (>= 52 % Bullish, <= 48 % Bearish),
   // daneben die kalibrierte Wahrscheinlichkeit; das kalibrierte Etikett bleibt als pred_kal erhalten
   const LAB = p => p >= 0.52 ? 'Bullish' : p <= 0.48 ? 'Bearish' : 'Neutral';
   const ROH = m => ({ ...m, pred_kal: m.pred, pred: m.prob_raw == null ? m.pred : LAB(m.prob_raw) });
-  const ALL = VIEW === 'alle' ? OFF.concat(CAND) : TOP ? OFF.concat(CAND.filter(c => c.top50).map(ROH)) : OFF;
+  const ALL = VIEW === 'alle' || AND ? OFF.concat(CAND) : TOP ? OFF.concat(CAND.filter(c => c.top50).map(ROH)) : OFF;
   // Gelber Hinweiskasten: in "Alle Kandidaten" (nicht belastbar) und in der offiziellen Ansicht, solange sie leer ist;
   // in "Top 50" wie frueher ohne Kasten
-  const NB_BANNER = VIEW === 'alle'
+  const NB_BANNER = AND
+    ? `<div class="warnbox nbBanner"><b>NICHT BELASTBAR – kein Signal.</b> Ansicht „Andere Modelle“ (Konsum, Kredit, Immobilien, Geldmenge, Frühindikatoren): eigene, vorab registrierte Prüfung mit derselben Regel – kein Modell besteht sie. Die Prognosen sind kalibriert und liegen fast alle zwischen 48 und 52 % – darum meist „neutral“. Die Werte dienen nur der Nachvollziehbarkeit.</div>`
+    : VIEW === 'alle'
     ? `<div class="warnbox nbBanner"><b>NICHT BELASTBAR – kein Signal.</b> Ansicht „Alle Kandidaten“: Kein Modell hat die vorab registrierte Prüfung bestanden. Die Prognosen sind kalibriert und liegen fast alle zwischen 48 und 52 % – darum meist „neutral“. Die Werte dienen nur der Nachvollziehbarkeit; die offizielle Auswahl lautet weiterhin „Kein belastbares Signal“.</div>`
     : VIEW === 'offiziell' && !D.models.length
       ? `<div class="warnbox nbBanner"><b>Kein belastbares Signal – darum keine Daten.</b> Hier zählen nur Modelle, die die vorab registrierte Prüfung bestehen (Binomial- und McNemar-Test auf nicht überlappenden Fenstern, Korrektur Benjamini-Yekutieli q = 0,10, Auswahlzeitraum 2008–2021). Derzeit besteht kein Kandidat. Sobald ein Modell besteht, erscheint es hier automatisch. Zum Ansehen der Modelle oben „Top 50 je Währung“ oder „Alle Kandidaten“ wählen.</div>`
@@ -2281,9 +2289,9 @@ window.renderMakrodaten = async function () {
   {
     const f0 = x => (x ?? 0).toLocaleString('de-DE');
     const gp = AW.gegenpruefung;
-    $('#fxAuswahl').innerHTML = `<div class="ph"><span>Modellauswahl · ${OFF_LEER ? 'Kein belastbares Signal' : f0(OFF.length) + ' belastbare Modelle'}</span><span class="eyebrow">Registrierung ${esc((AW.registrierung || '').slice(0, 7))} · eingefroren ${esc(AW.eingefroren_am || '–')}</span></div>
-      <div class="pb"><div class="note" style="max-width:none">${OFF_LEER ? '<b>Kein belastbares Signal.</b> ' : ''}Von ${f0(AW.familie_eingefroren)} geprüften Kandidaten (ALFRED, Auswahlzeitraum 2008–2021) bestehen <b>${f0(OFF.length)}</b> die vorab registrierte Prüfung: ${esc(AW.test || '')}, Korrektur ${esc(AW.korrektur || '')} q = ${fmt(AW.q ?? 0.1, 2)}. Zum Vergleich BH: ${f0(AW.bh_vergleich_eigen)}. Zufallskontrolle: ${f0(AW.zufall_belastbar)} von ${f0(AW.zufall_familie)} Zufallsmodellen bestehen.${MODE === 'fred' && gp ? ` Gegenprüfung mit FRED-Daten (entscheidet nichts): ${f0(gp.belastbar)} von ${f0(gp.familie)} bestehen, davon ${f0(gp.gemeinsam_mit_eingefroren)} auch in der eingefrorenen Auswahl.` : ''} ${TOP ? `Angezeigt: je Währung die 50 besten Kandidaten nach der früheren Regel (signifikant, dann robust, nach Trefferquote). Prognose wie früher aus der Roh-Ausgabe des Modells, daneben kalibriert.` : ALLE ? `Angezeigt: alle ${f0(CAND.length)} Kandidaten mit kalibrierter Prognose.` : OFF_LEER ? 'Darum zeigen Heatmap, Rangliste, Paar-Rechner und Tabelle in dieser Ansicht keine Richtung.' : ''}</div>
-      <div class="seg" id="viewSeg" role="group" aria-label="Ansicht der Modelle" style="margin-top:10px;flex-wrap:wrap"><button type="button" data-v="offiziell" aria-pressed="${VIEW === 'offiziell'}">Offizielle Auswahl (belastbar)</button><button type="button" data-v="top50" aria-pressed="${TOP}">Top 50 je Währung</button><button type="button" data-v="alle" aria-pressed="${VIEW === 'alle'}">Alle ${f0(CAND.length + OFF.length)} Kandidaten</button></div>
+    $('#fxAuswahl').innerHTML = `<div class="ph"><span>Modellauswahl · ${OFF_LEER ? 'Kein belastbares Signal' : f0(OFF.length) + ' belastbare Modelle'}</span><span class="eyebrow">Registrierung ${esc((AW.registrierung || '').startsWith('sha256:') ? 'SHA ' + AW.registrierung.slice(7, 15) : (AW.registrierung || '').slice(0, 7))} · eingefroren ${esc(AW.eingefroren_am || '–')}</span></div>
+      <div class="pb"><div class="note" style="max-width:none">${OFF_LEER ? '<b>Kein belastbares Signal.</b> ' : ''}Von ${f0(AW.familie_eingefroren)} geprüften Kandidaten (${AND ? 'Andere Modelle: Konsum, Kredit, Immobilien, Geldmenge, Frühindikatoren' : 'ALFRED'}, Auswahlzeitraum 2008–2021) bestehen <b>${f0(OFF.length)}</b> die vorab registrierte Prüfung: ${esc(AW.test || '')}, Korrektur ${esc(AW.korrektur || '')} q = ${fmt(AW.q ?? 0.1, 2)}. Zum Vergleich BH: ${f0(AW.bh_vergleich_eigen)}. Zufallskontrolle: ${f0(AW.zufall_belastbar)} von ${f0(AW.zufall_familie)} Zufallsmodellen bestehen.${AND && AW.gegen_beide ? ` Gegenprüfung (entscheidet nichts): Mit gemeinsamer Korrektur über beide Modellfamilien (${f0(AW.gegen_beide.familie)} Kandidaten) bestehen ${f0(AW.gegen_beide.belastbar)}.` : ''}${MODE === 'fred' && gp ? ` Gegenprüfung mit FRED-Daten (entscheidet nichts): ${f0(gp.belastbar)} von ${f0(gp.familie)} bestehen, davon ${f0(gp.gemeinsam_mit_eingefroren)} auch in der eingefrorenen Auswahl.` : ''} ${TOP ? `Angezeigt: je Währung die 50 besten Kandidaten nach der früheren Regel (signifikant, dann robust, nach Trefferquote). Prognose wie früher aus der Roh-Ausgabe des Modells, daneben kalibriert.` : ALLE ? `Angezeigt: alle ${f0(CAND.length)} Kandidaten mit kalibrierter Prognose.` : OFF_LEER ? 'Darum zeigen Heatmap, Rangliste, Paar-Rechner und Tabelle in dieser Ansicht keine Richtung.' : ''}</div>
+      <div class="seg" id="viewSeg" role="group" aria-label="Ansicht der Modelle" style="margin-top:10px;flex-wrap:wrap"><button type="button" data-v="offiziell" aria-pressed="${VIEW === 'offiziell'}">Offizielle Auswahl (belastbar)</button><button type="button" data-v="top50" aria-pressed="${TOP}">Top 50 je Währung</button><button type="button" data-v="alle" aria-pressed="${VIEW === 'alle'}">Alle ${AND ? (AW.haupt_kandidaten ? f0(AW.haupt_kandidaten) + ' ' : '') : f0(CAND.length + OFF.length) + ' '}Kandidaten</button><button type="button" data-v="andere" aria-pressed="${AND}">Andere Modelle${AND ? ' (' + f0(CAND.length + OFF.length) + ')' : ''}</button></div>
       ${NB_BANNER ? '<div style="margin-top:10px">' + NB_BANNER + '</div>' : ''}</div>`;
     document.querySelectorAll('#viewSeg button').forEach(b => b.addEventListener('click', () => {
       if (b.dataset.v === VIEW) return;
@@ -2293,6 +2301,9 @@ window.renderMakrodaten = async function () {
   // Vorwärtstest (Vorab-Registrierung Abschnitt 8): Append-only-Protokoll, Aussage erst ab 30 abgeschlossenen Fenstern
   {
     let VW = null;
+    if (AND) {
+      $('#fxVorwaerts').innerHTML = `<div class="ph"><span>Vorwärtstest · Andere Modelle</span></div><div class="pb"><div class="note" style="max-width:none">Für diese Modellfamilie läuft noch kein Vorwärtstest. Laut Vorab-Registrierung wird er erst eingerichtet, wenn mindestens ein Modell die Prüfung besteht – und nur nach Freigabe. Der Vorwärtstest der Währungsmodelle (Reiter FRED/ALFRED) ist davon unberührt.</div></div>`;
+    } else {
     try { const r = await fetch('vorwaerts_auswertung.json', { cache: 'no-store' }); if (r.ok) VW = await r.json(); } catch (e) { VW = null; }
     const LAEUFT = 'läuft – noch keine Aussage';
     let h = `<div class="ph"><span>Vorwärtstest · eingefrorene Auswahl ab ${esc((VW && VW.start) || '–')}</span><span class="eyebrow">Append-only-Protokoll mit Prüfsummenkette</span></div><div class="pb">`;
@@ -2322,6 +2333,7 @@ window.renderMakrodaten = async function () {
       h += `<div class="note" style="max-width:none">Jeden Freitag wird je Modell der eingefrorenen Auswahl die Prognose festgehalten; das Ergebnis folgt als eigener späterer Eintrag, sobald Prognosetag + Horizont erreicht ist. Bestehende Einträge werden nie verändert, jeder enthält die Prüfsumme des vorherigen. Ausgewertet wird mit derselben Doppelbedingung (${esc(VW.test || '')}) auf nicht überlappenden Fenstern, Korrektur Benjamini-Yekutieli q = 0,10 innerhalb der eingefrorenen Liste – angezeigt erst ab <b>${mf} abgeschlossenen Fenstern</b>, vorher „${LAEUFT}“.</div>`;
     }
     $('#fxVorwaerts').innerHTML = h + '</div>';
+    }
   }
   $('#stamp').innerHTML = `${window.freshPill(D.generated)}<span class="pill">FX-Kurse bis ${esc(D.fx_through)}</span><span class="pill">${OFF.length} belastbare Modelle</span>${ALLE ? `<span class="pill">${(ALL.length - OFF.length).toLocaleString('de-DE')} Modelle angezeigt (${TOP ? 'Top 50 je Währung' : 'alle Kandidaten'})</span>` : ''}`;
 
@@ -2487,7 +2499,7 @@ window.renderMakrodaten = async function () {
     $('#tblBanner').innerHTML = NB_BANNER;
     const pf = v => v == null ? '–' : fmt(v, 4), pcf = v => v == null ? '–' : fmt(v) + '%';
     $('#tbl tbody').innerHTML = rows.length ? rows.slice(0, 500).map(m => `<tr${m.tier === 'belastbar' ? '' : ' class="nb"'}>
-      <td class="b">${esc(m.basis)}<small>${esc(M_LABEL(m.basis))}${MODE === 'alfred' && m.vintage !== 'echtzeit' ? ' · aktueller Datenstand' : ''}</small></td><td>${swatch(m.asset)} ${m.asset}</td><td>${m.h}d</td>
+      <td class="b">${esc(m.basis)}<small>${esc(M_LABEL(m.basis))}${(MODE === 'alfred' || AND) && m.vintage !== 'echtzeit' ? ' · aktueller Datenstand' : ''}</small></td><td>${swatch(m.asset)} ${m.asset}</td><td>${m.h}d</td>
       <td><b>${pcf(m.da_sel)}</b><small class="dim"> n=${m.n_sel}</small></td><td class="dim">${pcf(m.naive_sel)}</td>
       <td class="dim">${pf(m.p_a)}</td><td class="dim">${pf(m.p_b)}</td><td>${pf(m.p_sel)}</td>
       <td><span class="tier ${m.tier === 'belastbar' ? 'A' : 'B'}" title="Benjamini-Yekutieli über alle Kandidaten">${fmt(m.p_by, 3)}</span></td>
@@ -2753,7 +2765,7 @@ window.renderMakrodaten = async function () {
     const a = $('#fsAsset').value, rows = FSR.filter(r => a === 'ALL' || r.asset === a).slice(0, 300);
     $('#fsCount').textContent = `${FSR.length.toLocaleString('de-DE')} Kandidaten`;
     $('#fsInfo').textContent = `${rows.length} von ${FSR.filter(r => a === 'ALL' || r.asset === a).length} angezeigt (kleinste p zuerst)`;
-    $('#fsTbl tbody').innerHTML = rows.map(r => `<tr><td class="b">${esc(r.basis)}${MODE === 'alfred' && ((D.bases[r.basis] || {}).vintage !== 'echtzeit') ? '<small>aktueller Datenstand</small>' : ''}</td><td>${r.asset}</td><td>${r.h}d</td><td>${r.da_sel == null ? '–' : fmt(r.da_sel) + '%'}</td><td class="dim">${r.naive_sel == null ? '–' : fmt(r.naive_sel) + '%'}</td><td>${fmt(r.p_sel, 4)}</td><td class="dim">${fmt(r.p_by, 3)}</td><td class="dim">${r.p_hh == null ? '–' : fmt(r.p_hh, 4)}</td><td class="dim">${r.dir_raw}</td><td class="dim">nicht belastbar – Prüfung nicht bestanden</td></tr>`).join('');
+    $('#fsTbl tbody').innerHTML = rows.map(r => `<tr><td class="b">${esc(r.basis)}${(MODE === 'alfred' || AND) && ((D.bases[r.basis] || {}).vintage !== 'echtzeit') ? '<small>aktueller Datenstand</small>' : ''}</td><td>${r.asset}</td><td>${r.h}d</td><td>${r.da_sel == null ? '–' : fmt(r.da_sel) + '%'}</td><td class="dim">${r.naive_sel == null ? '–' : fmt(r.naive_sel) + '%'}</td><td>${fmt(r.p_sel, 4)}</td><td class="dim">${fmt(r.p_by, 3)}</td><td class="dim">${r.p_hh == null ? '–' : fmt(r.p_hh, 4)}</td><td class="dim">${r.dir_raw}</td><td class="dim">nicht belastbar – Prüfung nicht bestanden</td></tr>`).join('');
   }
   $('#fsAsset').addEventListener('input', drawFS);
 

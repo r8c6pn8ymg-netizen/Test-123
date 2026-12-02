@@ -500,6 +500,86 @@ def realtime_features(sid: str, how: str, today: pd.Timestamp, refresh: bool) ->
     return pd.DataFrame.from_dict(rows, orient="index", columns=["lvl", "d3", "d12"]).sort_index()
 
 
+# --------------------------------------------- Familie 2 "Andere Modelle" (Vorab-Registrierung 02.12.2026)
+# Liste und Fristen exakt wie in research/VORAB_REGISTRIERUNG_andere_modelle.md - nichts nachtraeglich aendern.
+ANDERE_US = [  # (ID, Beschreibung, FRED-Reihe, Transformation, Frist, Gruppe, ALFRED)
+    ("REVOLSL", "US revolvierende Konsumkredite (v. a. Kreditkarten) YoY", "REVOLSL", "yoy", 70, "Kredit", True),
+    ("NONREVSL", "US nicht revolvierende Konsumkredite (Auto, Ausbildung) YoY", "NONREVSL", "yoy", 70, "Kredit", True),
+    ("PCE-REAL", "US reale Konsumausgaben YoY", "DPCERA3M086SBEA", "yoy", 62, "Konsum", False),
+    ("PSAVERT", "US Sparquote der Haushalte", "PSAVERT", "level", 62, "Konsum", True),
+    ("DSPIC96", "US real verfügbares Einkommen YoY", "DSPIC96", "yoy", 62, "Konsum", True),
+    ("HOUST", "US Baubeginne YoY", "HOUST", "yoy", 50, "Immobilien", True),
+    ("PERMIT", "US Baugenehmigungen YoY", "PERMIT", "yoy", 50, "Immobilien", True),
+    ("M2SL", "US Geldmenge M2 YoY", "M2SL", "yoy", 55, "Geldmenge", True),
+    ("HPI-US", "US Hauspreise (Case-Shiller national) YoY", "CSUSHPINSA", "yoy", 95, "Immobilien", False),
+    ("CC-DELINQ", "US Zahlungsausfälle Kreditkarten (Quote)", "DRCCLACBS", "level_q", 150, "Kredit", False),
+]
+OECD_CC = {"DXY": "USA", "EUR": "EA20", "JPY": "JPN", "GBP": "GBR", "CHF": "CHE", "CAD": "CAN", "AUD": "AUS",
+           "NZD": "NZL"}
+OECD_CLI = "OECD.SDD.STES,DSD_STES@DF_CLI,4.1"
+OECD_IND = "OECD.SDD.STES,DSD_STES@DF_INDSERV,4.3"
+
+
+def andere_bases(today: pd.Timestamp, refresh: bool) -> dict[str, list[Basis]]:
+    """Basen der Familie 2. US-Reihen fuer alle Waehrungen (ALFRED-Echtzeit, wo vorhanden), Laenderreihen als Differenz
+    Land minus USA (OECD, aktueller Datenstand). Fehlende oder veraltete Reihen entfallen wie in der Hauptfamilie."""
+    us: list[Basis] = []
+    for bid, lab, sid, how, lag, grp, alf in ANDERE_US:
+        try:
+            s = ds.fred(sid, refresh)
+            x = (quarterly_to_monthly(s) if how == "level_q" else yoy(monthly(s)) if how == "yoy" else monthly(s))
+            b = Basis(bid, lab, x.dropna(), lag, grp)
+            if alf:
+                b.rt = realtime_features(sid, how, today, refresh)
+                b.label += " [ALFRED Echtzeit]"
+            us.append(b)
+        except Exception as e:
+            print(f"  ! Andere Modelle {bid}: {str(e)[:80]}", file=sys.stderr)
+    areas = "+".join(sorted(set(OECD_CC.values()) | {"DEU"}))
+    tab: dict[str, pd.DataFrame] = {}
+    for key, q in (("CCI", f"{areas}.M.CCICP...AA...H"), ("CLI", f"{areas}.M.LI...AA...H")):
+        try:
+            tab[key] = ds.oecd(OECD_CLI, q, refresh)
+        except Exception as e:
+            print(f"  ! Andere Modelle OECD {key}: {str(e)[:80]}", file=sys.stderr)
+    for key, q in (("RTM", f"{areas}.M.TOVM.IX.G47.Y.._Z.."), ("RTQ", "NZL+AUS.Q.TOVM.IX.G47.Y.._Z..")):
+        try:
+            tab[key] = ds.oecd(OECD_IND, q, refresh)
+        except Exception as e:
+            print(f"  ! Andere Modelle OECD {key}: {str(e)[:80]}", file=sys.stderr)
+    cli_us = tab["CLI"].get("USA") if "CLI" in tab else None
+    if cli_us is not None and cli_us.notna().sum() > 24:
+        us.append(Basis("CLI-US", "OECD-Frühindikator USA", cli_us.dropna(), 45, "Frühindikator"))
+
+    def col(key, area):
+        t = tab.get(key)
+        return t[area].dropna() if t is not None and area in t.columns and t[area].notna().sum() > 24 else None
+
+    out: dict[str, list[Basis]] = {"DXY": list(us)}
+    for a in ASSET_ORDER[1:]:
+        cc, extra = OECD_CC[a], []
+        r_us = col("RTM", "USA")
+        if cc in ("AUS", "NZL"):
+            r = col("RTQ", cc)
+            if r is not None and r_us is not None:
+                extra.append(Basis("RETAIL-Diff", "Einzelhandelsvolumen YoY minus USA (OECD, vierteljährlich)",
+                                   (yoy(quarterly_to_monthly(r), 12) - yoy(monthly(r_us))).dropna(), 140, "Konsum"))
+        else:
+            r = col("RTM", cc)
+            if r is not None and r_us is not None:
+                extra.append(Basis("RETAIL-Diff", "Einzelhandelsvolumen YoY minus USA (OECD)",
+                                   (yoy(monthly(r)) - yoy(monthly(r_us))).dropna(), 75, "Konsum"))
+        c, c_us = col("CCI", cc), col("CCI", "USA")
+        if c is not None and c_us is not None:
+            extra.append(Basis("CCI-Diff", "Verbrauchervertrauen minus USA (OECD)", (c - c_us).dropna(), 45, "Konsum"))
+        li = col("CLI", "DEU" if a == "EUR" else cc)
+        if li is not None and cli_us is not None:
+            extra.append(Basis("CLI-Diff", "OECD-Frühindikator minus USA" + (" (Euro: Deutschland)" if a == "EUR" else ""),
+                               (li - cli_us).dropna(), 45, "Frühindikator"))
+        out[a] = list(us) + extra
+    return out
+
+
 def run_soft(part: str, key: str, index_file: str, run, stale: dict, failed: list, out: Path | None = None) -> None:
     """Teil ausfuehren, der an Yahoo/SEC haengt. Schlaegt er fehl (Ausnahme oder Rueckgabe ungleich 0), bleibt der letzte
     Stand stehen und wird in stale vermerkt (Seite zeigt "alt vom ..."); nur ohne alten Stand zaehlt es als Fehler."""
@@ -598,6 +678,8 @@ def main(refresh: bool = True):
     import kurse
     run_soft("Unternehmen", "firmen", "firmen_index.json", lambda: firmen.main(refresh), stale, failed)
     run_soft("Kurscharts", "kurse", "kurse_index.json", kurse.main, stale, failed)
+    run_soft("Andere Modelle", "andere", "data_andere.json", lambda: andere_main(refresh, today, outs["alfred"]),
+             stale, failed)
     try:
         import makro_daten as _md
         for cid in _md.STALE:
@@ -618,9 +700,31 @@ def main(refresh: bool = True):
     return failed
 
 
+def andere_main(refresh: bool, today: pd.Timestamp, haupt: dict) -> bool:
+    """Familie 2 "Andere Modelle": rechnen und data_andere.json schreiben. Ohne eingefrorene Auswahl bleibt die offizielle
+    Ansicht leer (wie in der Hauptfamilie). Rueckgabe True = Fehler (fuer run_soft)."""
+    import auswahl as A
+    print("===== Andere Modelle =====")
+    out, _ = run_mode("andere", refresh, today)
+    # Gegenpruefung (entscheidet nichts): BY ueber beide Familien gemeinsam, aus den gespeicherten p-Werten
+    ps = []
+    for d in (haupt, out):
+        f = d["forschung"]
+        i = f["felder"].index("p_sel")
+        ps += [r[i] for r in f["rows"]] + [m["p_sel"] for m in d["models"]]
+    rej, _ = A.by(np.array(ps, dtype=float))
+    out["auswahl"]["gegen_beide"] = dict(familie=len(ps), belastbar=int(rej.sum()))
+    out["auswahl"]["haupt_kandidaten"] = len(haupt["forschung"]["rows"]) + len(haupt["models"])
+    out["mode"] = "andere"
+    out["comparison"] = []
+    (OUT / "data_andere.json").write_text(ds.to_json(out))
+    return False
+
+
 def run_mode(mode: str, refresh: bool, today: pd.Timestamp, familie_zurueck: bool = False):
     import auswahl as A
-    frozen = A.lade_eingefroren()
+    ANDERE = mode == "andere"   # Familie 2 "Andere Modelle" (Vorab-Registrierung 02.12.2026), eigene eingefrorene Auswahl
+    frozen = A.lade_eingefroren(A.DATEI_EINGEFROREN_ANDERE if ANDERE else A.DATEI_EINGEFROREN)
     frozen_keys = {A.schluessel(m) for m in frozen["belastbar"]} if frozen else set()
     print("Lade Daten ...")
     px = load_fx(refresh)
@@ -635,20 +739,24 @@ def run_mode(mode: str, refresh: bool, today: pd.Timestamp, familie_zurueck: boo
                 b.rt = realtime_features(sid, how, today, refresh)
                 b.label += " [ALFRED Echtzeit]"
 
-    bases_by_asset: dict[str, list[Basis]] = {"DXY": list(ub)}
-    if "MIL" in us_cc:
-        bases_by_asset["DXY"].append(Basis("MILEX-US", "US Militärausgaben % BIP (SIPRI)",
-                                           us_cc["MIL"][0], 485, "Geopolitik"))
-    for code, (cb, co, sn, _, _) in ASSETS.items():
-        cc = country_series(cb, co, sn, sipri, refresh)
-        bases_by_asset[code] = list(ub) + diff_bases(cc, us_cc)
-    pr = pricing(refresh)
-    bis_cc = {"DXY": "US", **{k: v[0] for k, v in ASSETS.items()}}
-    for a in ASSET_ORDER:
-        bases_by_asset[a] += pro_bases(a, px[a], bis_cc[a], refresh)
-    bases_by_asset["EUR"].append(Basis(
-        "ECB-PRICED-Diff", "Zinseinpreisung EZB minus Fed (1J-Rendite minus Leitzins, Differenz)",
-        (monthly(pr["EZ1"]) - monthly(pr["US1"])).dropna(), 3, "Zinseinpreisung"))
+    if ANDERE:
+        bases_by_asset = andere_bases(today, refresh)
+        pr = pricing(refresh)
+    else:
+        bases_by_asset: dict[str, list[Basis]] = {"DXY": list(ub)}
+        if "MIL" in us_cc:
+            bases_by_asset["DXY"].append(Basis("MILEX-US", "US Militärausgaben % BIP (SIPRI)",
+                                               us_cc["MIL"][0], 485, "Geopolitik"))
+        for code, (cb, co, sn, _, _) in ASSETS.items():
+            cc = country_series(cb, co, sn, sipri, refresh)
+            bases_by_asset[code] = list(ub) + diff_bases(cc, us_cc)
+        pr = pricing(refresh)
+        bis_cc = {"DXY": "US", **{k: v[0] for k, v in ASSETS.items()}}
+        for a in ASSET_ORDER:
+            bases_by_asset[a] += pro_bases(a, px[a], bis_cc[a], refresh)
+        bases_by_asset["EUR"].append(Basis(
+            "ECB-PRICED-Diff", "Zinseinpreisung EZB minus Fed (1J-Rendite minus Leitzins, Differenz)",
+            (monthly(pr["EZ1"]) - monthly(pr["US1"])).dropna(), 3, "Zinseinpreisung"))
 
     tasks, meta_bases = [], {}
     for asset, bases in bases_by_asset.items():
@@ -922,7 +1030,8 @@ def run_mode(mode: str, refresh: bool, today: pd.Timestamp, familie_zurueck: boo
         gegen = dict(familie=eigen["familie"], belastbar=len(eigen["belastbar"]),
                      gemeinsam_mit_eingefroren=len(eigen_keys & frozen_keys))
     auswahl_info = dict(
-        registrierung=A.REG_COMMIT, test=A.TESTNAME, korrektur="Benjamini-Yekutieli", q=A.Q,
+        registrierung=(frozen or {}).get("registrierung", "") if ANDERE else A.REG_COMMIT,
+        test=A.TESTNAME, korrektur="Benjamini-Yekutieli", q=A.Q, familie_name="andere" if ANDERE else "haupt",
         eingefroren=bool(frozen), eingefroren_am=(frozen or {}).get("eingefroren_am"),
         familie_eingefroren=(frozen or {}).get("familie"), n_belastbar=len(models),
         familie_eigen=eigen["familie"], belastbar_eigen=len(eigen["belastbar"]), bh_vergleich_eigen=eigen["n_bh"],

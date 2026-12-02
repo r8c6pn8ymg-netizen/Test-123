@@ -31,10 +31,10 @@ def note_fallback(path: Path, err: Exception | str) -> None:
     FALLBACKS[path.name] = {"seit": seit, "grund": f"Quelle nicht erreichbar ({type(err).__name__ if isinstance(err, Exception) else err}) – letzter Stand weiterverwendet"}
 
 
-def _download(url: str, tries: int = 4) -> bytes:
+def _download(url: str, tries: int = 4, headers: dict | None = None) -> bytes:
     for i in range(tries):
         try:
-            req = urllib.request.Request(url, headers=UA)
+            req = urllib.request.Request(url, headers=UA if headers is None else headers)
             return urllib.request.urlopen(req, timeout=90).read()
         except Exception:
             if i == tries - 1:
@@ -43,12 +43,12 @@ def _download(url: str, tries: int = 4) -> bytes:
     raise RuntimeError(url)
 
 
-def _cached(name: str, url: str, refresh: bool, max_age_h: float = 20) -> bytes:
+def _cached(name: str, url: str, refresh: bool, max_age_h: float = 20, headers: dict | None = None) -> bytes:
     path = CACHE / name
     if path.exists() and not refresh and time.time() - path.stat().st_mtime < max_age_h * 3600:
         return path.read_bytes()
     try:
-        raw = _download(url)
+        raw = _download(url, headers=headers)
         head = raw[:200].lstrip()
         if len(raw) < 20 or head[:1] in (b"<", b"{", b"["):  # HTML-/JSON-Fehlerseite statt CSV
             raise ValueError(f"Unerwartete Antwort von {url[:60]}")
@@ -103,6 +103,21 @@ def bis(flow: str, key: str, refresh: bool = False) -> pd.Series:
     s = pd.Series(pd.to_numeric(df["OBS_VALUE"], errors="coerce").values,
                   index=pd.to_datetime(df["TIME_PERIOD"]), name=f"{flow}.{key}")
     return s.dropna().sort_index()
+
+
+def oecd(flow: str, key: str, refresh: bool = False) -> pd.DataFrame:
+    """OECD-SDMX-Abfrage (CSV) fuer die Familie "Andere Modelle". Rueckgabe: Spalten je REF_AREA (Monats- bzw.
+    Quartalsbeginn als Index). flow z. B. "OECD.SDD.STES,DSD_STES@DF_CLI,4.1"."""
+    safe = flow.replace(",", "_").replace("@", "_") + "_" + key.replace("+", "-")
+    raw = _cached(f"oecd_{safe}.csv",
+                  f"https://sdmx.oecd.org/public/rest/data/{flow}/{key}?startPeriod=1985-01&format=csvfilewithlabels",
+                  refresh, headers={"User-Agent": "Mozilla/5.0 (makro-ml-cockpit)"})   # OECD lehnt den Python-Standard ab
+    df = pd.read_csv(io.BytesIO(raw))
+    t = df["TIME_PERIOD"].astype(str)
+    df["d"] = pd.PeriodIndex(t.str.replace("-Q", "Q"), freq="Q").start_time if t.str.contains("Q").all() \
+        else pd.to_datetime(t)
+    df["v"] = pd.to_numeric(df["OBS_VALUE"], errors="coerce")
+    return df.pivot_table(index="d", columns="REF_AREA", values="v").sort_index()
 
 
 def bis_daily_recent(flow: str, key: str, days: int = 400, refresh: bool = True) -> pd.Series:

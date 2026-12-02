@@ -8,7 +8,9 @@ const ROOT = __dirname + path.sep;
 (async () => {
   const b = await chromium.launch();
   let bad = 0;
-  for (const tab0 of ['alfred', 'fred', 'alfred-top50', 'fred-top50', 'alfred-alle', 'fred-alle', 'faktoren', 'termine', 'statistik', 'makrodaten', 'firmen']) {
+  const ANDERE_DA = fs.existsSync(ROOT + 'output/data_andere.json');   // Reiter "Andere Modelle" (Familie 2)
+  for (const tab0 of ['alfred', 'fred', 'alfred-top50', 'fred-top50', 'alfred-alle', 'fred-alle',
+    ...(ANDERE_DA ? ['alfred-andere', 'fred-andere'] : []), 'faktoren', 'termine', 'statistik', 'makrodaten', 'firmen']) {
     // FX: ohne Zusatz = offizielle Auswahl (Standard beim Laden), -top50 = Top 50 je Waehrung (fruehere Regel), -alle = alle Kandidaten
     const tab = tab0.split('-')[0], VIEW = tab0.split('-')[1] || 'offiziell', ALLE = VIEW !== 'offiziell', FX = tab === 'alfred' || tab === 'fred';
     for (const [name, vp] of [['Desktop', { width: 1300, height: 900 }], ['Handy', { width: 390, height: 900 }]]) {
@@ -24,8 +26,8 @@ const ROOT = __dirname + path.sep;
       await p.goto('http://cockpit.test/index.html' + (FX && VIEW !== 'offiziell' ? '?ansicht=' + VIEW : '') + '#' + tab);  // offiziell = ohne Parameter (Standard)
       await p.waitForTimeout(tab === 'statistik' ? 4000 : tab === 'firmen' ? 2500 : 1500);
       const w = await p.evaluate(() => document.documentElement.scrollWidth);
-      if (ALLE) {  // Ansichten "Top 50 je Waehrung" und "Alle Kandidaten": normale Anzeige, Status je Zeile "nicht belastbar"
-        const d = JSON.parse(fs.readFileSync(ROOT + `output/data_${tab}.json`, 'utf8'));
+      if (ALLE) {  // Ansichten "Top 50 je Waehrung", "Alle Kandidaten", "Andere Modelle" (Familie 2, data_andere.json)
+        const d = JSON.parse(fs.readFileSync(ROOT + `output/data_${VIEW === 'andere' ? 'andere' : tab}.json`, 'utf8'));
         const F = d.forschung, ti = F.felder.indexOf('top50');
         if (VIEW === 'top50') F.rows = F.rows.filter(r => r[ti] != null);
         const nAll = F.rows.length + d.models.length;
@@ -36,7 +38,7 @@ const ROOT = __dirname + path.sep;
         if (!nb.includes(`${d.models.length} belastbare Modelle`)) errs.push(`${tab0}: Zahl der belastbaren Modelle im Kopf falsch`);
         // gelber Hinweiskasten: in "Alle Kandidaten" Pflicht, in "Top 50" (wie frueher) nicht
         for (const [k, t] of [['Heatmap', hm], ['Rangliste', lb]]) {
-          if (VIEW === 'alle' && !t.includes('NICHT BELASTBAR')) errs.push(`${tab0}: ${k} ohne Hinweiskasten`);
+          if ((VIEW === 'alle' || VIEW === 'andere') && !t.includes('NICHT BELASTBAR')) errs.push(`${tab0}: ${k} ohne Hinweiskasten`);
           if (VIEW === 'top50' && (t.includes('NICHT BELASTBAR') || t.includes('Kein belastbares Signal'))) errs.push(`${tab0}: ${k} mit Hinweiskasten`);
         }
         if (!/\d+ (Mod\.|neutral)/.test(hm)) errs.push(`${tab0}: Heatmap leer`);
@@ -59,7 +61,7 @@ const ROOT = __dirname + path.sep;
           if (rows !== Math.min(soll, 500)) errs.push(`${tab0}: ${a} ${rows} Zeilen statt ${Math.min(soll, 500)}`);
           const nbSoll = Math.min(soll, 500) - d.models.filter(m => m.asset === a).length;
           if (nbRows < nbSoll) errs.push(`${tab0}: ${a} nur ${nbRows} von ${nbSoll} Zeilen als "nicht belastbar" gekennzeichnet`);
-          if ((VIEW === 'alle') !== banner.includes('NICHT BELASTBAR')) errs.push(`${tab0}: ${a} Hinweiskasten der Tabelle falsch`);
+          if ((VIEW === 'alle' || VIEW === 'andere') !== banner.includes('NICHT BELASTBAR')) errs.push(`${tab0}: ${a} Hinweiskasten der Tabelle falsch`);
         }
         if (sum !== nAll) errs.push(`${tab0}: Summe ${sum} statt ${nAll}`);
         // Stichprobe je Waehrung: Kandidat mit kleinstem p, seine Werte muessen unveraendert in der Tabelle stehen

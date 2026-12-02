@@ -34,6 +34,9 @@ Q = 0.10
 ALPHA = 0.05
 TESTNAME = "Binomial- und McNemar-Test auf nicht überlappenden Fenstern – empirisch geprüft, nicht exakt"
 DATEI_EINGEFROREN = HERE / "research" / "auswahl_eingefroren.json"
+# Familie 2 "Andere Modelle": eigene Registrierung (Pruefsumme statt Commit) und eigene eingefrorene Auswahl
+REG_DATEI_ANDERE = HERE / "research" / "VORAB_REGISTRIERUNG_andere_modelle.md"
+DATEI_EINGEFROREN_ANDERE = HERE / "research" / "auswahl_andere_eingefroren.json"
 
 
 # ------------------------------------------------------------------ Einzeltests
@@ -289,7 +292,32 @@ def vorwaerts_auswertung(log: list[dict]) -> dict:
                 letzter_hash=log[-1]["hash"] if log else None, letzte=letzte)
 
 
+def einfrieren_andere(cache: bool) -> int:
+    """Einmalig: belastbare Modelle der Familie 2 einfrieren (Regel identisch, eigene Familie)."""
+    import hashlib
+    if DATEI_EINGEFROREN_ANDERE.exists():
+        print(f"Bereits eingefroren ({DATEI_EINGEFROREN_ANDERE}) – es wird nie neu ausgewählt.")
+        return 1
+    import pipeline as P
+    from datetime import datetime, timezone
+    heute = pd.Timestamp(datetime.now(timezone.utc).date())
+    _, _, fam = P.run_mode("andere", not cache, heute, familie_zurueck=True)
+    a, z = auswahl(fam["real"]), auswahl(fam["zufall"])
+    sha = hashlib.sha256(REG_DATEI_ANDERE.read_bytes()).hexdigest()
+    inhalt = dict(registrierung="sha256:" + sha, registrierung_datei="makro_ml/research/" + REG_DATEI_ANDERE.name,
+                  eingefroren_am=str(heute.date()), variante="andere", test=TESTNAME, korrektur="Benjamini-Yekutieli",
+                  q=Q, auswahlzeitraum=f"Prognosen ab {AUSWAHL_START}, Ergebnis vor {GRENZE}",
+                  familie=a["familie"], belastbar=a["belastbar"], n_bh_vergleich=a["n_bh"],
+                  zufallskontrolle=dict(familie=z["familie"], belastbar=len(z["belastbar"])))
+    DATEI_EINGEFROREN_ANDERE.write_text(json.dumps(inhalt, ensure_ascii=False, indent=1), encoding="utf-8")
+    print(f"Eingefroren (Andere Modelle): Familie {a['familie']}, belastbar {len(a['belastbar'])} "
+          f"(BH-Vergleich {a['n_bh']}), Zufallskontrolle {len(z['belastbar'])} von {z['familie']}")
+    return 0
+
+
 if __name__ == "__main__":
+    if "--einfrieren-andere" in sys.argv:
+        sys.exit(einfrieren_andere("--cache" in sys.argv))
     if "--einfrieren" not in sys.argv:
         print(__doc__)
         sys.exit(0)
