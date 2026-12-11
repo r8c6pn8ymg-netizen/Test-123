@@ -80,7 +80,7 @@ label.chk.off { opacity: .45; }
 .chartbox { position: relative; }
 .chartbox svg { width: 100%; height: auto; display: block; }
 #statView .chartbox svg { touch-action: pan-y; }
-#mdView .chartbox svg { touch-action: pan-y; }
+#mdView .chartbox svg, #rsView .chartbox svg { touch-action: pan-y; }
 #fiView .chartbox svg { touch-action: pan-y; }
 .fi-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
 @media (max-width: 900px) { .fi-grid { grid-template-columns: minmax(0, 1fr); } }
@@ -101,6 +101,8 @@ label.chk.off { opacity: .45; }
 .fi-stale { margin: 4px 0 12px; padding: 9px 12px; border-radius: 8px; border: 1px solid var(--warn); color: var(--warn); font-size: 13px; }
 .fi-up { color: var(--bull); } .fi-dn { color: var(--bear); }
 .mdc { display: inline-flex; align-items: center; gap: 6px; font: 500 12px var(--sans); padding: 5px 11px; border-radius: 999px; border: 1px solid var(--line-2); background: none; color: var(--fg); cursor: pointer; }
+.md-now { font-size: 13px; line-height: 1.6; margin: 8px 0; overflow-wrap: anywhere; }
+.md-now .dim { color: var(--muted); }
 .md-explain { color: var(--fg-2); font-size: 13px; line-height: 1.55; max-width: 95ch; background: var(--accent-bg); border-left: 3px solid var(--accent); padding: 8px 12px; border-radius: 0 8px 8px 0; }
 .md-explain b { color: var(--fg); }
 .mdc i { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
@@ -278,6 +280,7 @@ textarea { width: 100%; resize: vertical; }
         <button type="button" data-m="termine" aria-pressed="false" title="US-Datentermine und Zinsentscheide der 8 Notenbanken">Termine</button>
         <button type="button" data-m="statistik" aria-pressed="false" title="Rendite-Statistik, Walk-Forward und Strategie-Tester für Aktien, Anleihen, Rohstoffe, Währungen, Krypto">Statistik</button>
         <button type="button" data-m="makrodaten" aria-pressed="false" title="Lange Historie: Inflation, Leitzins, Realzins, 10-jährige Renditen, Arbeitslosenquote je Währungsraum">Makrodaten</button>
+        <button type="button" data-m="rohstoffe" aria-pressed="false" title="Gold und Silber: Realzins, Dollar, Liquidität, Terminmarkt-Positionierung, ETF-Bestände, Minen – wo stehen wir im historischen Vergleich">Rohstoffe</button>
         <button type="button" data-m="firmen" aria-pressed="false" title="Kennzahlen und Bewertung aller S&amp;P-500-Firmen aus den SEC-Jahresberichten">Unternehmensbewertung (Mikro)</button>
       </div>
       <div class="stamp" id="stamp"><span class="pill">Lade Daten …</span></div>
@@ -572,6 +575,19 @@ textarea { width: 100%; resize: vertical; }
     </section>
     <div id="mdRatings"></div>
     <div id="mdCharts" class="view"></div>
+  </div>
+
+  <div id="rsView" class="view" hidden>
+    <section class="panel">
+      <div class="ph"><span>Rohstoffe · Gold und Silber</span><span class="eyebrow">Quellen: Yahoo, FRED, CFTC, SEC</span></div>
+      <div class="pb">
+        <div class="filters"><div class="fld"><label>Metall</label><div class="seg" id="rsMetal"><button type="button" data-v="GOLD">Gold</button><button type="button" data-v="SILVER">Silber</button><button type="button" data-v="beide">Beide</button></div></div>
+          <div class="fld"><label>Rendite-Statistik</label><div class="seg" id="rsStat"><button type="button" data-v="GC_F">Gold</button><button type="button" data-v="SI_F">Silber</button><button type="button" data-v="GLD">GLD</button><button type="button" data-v="SLV">SLV</button></div></div></div>
+        <div class="note">Jede Grafik hat ihre eigene Auswahl (Zeitraum, Skala, teils Wert oder Index). In eine Grafik tippen oder mit der Maus darüberfahren: Fadenkreuz mit Datum und Werten. Unter jeder Grafik steht, wo der neueste Wert im historischen Vergleich liegt („höher als X % aller Werte seit …“). „Rendite-Statistik“ öffnet den Reiter Statistik mit dem gewählten Instrument (Histogramm, Walk-Forward, Strategie-Tester).</div>
+        <div class="warnbox" id="rsHinweis"></div>
+      </div>
+    </section>
+    <div id="rsCharts" class="view"></div>
   </div>
 
   <div id="statView" class="view" hidden>
@@ -1921,26 +1937,33 @@ window.renderFirmen = async function () {
 <script>
 // Reiter "Makrodaten": nur Anzeige der Reihen aus makro_daten.py (makro.json), keine Berechnung ausser Darstellung.
 // Jede Grafik hat ihre eigene Bedienung (Länder, Laufzeit bei Renditen, Zeitraum, Skala).
-window.renderMakrodaten = async function () {
+window.renderMakrodaten = () => window.mdChartsView({ file: 'makro.json', view: '#mdView', box: '#mdCharts', prefix: 'md', store: 'mlc_md4_' });
+// Grafik-Ansicht mit Fadenkreuz (Makrodaten, Rohstoffe): cfg = Datei, Ansicht, Grafik-Container, Kennung, Speicher-Praefix
+window.mdChartsView = async function (cfg) {
   const $ = s => document.querySelector(s);
-  const M = await (await fetch('makro.json', { cache: 'no-store' })).json();
+  const M = await (await fetch(cfg.file, { cache: 'no-store' })).json();
+  const ITEMS = M.items || null;                     // Rohstoffe: Reihen statt Laender
+  if (ITEMS) M.countries = ITEMS;
   const css = getComputedStyle(document.documentElement);
   const C = n => css.getPropertyValue('--' + n).trim();
   const COLOR = { USD: C('c-DXY'), EUR: C('c-EUR'), JPY: C('c-JPY'), GBP: C('c-GBP'), CHF: C('c-CHF'), CAD: C('c-CAD'), AUD: C('c-AUD'), NZD: C('c-NZD'), DEU: '#8a8f98' };
+  for (const it of ITEMS || []) COLOR[it.id] = it.color;
   // Grafiken mit zweiter Auswahl: Laufzeit (Renditen, Zinsdifferenz) bzw. Kurvenabschnitt (Zinskurve)
   const MULTI = { yld: { name: 'Laufzeit', opts: ['2', '5', '10', '30'], def: ['2', '10'], lab: v => v + ' J' },
                   spread: { name: 'Laufzeit', opts: ['2', '5', '10', '30'], def: ['2', '10'], lab: v => v + ' J' },
                   curve: { name: 'Abschnitt', opts: ['10-2', '30-10'], def: ['10-2'], lab: v => v === '10-2' ? '10 J − 2 J' : '30 J − 10 J' } };
   const DASH = { '2': '2 3', '5': '7 3', '10': '', '30': '12 3 2 3', '10-2': '', '30-10': '7 3' };
-  const UNIT = k => (k === 'spread' || k === 'curve') ? ' Pp' : k === 'cape' || (k === 'cmd' && ST.cmd && ST.cmd.mode === 'idx') ? '' : ' %';
+  const UNIT = k => M.charts[k] && M.charts[k].suffix != null ? (M.charts[k].idx && ST[k] && ST[k].mode === 'idx' ? '' : M.charts[k].suffix)
+    : (k === 'spread' || k === 'curve') ? ' Pp' : k === 'cape' || (k === 'cmd' && ST.cmd && ST.cmd.mode === 'idx') ? '' : ' %';
   // Rohstoffe: Auswahl nach Rohstoff statt nach Land
   const CMD = M.commodities || [], CMDM = Object.fromEntries(CMD.map(c => [c.id, c]));
   const esc = v => String(v ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const nf = (v, d = 2) => (v == null || !isFinite(v) ? '–' : Number(v).toLocaleString('de-DE', { minimumFractionDigits: d, maximumFractionDigits: d }));
-  const store = { get(k, d) { try { const v = localStorage.getItem('mlc_md4_' + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
-                  set(k, v) { try { localStorage.setItem('mlc_md4_' + k, JSON.stringify(v)); } catch (e) {} } };
-  const toT = d => Date.UTC(+d.slice(0, 4), +d.slice(5, 7) - 1, 1);
-  const short = id => id === 'DEU' ? 'DE' : id === 'USD' ? 'USA' : id;
+  const store = { get(k, d) { try { const v = localStorage.getItem(cfg.store + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
+                  set(k, v) { try { localStorage.setItem(cfg.store + k, JSON.stringify(v)); } catch (e) {} } };
+  const toT = d => Date.UTC(+d.slice(0, 4), +d.slice(5, 7) - 1, d.length > 7 ? +d.slice(8, 10) : 1);   // Monat oder Tag
+  const DAILY = Object.values(M.charts).some(ch => Object.values(ch.series).some(s => (s.d[0] || '').length > 7));
+  const short = id => ITEMS ? ((ITEMS.find(i => i.id === id) || {}).label || id) : id === 'DEU' ? 'DE' : id === 'USD' ? 'USA' : id;
   const label = id => (M.countries.find(c => c.id === id) || {}).label || id;
   // Euroraum-Renditen: 10 J ist der Durchschnitt aller Euroländer, 2/5/30 J die AAA-Zinskurve -> an der Linie benennen
   const tenLab = (k, cid, t) => k === 'curve' ? MULTI.curve.lab(t)
@@ -1955,12 +1978,12 @@ window.renderMakrodaten = async function () {
   const DEF_SCALE = k => ['infl', 'rate', 'real'].includes(k) ? 'gestaucht' : 'linear';
   for (const k of Object.keys(M.charts)) {
     const defOn = k === 'cmd' ? CMD.filter(c => c.on).map(c => c.id) : ALLC.filter(c => c !== 'DEU');
-    ST[k] = Object.assign({ on: defOn, per: 'max', scale: DEF_SCALE(k), ten: (MULTI[k] || {}).def || [], mode: 'yoy' }, store.get(k, {}));
+    ST[k] = Object.assign({ on: defOn, per: 'max', scale: DEF_SCALE(k), ten: (MULTI[k] || {}).def || [], mode: M.charts[k].mode || 'yoy' }, store.get(k, {}));
     if (!['linear', 'gestaucht'].includes(ST[k].scale)) ST[k].scale = DEF_SCALE(k);  // alte gespeicherte Auswahl ('fokus') ersetzen
   }
 
   const segBtns = (vals, cur, lab) => vals.map(v => `<button type="button" data-v="${v}" aria-pressed="${String(cur.includes ? cur.includes(v) : cur === v)}">${lab(v)}</button>`).join('');
-  $('#mdCharts').innerHTML = Object.entries(M.charts).map(([k, ch]) => {
+  $(cfg.box).innerHTML = Object.entries(M.charts).map(([k, ch]) => {
     const st = ST[k], mu = MULTI[k], isC = k === 'cmd';
     const cids = isC ? CMD.map(c => c.id).filter(id => ch.series[id + '_lvl']) : mu ? [...new Set(Object.keys(ch.series).map(id => id.split('_')[0]))] : Object.keys(ch.series);
     // neuester Wert je Land (bei Laufzeiten: der neueste der Laufzeiten)
@@ -1973,19 +1996,21 @@ window.renderMakrodaten = async function () {
     const tens = mu ? `<div class="fld"><label>${mu.name}</label><div class="seg" data-ctl="ten">${mu.opts.map(t => `<button type="button" data-v="${t}" aria-pressed="${st.ten.includes(t)}"><svg width="22" height="8" aria-hidden="true" style="margin-right:5px;vertical-align:middle"><line x1="0" x2="22" y1="4" y2="4" stroke="currentColor" stroke-width="1.8" ${DASH[t] ? `stroke-dasharray="${DASH[t]}"` : ''}/></svg>${mu.lab(t)}</button>`).join('')}</div></div>` : '';
     return `<section class="panel" data-key="${k}"><div class="ph"><span>${esc(ch.title)}</span><span class="eyebrow">${esc(ch.unit)}</span></div>
       <div class="pb">
-        ${k === 'cape' ? '' : `<div class="filters"><div class="fld"><label>${isC ? 'Rohstoffe' : 'Länder'}</label><div class="seg" data-ctl="on">${chips}</div></div>${tens}</div>`}
+        ${k === 'cape' || (ITEMS && cids.length < 2) ? '' : `<div class="filters"><div class="fld"><label>${isC ? 'Rohstoffe' : ITEMS ? 'Reihen' : 'Länder'}</label><div class="seg" data-ctl="on">${chips}</div></div>${tens}</div>`}
         ${isC ? `<div class="filters"><div class="fld"><label>Darstellung</label><div class="seg" data-ctl="mode">${segBtns(['yoy', 'idx'], st.mode, v => v === 'yoy' ? 'Veränderung ggü. Vorjahr' : 'Index (Beginn Zeitraum = 100)')}</div></div></div>` : ''}
+        ${ch.idx ? `<div class="filters"><div class="fld"><label>Darstellung</label><div class="seg" data-ctl="mode">${segBtns(['lvl', 'idx'], st.mode, v => v === 'lvl' ? 'Wert' : 'Index (Beginn Zeitraum = 100)')}</div></div></div>` : ''}
         <div class="filters">
-          <div class="fld"><label>Zeitraum</label><div class="seg" data-ctl="per">${segBtns(['max', '50', '20', '10', '5'], st.per, v => v === 'max' ? 'Max' : v + ' J')}</div></div>
+          <div class="fld"><label>Zeitraum</label><div class="seg" data-ctl="per">${segBtns(cfg.pers || ['max', '50', '20', '10', '5'], st.per, v => v === 'max' ? 'Max' : v + ' J')}</div></div>
           <div class="fld"><label>Skala</label><div class="seg" data-ctl="scale">${segBtns(['linear', 'gestaucht'], st.scale, v => v === 'linear' ? 'Linear' : 'Gestaucht')}</div></div>
         </div>
-        <div class="chartbox" id="md_${k}" data-md="${k}"></div>
+        <div class="chartbox" id="${cfg.prefix}_${k}" data-md="${k}"></div>
+        ${ch.now ? `<div class="md-now">${Object.entries(ch.now).map(([id, n]) => `<div><span style="color:${COLOR[id] || C('accent')}">&#9679;</span> <b>${esc(short(id))}</b>: ${nf(n.v)}${esc(ch.suffix || '')} <span class="dim">(Stand ${esc(n.d.split('-').reverse().join('.'))})</span>${n.rank == null ? '' : ` – höher als <b>${nf(n.rank, 0)} %</b> aller Werte seit ${esc(n.seit.slice(0, 4))}`} <span class="dim">· Spanne ${nf(n.min)} bis ${nf(n.max)}${esc(ch.suffix || '')}</span></div>`).join('')}</div>` : ''}
         <div class="md-explain"><b>Was heißt das?</b> ${esc(ch.explain)}</div>
         <div class="note">Quelle: ${esc(ch.source)} · Neuester Wert: ${esc(ends)}</div>
       </div></section>`;
   }).join('');
   // Bedienung je Grafik
-  document.querySelectorAll('#mdCharts section[data-key]').forEach(sec => {
+  document.querySelectorAll(`${cfg.box} section[data-key]`).forEach(sec => {
     const k = sec.dataset.key, st = ST[k];
     sec.querySelectorAll('.seg[data-ctl] button').forEach(b => b.addEventListener('click', () => {
       const ctl = b.parentElement.dataset.ctl;
@@ -2026,14 +2051,14 @@ window.renderMakrodaten = async function () {
 
   function draw(key) {
     const ch = M.charts[key], ser = SER[key], st = ST[key], ln = lines(key);
-    const box = $(`#md_${key}`);
+    const box = $(`#${cfg.prefix}_${key}`);
     const W = Math.max(340, Math.min(1100, Math.round(box.clientWidth || 1000))), H = W < 600 ? 360 : 440;
     const empty = msg => { box.innerHTML = `<svg viewBox="0 0 ${W} ${H}"><text x="${W / 2}" y="${H / 2}" text-anchor="middle" fill="${C('muted')}">${msg}</text></svg>`; CH[key] = null; };
     if (!ln.length) return empty(key === 'cmd' ? 'Nichts gewählt (Rohstoff)' : 'Nichts gewählt (Land' + (MULTI[key] ? ' und ' + MULTI[key].name : '') + ')');
     const t1 = Math.max(...ln.map(l => ser[l.id].t[ser[l.id].t.length - 1]));
     const t0 = st.per === 'max' ? Math.min(...ln.map(l => ser[l.id].t[0])) : Date.UTC(new Date(t1).getUTCFullYear() - +st.per, new Date(t1).getUTCMonth(), 1);
     // Werte je Linie (bei Rohstoff-Index: erster Wert im Zeitraum = 100)
-    const isIdx = key === 'cmd' && st.mode === 'idx';
+    const isIdx = (key === 'cmd' || ch.idx) && st.mode === 'idx';
     for (const l of ln) {
       const s = ser[l.id];
       if (!isIdx) { l.vv = s.v; continue; }
@@ -2059,7 +2084,7 @@ window.renderMakrodaten = async function () {
       if (!yt.includes(0)) yt.push(0);
       dec = yt.some(v => Math.abs(v) === 0.5) ? 1 : 0;
     } else { const tk = ticks(lo, hi, 6); yt = tk.out; dec = tk.step < 1 ? 1 : 0; }
-    let g = `<defs><clipPath id="mdclip_${key}"><rect x="${L}" y="${T}" width="${W - L - R}" height="${H - T - B}"/></clipPath></defs>`;
+    let g = `<defs><clipPath id="${cfg.prefix}clip_${key}"><rect x="${L}" y="${T}" width="${W - L - R}" height="${H - T - B}"/></clipPath></defs>`;
     for (const v of yt) { const y = Y(v).toFixed(1); g += `<line x1="${L}" x2="${W - R}" y1="${y}" y2="${y}" stroke="${v === 0 ? C('line-2') : C('line')}" ${v === 0 ? 'stroke-width="1.4"' : ''}/>`
       + `<text x="${L - 6}" y="${+y + 4}" text-anchor="end" fill="${C('muted')}" font-family="var(--mono)" font-size="11">${nf(v, Number.isInteger(v) && sym ? 0 : dec)}${UNIT(key)}</text>`
       + `<text x="${W - R + 6}" y="${+y + 4}" fill="${C('muted')}" font-family="var(--mono)" font-size="11">${nf(v, Number.isInteger(v) && sym ? 0 : dec)}${UNIT(key)}</text>`; }
@@ -2070,7 +2095,7 @@ window.renderMakrodaten = async function () {
       g += `<line x1="${L}" x2="${W - R}" y1="${y.toFixed(1)}" y2="${y.toFixed(1)}" stroke="${C('warn')}" stroke-dasharray="6 4" opacity=".85"/>`
         + `<text x="${L + 6}" y="${(y - 5).toFixed(1)}" fill="${C('warn')}" font-family="var(--mono)" font-size="11">${esc(r.lab)}</text>`;
     }
-    g += `<g clip-path="url(#mdclip_${key})">`;
+    g += `<g clip-path="url(#${cfg.prefix}clip_${key})">`;
     for (const l of ln) {
       const s = ser[l.id]; let d = '', pen = false;
       s.t.forEach((t, i) => { const v = l.vv[i]; if (t < t0 || t > t1 || v == null) { pen = false; return; } d += (pen ? 'L' : 'M') + X(t).toFixed(1) + ' ' + Y(v).toFixed(1); pen = true; });
@@ -2079,7 +2104,7 @@ window.renderMakrodaten = async function () {
     }
     g += `</g><g class="md-x" pointer-events="none"></g>`;
     box.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(ch.title)}: Verlauf je Land">${g}</svg><div class="tip md-tip" hidden></div>`;
-    CH[key] = { t0, t1, X, Y, lo, hi, ln, ser, W, H, key, fa, fb, finv };
+    CH[key] = { t0, t1, X, Y, lo, hi, ln, ser, W, H, key, fa, fb, finv, isIdx };
   }
   function near(ts, t) { if (t < ts[0]) return -1; let a = 0, b = ts.length - 1; while (a < b) { const m = (a + b + 1) >> 1; if (ts[m] <= t) a = m; else b = m - 1; } return a; }
   function hide(box) { if (!box) return; const g = box.querySelector('g.md-x'); if (g) g.innerHTML = ''; const tp = box.querySelector('.md-tip'); if (tp) tp.hidden = true; }
@@ -2090,7 +2115,7 @@ window.renderMakrodaten = async function () {
     const r = svg.getBoundingClientRect(), k = W / r.width, x = (ev.clientX - r.left) * k, yP = (ev.clientY - r.top) * k;
     if (x < L || x > W - R || yP < T - 4 || yP > H - B + 4) { hide(box); return; }
     const t = c.t0 + (x - L) / (W - L - R) * (c.t1 - c.t0);
-    const md = new Date(t), tm = Date.UTC(md.getUTCFullYear(), md.getUTCMonth(), 1);
+    const md = new Date(t), tm = DAILY ? t : Date.UTC(md.getUTCFullYear(), md.getUTCMonth(), 1);
     let rows = '', dots = '';
     for (const l of c.ln) {
       const s = c.ser[l.id], i = near(s.t, tm), vv = l.vv || s.v;
@@ -2100,7 +2125,9 @@ window.renderMakrodaten = async function () {
       // Rohstoffe: zusaetzlich der tatsaechliche Preis (Monatsdurchschnitt) mit Einheit
       const ls = c.key === 'cmd' && l.cid && CMDM[l.cid] && CMDM[l.cid].unit ? c.ser[l.cid + '_lvl'] : null;
       const li = ls ? ls.t.indexOf(s.t[i]) : -1, pv = li >= 0 ? ls.v[li] : null;
-      const px = pv != null ? `<span class="dim" style="font-weight:400"> · ${nf(pv, Math.abs(pv) >= 100 ? 0 : 2)} ${esc(CMDM[l.cid].unit)}</span>` : '';
+      const raw = c.isIdx && M.charts[c.key].suffix != null && i >= 0 ? s.v[i] : null;   // Index-Darstellung: dazu der echte Wert
+      const px = pv != null ? `<span class="dim" style="font-weight:400"> · ${nf(pv, Math.abs(pv) >= 100 ? 0 : 2)} ${esc(CMDM[l.cid].unit)}</span>`
+        : raw != null ? `<span class="dim" style="font-weight:400"> · ${nf(raw)}${esc(M.charts[c.key].suffix)}</span>` : '';
       if (ok && vv[i] != null) rows += `<div class="r"><span><span style="color:${col}">&#9679;</span> ${nm}</span><b>${nf(vv[i])}${UNIT(c.key)}${px}</b></div>`;
       if (ok && vv[i] != null) { const y = Math.max(T, Math.min(H - B, c.Y(vv[i]))); dots += `<circle cx="${c.X(s.t[i]).toFixed(1)}" cy="${y.toFixed(1)}" r="3.2" fill="${col}" stroke="${C('bg')}" stroke-width="1.2"/>`; }
     }
@@ -2112,7 +2139,7 @@ window.renderMakrodaten = async function () {
       + `<rect x="${L - bw0 - 2}" y="${(yy - 9).toFixed(1)}" width="${bw0}" height="18" rx="4" fill="${C('fg')}"/><text x="${L - 6}" y="${(yy + 4).toFixed(1)}" text-anchor="end" fill="${C('bg')}" font-family="var(--mono)" font-size="11" font-weight="600">${lab}</text>`
       + `<rect x="${W - R + 2}" y="${(yy - 9).toFixed(1)}" width="${bw0}" height="18" rx="4" fill="${C('fg')}"/><text x="${W - R + 6}" y="${(yy + 4).toFixed(1)}" fill="${C('bg')}" font-family="var(--mono)" font-size="11" font-weight="600">${lab}</text>` + dots;
     const tip = box.querySelector('.md-tip');
-    tip.innerHTML = `<div class="t">${String(md.getUTCMonth() + 1).padStart(2, '0')}.${md.getUTCFullYear()}</div>` + (rows || '<div class="r"><span>keine Werte</span></div>');
+    tip.innerHTML = `<div class="t">${DAILY ? String(md.getUTCDate()).padStart(2, '0') + '.' : ''}${String(md.getUTCMonth() + 1).padStart(2, '0')}.${md.getUTCFullYear()}</div>` + (rows || '<div class="r"><span>keine Werte</span></div>');
     tip.hidden = false;
     const bw = box.clientWidth;
     if (bw < 600) {  // Handy: Kaestchen unter die Grafik, damit es Linien und Achsenwert nicht verdeckt
@@ -2133,12 +2160,42 @@ window.renderMakrodaten = async function () {
       <div class="md-explain"><b>Was heißt das?</b> Ein Rating ist die Note einer Agentur für die Kreditwürdigkeit eines Staates. S&amp;P: AAA (beste) &gt; AA+ &gt; AA &gt; AA− &gt; A+ … bis BBB− (letzte Stufe „Investment Grade“, darunter spekulativ). Moody's: Aaa &gt; Aa1 &gt; Aa2 &gt; Aa3 &gt; A1 … bis Baa3. Beispiel: USA AA+ bei S&amp;P = eine Stufe unter der Bestnote. Der Ausblick (stabil, positiv, negativ) zeigt die wahrscheinliche Richtung der nächsten Änderung. Bessere Noten bedeuten meist niedrigere Zinsen für den Staat; Herabstufungen können Anleihen und Währung kurzfristig belasten.</div>
       <div class="note">Ratings sind keine frei abrufbare Datenreihe: recherchiert aus Agenturmeldungen in der Wirtschaftspresse, vor Entscheidungen bei S&amp;P bzw. Moody's prüfen. Der Euroraum hat kein eigenes Rating, deshalb stehen Deutschland, Frankreich und Italien hier.</div></div></section>`;
   }
-  $('#mdView').addEventListener('pointermove', hover);
-  $('#mdView').addEventListener('pointerdown', hover);
-  $('#mdView').addEventListener('pointerout', ev => { if (ev.pointerType === 'touch') return; const box = ev.target.closest && ev.target.closest('.chartbox[data-md]'); if (box && !(ev.relatedTarget && box.contains(ev.relatedTarget))) hide(box); });
-  document.addEventListener('pointerdown', ev => { const own = ev.target.closest && ev.target.closest('.chartbox[data-md]'); document.querySelectorAll('#mdView .chartbox[data-md]').forEach(b => { if (b !== own) hide(b); }); });
+  $(cfg.view).addEventListener('pointermove', hover);
+  $(cfg.view).addEventListener('pointerdown', hover);
+  $(cfg.view).addEventListener('pointerout', ev => { if (ev.pointerType === 'touch') return; const box = ev.target.closest && ev.target.closest('.chartbox[data-md]'); if (box && !(ev.relatedTarget && box.contains(ev.relatedTarget))) hide(box); });
+  document.addEventListener('pointerdown', ev => { const own = ev.target.closest && ev.target.closest('.chartbox[data-md]'); document.querySelectorAll(`${cfg.view} .chartbox[data-md]`).forEach(b => { if (b !== own) hide(b); }); });
   let rz = null; window.addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(drawAll, 150); });
   drawAll();
+  return { M, ST, draw, store };
+};
+
+// Reiter "Rohstoffe": Gold und Silber (rohstoffe.json) mit derselben Grafik-Ansicht wie die Makrodaten
+window.renderRohstoffe = async function () {
+  const $ = s => document.querySelector(s);
+  const V = await window.mdChartsView({ file: 'rohstoffe.json', view: '#rsView', box: '#rsCharts', prefix: 'rs', store: 'mlc_rs1_', pers: ['max', '20', '10', '5', '2', '1'] });
+  const { M, ST, draw, store } = V;
+  $('#rsHinweis').innerHTML = `<b>Nur Einordnung, kein Signal.</b> ${String(M.hinweis || '').replace(/^Nur Einordnung, kein Signal: /, '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]))}`
+    + ((M.stale || []).length ? ` <b>Heute nicht erreichbar, letzter Stand gezeigt:</b> ${M.stale.join(', ')}.` : '');
+  // Metall-Auswahl gilt fuer alle Grafiken mit Gold- und Silber-Reihen
+  let met = store.get('metal', 'beide');
+  const apply = save => {
+    $('#rsMetal').querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.v === met)));
+    const sel = met === 'beide' ? M.metals : [met];
+    for (const [k, ch] of Object.entries(M.charts)) {
+      if (!ch.metal) continue;
+      ST[k].on = sel.filter(id => ch.series[id]);
+      document.querySelectorAll(`#rsCharts section[data-key="${k}"] .seg[data-ctl="on"] button`).forEach(b => b.setAttribute('aria-pressed', String(ST[k].on.includes(b.dataset.id))));
+      if (save) store.set(k, ST[k]);
+      draw(k);
+    }
+  };
+  $('#rsMetal').querySelectorAll('button').forEach(b => b.addEventListener('click', () => { met = b.dataset.v; store.set('metal', met); apply(true); }));
+  apply(false);
+  // Sprung in den Reiter Statistik mit vorgewaehltem Instrument
+  $('#rsStat').querySelectorAll('button').forEach(b => b.addEventListener('click', () => {
+    try { const k = 'mlc_st_state', st = JSON.parse(localStorage.getItem(k) || '{}'); st.id = b.dataset.v; localStorage.setItem(k, JSON.stringify(st)); localStorage.setItem('mlc_mode', 'statistik'); } catch (e) {}
+    location.hash = 'statistik'; location.reload();
+  }));
 };
 </script>
 
@@ -2148,12 +2205,12 @@ window.renderMakrodaten = async function () {
   let D;
   let MODE = 'alfred';  // Standard: strengere Echtzeit-Variante
   try { MODE = localStorage.getItem('mlc_mode') || 'alfred'; } catch (e) {}
-  if (['#alfred', '#fred', '#faktoren', '#termine', '#statistik', '#makrodaten', '#firmen'].includes(location.hash)) MODE = location.hash.slice(1);
+  if (['#alfred', '#fred', '#faktoren', '#termine', '#statistik', '#makrodaten', '#rohstoffe', '#firmen'].includes(location.hash)) MODE = location.hash.slice(1);
   document.querySelectorAll('#modeSeg button').forEach(b => {
     b.setAttribute('aria-pressed', b.dataset.m === MODE);
     b.addEventListener('click', () => { if (b.dataset.m === MODE) return; try { localStorage.setItem('mlc_mode', b.dataset.m); } catch (e) {} location.hash = b.dataset.m; location.reload(); });
   });
-  if (['alfred', 'fred', 'faktoren', 'termine', 'makrodaten'].includes(MODE)) window.staleHint();
+  if (['alfred', 'fred', 'faktoren', 'termine', 'makrodaten', 'rohstoffe'].includes(MODE)) window.staleHint();
   if (MODE === 'termine') {
     $('#macroView').hidden = true; $('#termView').hidden = false;
     document.querySelector('.brand .sub').textContent = 'US-Datentermine · Zinsentscheide der 8 Notenbanken';
@@ -2173,6 +2230,13 @@ window.renderMakrodaten = async function () {
     document.querySelector('.brand .sub').textContent = 'Inflation · Leitzins · Realzins · Renditen · Arbeitslosenquote';
     try { await window.renderMakrodaten(); }
     catch (e) { $('#mdView').innerHTML = '<div class="panel err">Die Makrodaten (makro.json) konnten nicht geladen werden. Bitte die Seite neu laden.</div>'; console.error(e); }
+    return;
+  }
+  if (MODE === 'rohstoffe') {
+    $('#macroView').hidden = true; $('#rsView').hidden = false;
+    document.querySelector('.brand .sub').textContent = 'Gold · Silber · Realzins · Dollar · Positionierung · ETF-Bestände';
+    try { await window.renderRohstoffe(); }
+    catch (e) { $('#rsView').innerHTML = '<div class="panel err">Die Rohstoff-Daten (rohstoffe.json) konnten nicht geladen werden. Bitte die Seite neu laden.</div>'; console.error(e); }
     return;
   }
   if (MODE === 'statistik') {

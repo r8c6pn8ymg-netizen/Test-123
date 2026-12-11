@@ -31,6 +31,20 @@ OECD, Finanzministerium Japan, Bank of England, SNB, Bank of Canada, RBA). Jede 
 ihre eigene Auswahl (Länder, Laufzeit, Zeitraum, Skala) und ein Fadenkreuz beim Antippen. Veröffentlicht als `makro.json` → `output/makro.json`. Nur Anzeige, keine Modelle.
 Die Reiter „Makro ML · FRED/ALFRED“ heißen auf der Seite jetzt „Währungsdaten FRED/ALFRED“.
 
+Reiter **Rohstoffe** (Gold und Silber): `rohstoffe.py` (läuft in `pipeline.py` als weicher Teil mit, einzeln ca. 1 Min.)
+schreibt `output/rohstoffe.json` im Grafik-Format der Makrodaten, aber mit Tagesdatum (tägliche Reihen auf den letzten
+Handelstag je Woche verdichtet, mit echtem Datum). 16 Grafiken: Preis (Wert/Index), Gold-Silber-Ratio, Realzins/Inflations-
+erwartung/Nominalzins 10 J, DXY und breiter Dollar, 2-J-Zins minus Leitzins (erwartete Zinsrichtung), M2 und Fed-Bilanz
+(ggü. Vorjahr), CFTC-Disaggregated (Managed Money netto und short, Produzenten + Swap-Händler netto, in % Open Interest),
+ETF-Bestände GLD/SLV in Tonnen und ggü. Vorjahr (Quartalsstände aus den SEC-Berichten der Trusts: Marktwert ÷ Preis am
+oder vor dem Stichtag), Minen ÷ Metall (GDX/GLD, SIL/SLV, Ersatz für Förderkosten), Abstand zum 200-Tage-Schnitt, Abstand
+zum Hoch, Volatilitätsindex (GVZ, VXSLV), Kupfer/Gold. Unter jeder Grafik: neuester Wert und „höher als X % aller Werte
+seit …“. Oben Auswahl Gold/Silber/Beide und Sprung in den Reiter Statistik (GC=F, SI=F, GLD, SLV). Nur Einordnung, kein
+Signal: im Backtest 2006–2026 (nicht überlappende Fenster, BY q = 0,10) sagte kein Indikator die 3/6/12-Monats-Rendite
+verlässlich voraus. Nicht frei abrufbar bzw. in dieser Umgebung nicht freigegeben: tägliche ETF-Bestände
+(spdrgoldshares.com, ishares.com), Zentralbankkäufe (gold.org, IWF), Lagerbestände LBMA/COMEX, Silber-Defizit (Silver
+Institute, nur Jahres-PDF), Förderkosten (AISC). Tests: `tests/test_rohstoffe.py`.
+
 **Modellauswahl (Audit 3, Vorab-Registrierung `research/VORAB_REGISTRIERUNG_modellauswahl.md`, Commit 7e59694):** Ein Modell
 gilt nur als belastbar, wenn es im Auswahlzeitraum (Prognosen ab 04.01.2008, Ergebnis vor 2022) auf nicht überlappenden
 Fenstern (jede ⌈h/7⌉-te Woche, fester Start) sowohl im Binomialtest besser als 50 % als auch im McNemar-Test besser als die

@@ -10,7 +10,7 @@ const ROOT = __dirname + path.sep;
   let bad = 0;
   const ANDERE_DA = fs.existsSync(ROOT + 'output/data_andere.json');   // Reiter "Andere Modelle" (Familie 2)
   for (const tab0 of ['alfred', 'fred', 'alfred-top50', 'fred-top50', 'alfred-alle', 'fred-alle',
-    ...(ANDERE_DA ? ['alfred-andere', 'fred-andere'] : []), 'faktoren', 'termine', 'statistik', 'makrodaten', 'firmen']) {
+    ...(ANDERE_DA ? ['alfred-andere', 'fred-andere'] : []), 'faktoren', 'termine', 'statistik', 'makrodaten', 'rohstoffe', 'firmen']) {
     // FX: ohne Zusatz = offizielle Auswahl (Standard beim Laden), -top50 = Top 50 je Waehrung (fruehere Regel), -alle = alle Kandidaten
     const tab = tab0.split('-')[0], VIEW = tab0.split('-')[1] || 'offiziell', ALLE = VIEW !== 'offiziell', FX = tab === 'alfred' || tab === 'fred';
     for (const [name, vp] of [['Desktop', { width: 1300, height: 900 }], ['Handy', { width: 390, height: 900 }]]) {
@@ -115,6 +115,19 @@ const ROOT = __dirname + path.sep;
       if (tab === 'makrodaten') {  // jede Grafik mit mindestens einer Linie
         const [n, all] = await p.evaluate(() => { const b = [...document.querySelectorAll('#mdCharts .chartbox[data-md]')]; return [b.filter(x => x.querySelector('svg path[d^="M"]')).length, b.length]; });
         if (all < 11 || n < all) errs.push(`Makrodaten: nur ${n} von ${all} Grafiken mit Linien`);
+      }
+      if (tab === 'rohstoffe') {  // jede Grafik mit Linie, je Reihe die Einordnung "hoeher als X %", Metall-Auswahl wirkt
+        const rs = JSON.parse(fs.readFileSync(ROOT + 'output/rohstoffe.json', 'utf8'));
+        const nCh = Object.keys(rs.charts).length;
+        const [n, all, nNow] = await p.evaluate(() => { const b = [...document.querySelectorAll('#rsCharts .chartbox[data-md]')]; return [b.filter(x => x.querySelector('svg path[d^="M"]')).length, b.length, document.querySelectorAll('#rsCharts .md-now > div').length]; });
+        if (all !== nCh || n < all) errs.push(`Rohstoffe: nur ${n} von ${all} Grafiken mit Linien (erwartet ${nCh})`);
+        const nSer = Object.values(rs.charts).reduce((a, c) => a + Object.keys(c.now || {}).length, 0);
+        if (nNow !== nSer) errs.push(`Rohstoffe: Einordnung für ${nNow} von ${nSer} Reihen`);
+        if (!(await p.evaluate(() => document.querySelector('#rsHinweis').textContent)).includes('kein Signal')) errs.push('Rohstoffe: Hinweis "kein Signal" fehlt');
+        await p.click('#rsMetal button[data-v="SILVER"]'); await p.waitForTimeout(300);
+        const goldLines = await p.evaluate(() => { const st = JSON.parse(localStorage.getItem('mlc_rs1_preis') || '{}'); return (st.on || []).includes('GOLD'); });
+        if (goldLines) errs.push('Rohstoffe: Metall-Auswahl "Silber" wirkt nicht');
+        await p.click('#rsMetal button[data-v="beide"]'); await p.waitForTimeout(300);
       }
       if (tab === 'firmen') {  // gewaehlte Firma: mindestens 15 Kennzahl-Grafiken mit Linie
         const [n, all] = await p.evaluate(() => { const b = [...document.querySelectorAll('#fiCharts .chartbox[data-fi]')]; return [b.filter(x => x.querySelector('svg path[d^="M"]') || x.dataset.einzel === '1').length, b.length]; });
