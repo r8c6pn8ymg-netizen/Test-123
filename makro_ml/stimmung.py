@@ -4,10 +4,13 @@ Positionierung von Hedgefonds und Vermoegensverwaltern in S&P-500- und Nasdaq-Fu
 Nur Einordnung, kein Signal: Es wird gezeigt, wo die Werte heute im historischen Vergleich stehen.
 
 Quellen (alle frei, ohne Schluessel):
-  * Wertpapierkredite der Broker an Kunden (Margin-Kredite): US-Notenbank, Finanzierungsrechnung Z.1, ueber FRED
-    (BOGZ1FL663067003Q, Quartal, ab 1945). Die FINRA-Monatsstatistik (www.finra.org) ist in dieser Umgebung gesperrt;
-    Z.1 misst dasselbe (Forderungen der Broker an Kunden), ist aber enger abgegrenzt und deshalb niedriger.
+  * Margin-Kredite: FINRA Margin Statistics (www.finra.org, monatlich ab 01/1997: Sollsalden in Margin-Konten,
+    freie Guthaben in Bar- und Margin-Konten) und zum Vergleich ueber lange Zeit die US-Notenbank, Finanzierungsrechnung
+    Z.1, ueber FRED (BOGZ1FL663067003Q, Quartal, ab 1945; enger abgegrenzt und deshalb niedriger)
   * Nominales BIP: FRED (GDP, Quartal, Jahresrate)
+  * Short Interest aller boersennotierten US-Aktien je Boerse: FINRA-Schnittstelle consolidatedShortInterest (je
+    Stichtag alle Aktien, summiert: NYSE Group = NYSE + NYSE Arca + NYSE American, Nasdaq = Global/Global Select +
+    Capital Market; Stichtage wie bei den Einzelaktien, ab 12/2017)
   * Short Interest: FINRA, je Aktie des S&P 500 (zweimal im Monat ab 12/2017), wie im Reiter Unternehmensbewertung
     (output/firmen/*.json, Feld m.short = leerverkaufte Aktien in % der ausstehenden Aktien)
   * Futures-Positionierung: CFTC Traders in Financial Futures (TFF), Futures only, woechentlich ab 06/2006:
@@ -20,6 +23,8 @@ from __future__ import annotations
 import io
 import json
 import sys
+import time
+import urllib.request
 from pathlib import Path
 
 import pandas as pd
@@ -29,32 +34,51 @@ from rohstoffe import now_info, pack
 
 OUT = Path(__file__).parent / "output"
 TFF = {"ES": "13874A", "NQ": "209742"}
+FINRA_MARGIN_URL = "https://www.finra.org/sites/default/files/2021-03/margin-statistics.xlsx"
+FINRA_SI_URL = "https://api.finra.org/data/group/otcMarket/name/consolidatedShortInterest"
+SI_DIR = ds.CACHE / "finra_gesamt"   # je Stichtag {Marktklasse: Stueck}, einmal geladen
+EXCH = {"NYSEG": ("NYSE", "ARCA", "AMEX"), "NASDAQ": ("NNM", "SC")}
 MIN_FIRMS = 300          # Short Interest: Stichtag nur, wenn mindestens so viele S&P-500-Firmen Werte haben
 
 ITEMS = [  # Reihen-Kennung, Beschriftung, Farbe
-    ("US", "USA", "#7aa2f7"),
+    ("FINRA", "FINRA (monatlich)", "#7aa2f7"),
+    ("Z1", "US-Notenbank Z.1 (Quartal)", "#9aa5ce"),
+    ("NET", "Sollsalden minus freie Guthaben", "#f7768e"),
+    ("NYSEG", "NYSE Group", "#7aa2f7"),
+    ("NASDAQ", "Nasdaq", "#e0af68"),
     ("MED", "Median S&P 500", "#e0af68"),
     ("ES", "S&P 500 (E-Mini)", "#7aa2f7"),
     ("NQ", "Nasdaq-100 (E-Mini)", "#e0af68"),
 ]
 
 CHARTS = {
-    "margin": dict(title="Kredit auf Wertpapiere (Margin-Kredite der Broker)", unit="Mrd. US-$", suffix=" Mrd. $",
-                   explain="Kredite, die Broker ihren Kunden für den Kauf von Wertpapieren geben (Forderungen der "
-                           "Broker an Kunden). Steigt das stark, kaufen Anleger mit geliehenem Geld – fällt der Markt, "
-                           "müssen sie verkaufen (Margin Calls). Hinweis: Die FINRA-Statistik (ca. 1,4 Bio. $) ist "
-                           "hier nicht abrufbar; diese Reihe der US-Notenbank ist enger abgegrenzt und niedriger, "
-                           "läuft aber gleich.",
-                   source="US-Notenbank, Finanzierungsrechnung Z.1 (FRED BOGZ1FL663067003Q), Quartal"),
-    "margin_bip": dict(title="Margin-Kredite im Verhältnis zur Wirtschaftsleistung", unit="% des BIP", suffix=" %",
-                       explain="Margin-Kredite geteilt durch das nominale US-BIP (Jahresrate). Macht die Zahl über "
-                               "Jahrzehnte vergleichbar. Hohe Werte gab es vor 2000, 2007 und 2021.",
-                       source="FRED (BOGZ1FL663067003Q, GDP), Quartal"),
-    "margin_yoy": dict(title="Margin-Kredite: Veränderung zum Vorjahr", unit="% zum Vorjahr", suffix=" %",
-                       explain="Wachstum der Margin-Kredite gegenüber dem Vorjahresquartal. Sehr schnelles Wachstum "
+    "margin": dict(title="Margin Debt: Kredit auf Wertpapiere", unit="Mrd. US-$", suffix=" Mrd. $",
+                   explain="Sollsalden in den Margin-Konten der Kunden laut FINRA: Geld, das Anleger beim Broker "
+                           "geliehen haben, um Wertpapiere zu kaufen. Steigt das stark, wird auf Pump gekauft – fällt "
+                           "der Markt, folgen Margin Calls und Zwangsverkäufe. Zum Vergleich über lange Zeit: die "
+                           "Reihe der US-Notenbank (ab 1945, enger abgegrenzt und deshalb niedriger).",
+                   source="FINRA Margin Statistics (monatlich, ab 1997); US-Notenbank Z.1 über FRED "
+                          "(BOGZ1FL663067003Q, Quartal)"),
+    "margin_bip": dict(title="Margin Debt im Verhältnis zur Wirtschaftsleistung", unit="% des BIP", suffix=" %",
+                       explain="Margin-Kredite geteilt durch das nominale US-BIP (Jahresrate, jeweils letztes "
+                               "veröffentlichtes Quartal). Macht die Zahl über Jahrzehnte vergleichbar. Hohe Werte gab "
+                               "es vor 2000, 2007 und 2021.",
+                       source="FINRA, US-Notenbank Z.1 (FRED BOGZ1FL663067003Q), BIP (FRED GDP)"),
+    "margin_yoy": dict(title="Margin Debt: Veränderung zum Vorjahr", unit="% zum Vorjahr", suffix=" %",
+                       explain="Wachstum der Margin-Kredite gegenüber dem Vorjahresmonat. Sehr schnelles Wachstum "
                                "zeigt Spekulation auf Pump; ein Einbruch zeigt, dass Anleger Kredite abbauen "
-                               "(Zwangsverkäufe).",
-                       source="FRED (BOGZ1FL663067003Q), Quartal"),
+                               "(Zwangsverkäufe). Vor 2000 und 2007 lag es über +60 %.",
+                       source="FINRA Margin Statistics, monatlich"),
+    "margin_net": dict(title="Margin Debt abzüglich freier Guthaben", unit="Mrd. US-$", suffix=" Mrd. $",
+                       explain="Sollsalden minus freie Guthaben in Bar- und Margin-Konten. Wie viel Kredit Anleger "
+                               "netto aufgenommen haben, nachdem man ihr freies Bargeld beim Broker abzieht. Je "
+                               "höher, desto weniger Puffer haben sie bei fallenden Kursen.",
+                       source="FINRA Margin Statistics, monatlich"),
+    "short_exch": dict(title="Short Interest aller US-Aktien je Börse", unit="Mrd. Aktien", suffix=" Mrd.",
+                       explain="Summe aller leerverkauften Aktien je Börse laut FINRA (zweimal im Monat). NYSE Group "
+                               "= NYSE, NYSE Arca, NYSE American; Nasdaq = alle Nasdaq-Marktsegmente. Gezählt werden "
+                               "Stück, nicht Dollar: Mehr ausgegebene Aktien heben die Zahl auch ohne mehr Pessimismus.",
+                       source="FINRA consolidatedShortInterest (api.finra.org), ab 12/2017"),
     "short": dict(title="Leerverkäufe (Short Interest) der S&P-500-Aktien", unit="% der Aktien", suffix=" %",
                   explain="Leerverkaufte Aktien in Prozent der ausstehenden Aktien, je Firma des S&P 500; gezeigt "
                           "wird der Median (die mittlere Firma; robust gegen einzelne Ausreißer). Hoch heißt: viele Anleger wetten auf fallende Kurse "
@@ -101,11 +125,81 @@ def tff_measures(df: pd.DataFrame) -> pd.DataFrame:
                          "am_net": 100 * (df["am_l"] - df["am_s"]) / oi})
 
 
-def margin_measures(margin_mio: pd.Series, gdp_mrd: pd.Series) -> dict[str, pd.Series]:
-    """Margin-Kredite (Mio. $, Quartalsende) -> Mrd. $, % des BIP (gleiches Quartal), Veraenderung zum Vorjahr."""
-    m = margin_mio.dropna() / 1000
-    g = gdp_mrd.dropna().reindex(m.index)
-    return {"margin": m, "margin_bip": (100 * m / g).dropna(), "margin_yoy": (100 * (m / m.shift(4) - 1)).dropna()}
+def gdp_monthly(gdp_mrd: pd.Series, months: pd.DatetimeIndex) -> pd.Series:
+    """BIP je Monat = Wert des Quartals, in dem der Monat liegt; fehlt das Quartal noch, der letzte veroeffentlichte."""
+    g = gdp_mrd.dropna().copy()
+    g.index = g.index.to_period("Q")
+    q = months.to_period("Q")
+    out = pd.Series(g.reindex(q).values, index=months)
+    return out.ffill()
+
+
+def margin_measures(finra: pd.DataFrame, z1_mio: pd.Series, gdp_mrd: pd.Series) -> dict[str, dict[str, pd.Series]]:
+    """FINRA (Mio. $, Monat) und Z.1 (Mio. $, Quartal) -> Mrd. $, % des BIP, Vorjahr, netto abzueglich Guthaben."""
+    out: dict[str, dict[str, pd.Series]] = {"margin": {}, "margin_bip": {}, "margin_yoy": {}, "margin_net": {}}
+    if finra is not None and not finra.empty:
+        d = finra["debit"] / 1000
+        out["margin"]["FINRA"] = d
+        out["margin_bip"]["FINRA"] = (100 * d / gdp_monthly(gdp_mrd, d.index)).dropna()
+        out["margin_yoy"]["FINRA"] = (100 * (d / d.shift(12) - 1)).dropna()
+        net = (finra["debit"] - finra["free_cash"] - finra["free_margin"]) / 1000
+        out["margin_net"]["NET"] = net.dropna()
+    if z1_mio is not None and not z1_mio.empty:
+        z = z1_mio.dropna() / 1000
+        out["margin"]["Z1"] = z
+        g = gdp_mrd.dropna().reindex(z.index)
+        out["margin_bip"]["Z1"] = (100 * z / g).dropna()
+    return out
+
+
+def finra_margin(refresh: bool) -> pd.DataFrame:
+    raw = ds._cached("finra_margin.xlsx", FINRA_MARGIN_URL, refresh)
+    df = pd.read_excel(io.BytesIO(raw))
+    df.columns = ["ym", "debit", "free_cash", "free_margin"]
+    df["ym"] = pd.to_datetime(df["ym"].astype(str) + "-01")
+    df = df.set_index("ym").sort_index().apply(pd.to_numeric, errors="coerce")
+    df = df[~df.index.duplicated(keep="first")]
+    if df["debit"].dropna().empty:
+        raise ValueError("FINRA-Tabelle ohne Sollsalden")
+    return df
+
+
+def exchange_short(dates: list[str], counts: dict[str, dict[str, float]]) -> pd.DataFrame:
+    """Je Stichtag Summen der Marktklassen -> NYSE Group, Nasdaq in Mrd. Aktien."""
+    rows = {}
+    for d in dates:
+        c = counts.get(d)
+        if c:
+            rows[pd.Timestamp(d)] = {k: sum(c.get(m, 0) for m in ms) / 1e9 for k, ms in EXCH.items()}
+    return pd.DataFrame(rows).T.sort_index() if rows else pd.DataFrame(columns=list(EXCH))
+
+
+def finra_totals(date: str, refresh_recent: bool) -> dict[str, float] | None:
+    """Short Interest eines Stichtags, summiert je Marktklasse (zwischengespeichert; die letzten 20 Tage neu laden)."""
+    SI_DIR.mkdir(parents=True, exist_ok=True)
+    path = SI_DIR / f"{date}.json"
+    recent = pd.Timestamp(date) > pd.Timestamp.now() - pd.Timedelta(days=20)
+    if path.exists() and not (refresh_recent and recent and time.time() - path.stat().st_mtime > 12 * 3600):
+        return json.loads(path.read_text())
+    tot: dict[str, float] = {}
+    n = 0
+    for off in range(0, 200_000, 5000):
+        body = json.dumps({"limit": 5000, "offset": off, "fields": ["marketClassCode", "currentShortPositionQuantity"],
+                           "compareFilters": [{"compareType": "EQUAL", "fieldName": "settlementDate",
+                                               "fieldValue": date}]}).encode()
+        req = urllib.request.Request(FINRA_SI_URL, data=body, headers={"Content-Type": "application/json",
+                                                                       "Accept": "application/json"})
+        rows = json.loads(urllib.request.urlopen(req, timeout=90).read() or b"[]")
+        for r in rows:
+            m = r.get("marketClassCode") or "?"
+            tot[m] = tot.get(m, 0) + (r.get("currentShortPositionQuantity") or 0)
+        n += len(rows)
+        if len(rows) < 5000:
+            break
+    if n < 5000:   # Stichtag noch nicht (vollstaendig) veroeffentlicht
+        return None
+    path.write_text(json.dumps(tot))
+    return tot
 
 
 def short_aggregate(firm_series: list[dict], min_firms: int = MIN_FIRMS) -> pd.DataFrame:
@@ -134,18 +228,47 @@ def load(refresh: bool) -> tuple[dict, list]:
     data = {k: {} for k in ORDER}
     missing = []
     try:
-        mm = margin_measures(ds.fred("BOGZ1FL663067003Q", refresh), ds.fred("GDP", refresh))
-        for k, s in mm.items():
-            data[k]["US"] = s
+        fin = finra_margin(refresh)
     except Exception as e:
-        missing.append(f"Margin-Kredite ({str(e)[:60]})")
+        fin = None
+        missing.append(f"FINRA Margin ({str(e)[:60]})")
     try:
-        agg = short_aggregate(firm_short_series())
+        z1 = ds.fred("BOGZ1FL663067003Q", refresh)
+    except Exception as e:
+        z1 = None
+        missing.append(f"Z.1 ({str(e)[:60]})")
+    try:
+        for k, ser in margin_measures(fin, z1, ds.fred("GDP", refresh)).items():
+            data[k].update(ser)
+    except Exception as e:
+        missing.append(f"Margin-Kennzahlen ({str(e)[:60]})")
+    firms = firm_short_series()
+    try:
+        agg = short_aggregate(firms)
         if agg.empty:
             raise ValueError("keine Firmenwerte (output/firmen fehlt?)")
         data["short"] = {"MED": agg["MED"]}
     except Exception as e:
-        missing.append(f"Short Interest ({str(e)[:60]})")
+        missing.append(f"Short Interest S&P 500 ({str(e)[:60]})")
+    try:
+        dates = sorted({d for s in firms for d in s.get("d", [])})
+        counts, errs = {}, 0
+        for d in dates:
+            try:
+                c = finra_totals(d, refresh)
+            except Exception:
+                errs += 1
+                c = None
+            if c:
+                counts[d] = c
+        ex = exchange_short(dates, counts)
+        if ex.empty:
+            raise ValueError("keine Stichtage geladen")
+        data["short_exch"] = {k: ex[k] for k in EXCH}
+        if errs:
+            missing.append(f"Short Interest je Börse: {errs} Stichtage nicht geladen")
+    except Exception as e:
+        missing.append(f"Short Interest je Börse ({str(e)[:60]})")
     for sid, code in TFF.items():
         try:
             tm = tff_measures(tff(code, refresh))
