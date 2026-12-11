@@ -2024,7 +2024,7 @@ window.mdChartsView = async function (cfg) {
           <div class="fld"><label>Skala</label><div class="seg" data-ctl="scale">${segBtns(['linear', 'gestaucht'], st.scale, v => v === 'linear' ? 'Linear' : 'Gestaucht')}</div></div>
         </div>
         <div class="chartbox" id="${cfg.prefix}_${k}" data-md="${k}"></div>
-        ${ch.now ? `<div class="md-now">${Object.entries(ch.now).map(([id, n]) => `<div><span style="color:${COLOR[id] || C('accent')}">&#9679;</span> <b>${esc(short(id))}</b>: ${nf(n.v)}${esc(ch.suffix || '')} <span class="dim">(Stand ${esc(n.d.split('-').reverse().join('.'))})</span>${n.rank == null ? '' : ` – höher als <b>${nf(n.rank, 0)} %</b> aller Werte seit ${esc(n.seit.slice(0, 4))}`} <span class="dim">· Spanne ${nf(n.min)} bis ${nf(n.max)}${esc(ch.suffix || '')}</span></div>`).join('')}</div>` : ''}
+        ${ch.now ? `<div class="md-now">${Object.entries(ch.now).map(([id, n]) => `<div><span style="color:${COLOR[id] || C('accent')}">&#9679;</span> <b>${esc(short(id))}</b>: ${nf(n.v)}${esc(ch.suffix || '')} <span class="dim">(Stand ${esc(n.d.split('-').reverse().join('.'))})</span>${n.rank == null ? '' : ` – höher als <b>${nf(n.rank, 0)} %</b> aller Werte seit ${esc(n.seit.slice(0, 4))}`} <span class="dim">· Spanne ${nf(n.min)} bis ${nf(n.max)}${esc(ch.suffix || '')}</span>${n.extra ? ` <span class="dim">· ${esc(n.extra)}</span>` : ''}</div>`).join('')}</div>` : ''}
         <div class="md-explain"><b>Was heißt das?</b> ${esc(ch.explain)}</div>
         <div class="note">Quelle: ${esc(ch.source)} · Neuester Wert: ${esc(ends)}</div>
       </div></section>`;
@@ -2114,7 +2114,11 @@ window.mdChartsView = async function (cfg) {
     for (const r of (ch.refs || [])) {
       const y = Y(r.v); if (!(y >= T && y <= H - B)) continue;
       g += `<line x1="${L}" x2="${W - R}" y1="${y.toFixed(1)}" y2="${y.toFixed(1)}" stroke="${C('warn')}" stroke-dasharray="6 4" opacity=".85"/>`
-        + `<text x="${L + 6}" y="${(y - 5).toFixed(1)}" fill="${C('warn')}" font-family="var(--mono)" font-size="11">${esc(r.lab)}</text>`;
+        ;
+      // lange Beschriftung (z. B. Allzeithoch Gold und Silber) bei schmalem Chart an " · " umbrechen, Zeilen nach oben
+      const maxc = Math.max(12, Math.floor((W - R - L - 12) / 6.7)), rows = [];
+      for (const part of String(r.lab).split(' · ')) { const lst = rows.length - 1; if (lst >= 0 && rows[lst].length + 3 + part.length <= maxc) rows[lst] += ' · ' + part; else rows.push(part); }
+      rows.forEach((t, i) => { g += `<text x="${L + 6}" y="${(y - 5 - (rows.length - 1 - i) * 13).toFixed(1)}" fill="${C('warn')}" font-family="var(--mono)" font-size="11">${esc(t)}</text>`; });
     }
     g += `<g clip-path="url(#${cfg.prefix}clip_${key})">`;
     for (const l of ln) {

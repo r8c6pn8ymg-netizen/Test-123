@@ -29,6 +29,7 @@ OZ_PER_T = 32150.7466          # Feinunzen je Tonne
 CFTC = {"GOLD": "088691", "SILVER": "084691"}   # COMEX Gold, COMEX Silber
 SEC_CIK = {"GOLD": 1222333, "SILVER": 1330568}  # SPDR Gold Trust (GLD), iShares Silver Trust (SLV)
 STALE: list[str] = []          # Reihen, fuer die heute der gespeicherte Stand genutzt wurde
+ATH: dict = {}                 # Allzeithoch und aktueller Preis je Metall (Beschriftung Drawdown-Chart)
 
 ITEMS = [  # Reihen-Kennung, Beschriftung, Farbe
     ("GOLD", "Gold", "#e5c100"), ("SILVER", "Silber", "#9aa4b1"),
@@ -123,8 +124,9 @@ CHARTS = {
                        source="Berechnet aus Yahoo Finance (GC=F, SI=F), täglich"),
     "drawdown": dict(title="Abstand zum bisherigen Höchststand", unit="% unter dem Hoch", suffix=" %", metal=True,
                      explain="Wie weit der Preis unter seinem bisher höchsten Wert (seit 2000) liegt. 0 % = neues "
-                             "Allzeithoch; mehr als 0 geht nicht, deshalb laufen die Linien bei neuen Hochs oben "
-                             "flach an der 0-Linie entlang. −30 % heißt: 30 % unter dem Hoch.",
+                             "Allzeithoch; mehr als 0 geht nicht: Steigt der Preis über das alte Hoch, ist er selbst das neue Hoch. "
+                             "Deshalb laufen die Linien bei neuen Rekorden flach an der 0-Linie entlang. −30 % heißt: "
+                             "30 % unter dem Hoch. An der 0-Linie stehen Preis und Tag des Allzeithochs.",
                      source="Berechnet aus Yahoo Finance (GC=F, SI=F), Schlusskurse ab 2000"),
     "vola": dict(title="Erwartete Schwankung (Volatilitätsindex)", unit="% p. a.", suffix=" %", metal=True,
                  explain="Aus Optionspreisen abgeleitete erwartete Schwankung für die nächsten 30 Tage (Gold: GVZ, "
@@ -288,6 +290,10 @@ def load(refresh: bool) -> tuple[dict, list]:
         put("preis", sid, lambda p=p: weekly_last(p))
         put("abstand200", sid, lambda p=p: weekly_last(dist_ma(p)))
         put("drawdown", sid, lambda p=p: weekly_last(drawdown(p)))
+        try:
+            ATH[sid] = ath_info(p)
+        except Exception:
+            pass
     if len(px) == 2:
         put("gsr", "GSR", lambda: weekly_last((px["GOLD"] / px["SILVER"]).dropna()))
         put("kupfer_gold", "CUAU", lambda: weekly_last((_yahoo("HG=F") / px["GOLD"] * 1000).dropna()))
@@ -335,8 +341,32 @@ def gsr_refs(s: pd.Series) -> list[dict]:
             {"v": 80, "lab": "80"}]
 
 
+def _de(x: float, dec: int) -> str:
+    return f"{x:,.{dec}f}".replace(",", "X").replace(".", ",").replace("X", ".")
+
+
+def ath_info(px: pd.Series) -> dict:
+    """Allzeithoch (Schlusskurs) und aktueller Preis fuer die Beschriftung der 0-Linie im Drawdown-Chart."""
+    px = px.dropna()
+    return {"hoch": float(px.max()), "hoch_d": px.idxmax().strftime("%Y-%m-%d"),
+            "preis": float(px.iloc[-1]), "preis_d": px.index[-1].strftime("%Y-%m-%d")}
+
+
+def ath_texts(ath: dict) -> tuple[str, dict]:
+    """(Beschriftung der 0-Linie, Zusatz je Reihe unter dem Chart) aus {sid: ath_info}."""
+    dt = lambda d: ".".join(reversed(d.split("-")))  # noqa: E731
+    dec = {"GOLD": 0, "SILVER": 2}
+    name = {"GOLD": "Gold", "SILVER": "Silber"}
+    lab = "0 % = neues Allzeithoch · " + " · ".join(
+        f"{name.get(k, k)} {_de(a['hoch'], dec.get(k, 2))} $ am {dt(a['hoch_d'])}" for k, a in ath.items())
+    extra = {k: f"Allzeithoch {_de(a['hoch'], dec.get(k, 2))} $ am {dt(a['hoch_d'])}, aktuell "
+                f"{_de(a['preis'], dec.get(k, 2))} $ ({dt(a['preis_d'])})" for k, a in ath.items()}
+    return lab, extra
+
+
 def main(refresh: bool = True) -> int:
     STALE.clear()
+    ATH.clear()
     data, missing = load(refresh)
     charts = {}
     for k in ORDER:
@@ -348,6 +378,11 @@ def main(refresh: bool = True) -> int:
         charts[k] = ch
     if "gsr" in charts:
         charts["gsr"]["refs"] = gsr_refs(data["gsr"]["GSR"])
+    if "drawdown" in charts and ATH:
+        lab, extra = ath_texts({k: ATH[k] for k in charts["drawdown"]["series"] if k in ATH})
+        charts["drawdown"]["refs"] = [{"v": 0, "lab": lab}]
+        for k, t in extra.items():
+            charts["drawdown"]["now"][k]["extra"] = t
     out = {"generated": pd.Timestamp.now(tz="UTC").strftime("%Y-%m-%dT%H:%MZ"),
            "items": [{"id": i, "label": lab, "color": col} for i, lab, col in ITEMS],
            "metals": METAL, "charts": charts, "missing": missing, "stale": sorted(set(STALE)),

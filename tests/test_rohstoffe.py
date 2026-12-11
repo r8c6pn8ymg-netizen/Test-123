@@ -100,3 +100,13 @@ def test_main_zu_viele_luecken_meldet_fehler(tmp_path, monkeypatch):
     monkeypatch.setattr(R, "load", lambda refresh: ({k: {} for k in R.ORDER}, ["alles"]))
     monkeypatch.setattr(R, "OUT", tmp_path)
     assert R.main(False) == 1
+
+
+def test_allzeithoch_beschriftung():
+    px = pd.Series([100.0, 120.0, 5318.4, 3734.2], index=pd.to_datetime(["2000-01-03", "2010-05-04", "2026-01-29", "2026-12-11"]))
+    a = R.ath_info(px)
+    assert (a["hoch"], a["hoch_d"], a["preis"], a["preis_d"]) == (5318.4, "2026-01-29", 3734.2, "2026-12-11")
+    assert R.drawdown(px).iloc[-1] == pytest.approx((3734.2 / 5318.4 - 1) * 100)      # passt zur 0-Linie
+    lab, extra = R.ath_texts({"GOLD": a, "SILVER": dict(a, hoch=115.081, preis=43.44)})
+    assert lab == "0 % = neues Allzeithoch · Gold 5.318 $ am 29.01.2026 · Silber 115,08 $ am 29.01.2026"
+    assert extra["GOLD"] == "Allzeithoch 5.318 $ am 29.01.2026, aktuell 3.734 $ (11.12.2026)"
