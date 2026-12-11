@@ -1198,6 +1198,7 @@ def _cover_html(dates, rows):
 
 def test_berichte_deckblatt_gattungen_und_stichtag():
     import berichte
+    import firmen
     # Jahresbericht: Spalten Geschaeftsjahresende, Stichtag der Aktienzahl, Stichtag des Streubesitzes
     h = _cover_html(["Dec. 31, 2025", "Feb. 10, 2026", "Jun. 30, 2025"], [
         ("dei_EntityPublicFloat", "Public float", ["", "", "1,000,000"]),
@@ -1227,6 +1228,25 @@ def test_berichte_deckblatt_gattungen_und_stichtag():
     c2 = berichte.parse_cover(h2)
     assert c2["date"] == "2026-10-26"
     assert [(x["symbol"], x["shares"]) for x in c2["classes"]] == [("HSY", 146366875.0), (None, 54613514.0)]
+    # A.-O.-Smith-Fall: Titel/Symbol vor den Bloecken, gehandelte Gattung ist aber der ZWEITE Block (Titel = dessen Name)
+    h3 = _cover_html(["Sep. 30, 2026", "Oct. 27, 2026"], [
+        ("dei_Security12bTitle", "Title", ["Common Stock (par value $1.00 per share)", ""]),
+        ("dei_TradingSymbol", "Symbol", ["AOS", ""]),
+        ("us-gaap_StatementClassOfStockAxis", "Class A Common Stock", ["", ""]),
+        ("dei_EntityCommonStockSharesOutstanding", "Shares", ["", "25,860,239"]),
+        ("us-gaap_StatementClassOfStockAxis", "Common Stock", ["", ""]),
+        ("dei_EntityCommonStockSharesOutstanding", "Shares", ["", "108,468,717"])])
+    c3 = berichte.parse_cover(h3)
+    assert [(x["symbol"], x["shares"]) for x in c3["classes"]] == [(None, 25860239.0), ("AOS", 108468717.0)]
+    assert firmen.traded_class(c3, "AOS") == 108468717.0
+    # Nike-Fall als zwischengespeichertes Deckblatt (alte Zuordnung): wird beim Lesen korrigiert
+    nke = {"date": "2026-09-28", "classes": [
+        {"symbol": "NKE", "title": "Class B Common Stock", "shares": 281387752.0, "member": "Class A Common Stock"},
+        {"symbol": None, "title": None, "shares": 1203921077.0, "member": "Class B Common Stock"}]}
+    assert firmen.traded_class(berichte.fix_symbol_class(nke), "NKE") == 1203921077.0
+    assert nke["classes"][0]["symbol"] is None
+    # passt der Titel zur eigenen Gattung, bleibt alles wie es ist (BRK)
+    assert berichte.fix_symbol_class(c)["classes"][1]["symbol"] == "BRK.B"
 
 
 def test_firmen_short_quote_deckblatt_nenner():

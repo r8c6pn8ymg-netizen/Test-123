@@ -124,6 +124,8 @@ Aktien der gehandelten Gattung laut jüngstem Deckblatt vor dem Stichtag, höchs
 `berichte.py` liest die Abschluss-Tabellen direkt aus den Jahresberichten (10-K, SEC-Archiv, dauerhaft zwischengespeichert):
 Investitionen, wo der Standardposten fehlt (nur wenn eindeutig), und der Umsatzposten der Gewinn- und Verlustrechnung.
 `berichte.py` liest außerdem je jüngstem Bericht Deckblatt (Aktien je Gattung) und Bilanz (Schuldenzeilen, Segmentblöcke).
+Das Börsenkürzel gehört zu der Gattung, deren Name dem Titel des Wertpapiers entspricht (A. O. Smith: „Common Stock“,
+nicht „Class A“; Nike: „Class B“); das gilt auch für zwischengespeicherte Deckblätter (`fix_symbol_class`).
 `pruefe_firmen.py` prüft jeden Basiswert des letzten Geschäftsjahres gegen die Tabellen des Jahresberichts, dazu zum jüngsten
 Bericht Finanzschulden (Regel gegen Bilanzzeilen), Kasse und Deckblatt-Aktienzahl.
 Makrodaten: Shiller-KGV des S&P 500 (Robert Shiller, shillerdata.com, `ie_data.xls`, ab 1881) mit Durchschnitt, Hoch 1929

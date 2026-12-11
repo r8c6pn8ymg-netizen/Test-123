@@ -312,7 +312,31 @@ def parse_cover(h: str) -> dict:
             g_sh["symbol"], g_sh["title"] = g_sym["symbol"], g_sh["title"] or g_sym["title"]
             g_sh["member"] = g_sh["member"] or g_sym["member"]
     classes = [g for g in groups if g["shares"] is not None]
-    return {"date": max(sdates) if sdates else (dates[-1] if dates else None), "classes": classes}
+    return fix_symbol_class({"date": max(sdates) if sdates else (dates[-1] if dates else None), "classes": classes})
+
+
+def _class_name(s: str | None) -> str:
+    s = re.sub(r"\(.*?\)|\[member\]", "", s or "", flags=re.I)
+    return re.sub(r"\s+", " ", s).strip().lower()
+
+
+def fix_symbol_class(cover: dict) -> dict:
+    """Boersenkuerzel der richtigen Gattung zuordnen: Stehen Titel und Kuerzel vor der ersten Gruppenzeile (z. B. AOS:
+    Titel 'Common Stock', danach Gruppen 'Class A Common Stock' und 'Common Stock'), landet das Kuerzel beim
+    Zuordnen der Reihe nach bei der ersten Gattung. Passt der Titel nicht zur eigenen Gruppe, aber genau zu einer
+    anderen Gattung ohne Kuerzel, wandern Kuerzel und Titel dorthin. Gilt auch fuer zwischengespeicherte Deckblaetter."""
+    cls = (cover or {}).get("classes") or []
+    for g in cls:
+        if not (g.get("symbol") and g.get("title") and g.get("member")):
+            continue
+        t = _class_name(g["title"])
+        if t == _class_name(g["member"]):
+            continue
+        oth = [o for o in cls if o is not g and not o.get("symbol") and _class_name(o.get("member")) == t]
+        if len(oth) == 1:
+            oth[0]["symbol"], oth[0]["title"] = g["symbol"], oth[0].get("title") or g["title"]
+            g["symbol"], g["title"] = None, None
+    return cover
 
 
 def filing_tables(cik: int, acc: str) -> dict:
@@ -320,7 +344,10 @@ def filing_tables(cik: int, acc: str) -> dict:
     DIR.mkdir(parents=True, exist_ok=True)
     path = DIR / f"{cik}_{acc}_bc2.json"
     if path.exists():
-        return json.loads(path.read_text())
+        out = json.loads(path.read_text())
+        if out.get("cover"):
+            fix_symbol_class(out["cover"])
+        return out
     a = acc.replace("-", "")
     out = {}
     try:
