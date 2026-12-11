@@ -308,13 +308,15 @@ def yields_jp(refresh: bool) -> dict[int, pd.Series]:
 
 
 def yields_ch(refresh: bool) -> dict[int, pd.Series]:
-    """SNB: Kassazinssaetze Bundesobligationen (Monatswerte)."""
-    d = pd.read_csv(io.BytesIO(_csv("snb_rendoblim.csv", "https://data.snb.ch/api/cube/rendoblim/data/csv/en", refresh)),
+    """SNB: Kassazinssaetze Bundesobligationen (Monatswerte). Die SNB fuehrt sie seit 08/2025 im Wuerfel 'rendeiduebm'
+    (Kategorie CHF = Eidgenossen) weiter; der fruehere Wuerfel 'rendoblim' endet 07/2025 und ist bis dahin identisch."""
+    d = pd.read_csv(io.BytesIO(_csv("snb_rendeiduebm.csv", "https://data.snb.ch/api/cube/rendeiduebm/data/csv/en", refresh)),
                     sep=";", skiprows=3)
+    d = d[d["D0"] == "CHF"]
     d["Date"] = pd.to_datetime(d["Date"], format="%Y-%m")
     out = {}
     for t in TENORS:
-        x = d[d["D0"] == f"{t}J"].set_index("Date")["Value"]
+        x = d[d["D1"] == f"{t}J"].set_index("Date")["Value"]
         out[t] = pd.to_numeric(x, errors="coerce").dropna()
     return out
 

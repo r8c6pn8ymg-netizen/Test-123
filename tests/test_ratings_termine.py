@@ -53,3 +53,16 @@ def test_fetch_laesst_echte_programmfehler_durch(monkeypatch):
     except KeyError:
         return
     raise AssertionError("KeyError wurde verschluckt")
+
+
+def test_snb_renditen_neuer_wuerfel(monkeypatch):
+    """Schweiz: Wuerfel rendeiduebm, nur Kategorie CHF (Eidgenossen), Laufzeit in Spalte D1."""
+    csv = ('﻿"CubeId";"rendeiduebm"\n"PublishingDate";"2026-12-01 14:30"\n\n"Date";"D0";"D1";"Value"\n'
+           '"2026-10";"CHF";"2J";"0.35"\n"2026-11";"CHF";"2J";"0.376"\n"2026-11";"KTA";"2J";"0.9"\n'
+           '"2026-11";"CHF";"10J";"0.583"\n').encode("utf-8")
+    seen = []
+    monkeypatch.setattr(md, "_csv", lambda name, url, refresh: seen.append(url) or csv)
+    y = md.yields_ch(False)
+    assert "rendeiduebm" in seen[0]
+    assert list(y[2].round(3)) == [0.35, 0.376] and y[2].index[-1].strftime("%Y-%m") == "2026-11"   # KTA nicht dabei
+    assert float(y[10].iloc[-1]) == 0.583
