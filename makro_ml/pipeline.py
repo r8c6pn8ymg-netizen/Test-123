@@ -680,6 +680,8 @@ def main(refresh: bool = True):
     run_soft("Kurscharts", "kurse", "kurse_index.json", kurse.main, stale, failed)
     import rohstoffe   # Reiter "Rohstoffe" (Gold, Silber): nur Anzeige, haengt an Yahoo/FRED/CFTC/SEC
     run_soft("Rohstoffe", "rohstoffe", "rohstoffe.json", lambda: rohstoffe.main(refresh), stale, failed)
+    import stimmung    # Makrodaten-Block "Marktstimmung USA": nach "Unternehmen" (nutzt output/firmen fuer Short Interest)
+    run_soft("Marktstimmung", "stimmung", "stimmung.json", lambda: stimmung.main(refresh), stale, failed)
     run_soft("Andere Modelle", "andere", "data_andere.json", lambda: andere_main(refresh, today, outs["alfred"]),
              stale, failed)
     try:

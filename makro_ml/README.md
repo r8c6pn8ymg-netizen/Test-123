@@ -135,3 +135,11 @@ schreibt `output/status.json` (Feld `stale`), die Seite zeigt „Alt vom …“.
 
 - Ratings: eingebaute Liste `RATINGS` in `makro_daten.py`; liegt `output/ratings.json` (`{"asof": …, "rows": […]}`, gleiches Format) vor, gilt diese Datei. Die tägliche Automatik trägt montags gefundene Rating-Änderungen dort ein, veröffentlicht sie mit und meldet sie oben im Morgenbericht.
 - `pruefe_termine.py`: Ist eine einzelne Seite nicht erreichbar (z. B. HTTP 403 der Bank of Canada), wird nur diese Notenbank bzw. Quelle übersprungen und unter „NICHT ERREICHBAR“ gemeldet; alle anderen werden geprüft. Exit-Code 1 nur bei echter Abweichung.
+
+## Makrodaten: Marktstimmung USA (`stimmung.py` → `output/stimmung.json`)
+
+Nur Einordnung, kein Signal. Grafiken mit „höher als X % aller Werte seit …“:
+- Margin-Kredite der Broker (US-Notenbank Z.1, FRED `BOGZ1FL663067003Q`, Quartal ab 1945), in % des BIP und zum Vorjahr. Die FINRA-Monatsstatistik ist hier nicht abrufbar (www.finra.org gesperrt); Z.1 ist enger abgegrenzt und niedriger.
+- Short Interest der S&P-500-Aktien: Median je FINRA-Stichtag aus `output/firmen` (ab 12/2017, mindestens 300 Firmen).
+- CFTC Traders in Financial Futures (E-Mini S&P 500, E-Mini Nasdaq-100): Long-Short-Verhältnis und Netto-Position der Hedgefonds (Leveraged Funds), Netto-Position der Vermögensverwalter.
+Läuft in `pipeline.py` nach „Unternehmen“ als weicher Teil (Schlüssel `stimmung`).

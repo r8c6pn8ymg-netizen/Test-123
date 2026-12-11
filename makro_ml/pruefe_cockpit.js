@@ -115,6 +115,13 @@ const ROOT = __dirname + path.sep;
       if (tab === 'makrodaten') {  // jede Grafik mit mindestens einer Linie
         const [n, all] = await p.evaluate(() => { const b = [...document.querySelectorAll('#mdCharts .chartbox[data-md]')]; return [b.filter(x => x.querySelector('svg path[d^="M"]')).length, b.length]; });
         if (all < 11 || n < all) errs.push(`Makrodaten: nur ${n} von ${all} Grafiken mit Linien`);
+        if (fs.existsSync(ROOT + 'output/stimmung.json')) {  // Block "Marktstimmung USA": jede Grafik mit Linie und Einordnung
+          const st = JSON.parse(fs.readFileSync(ROOT + 'output/stimmung.json', 'utf8'));
+          const [sn, sall, snow, shid] = await p.evaluate(() => { const b = [...document.querySelectorAll('#stCharts .chartbox[data-md]')]; return [b.filter(x => x.querySelector('svg path[d^="M"]')).length, b.length, document.querySelectorAll('#stCharts .md-now > div').length, document.querySelector('#stBlock').hidden]; });
+          const nSt = Object.keys(st.charts).length, nSer = Object.values(st.charts).reduce((a, c) => a + Object.keys(c.now || {}).length, 0);
+          if (shid || sall !== nSt || sn < sall) errs.push(`Marktstimmung: nur ${sn} von ${sall} Grafiken mit Linien (erwartet ${nSt})`);
+          if (snow !== nSer) errs.push(`Marktstimmung: Einordnung für ${snow} von ${nSer} Reihen`);
+        }
       }
       if (tab === 'rohstoffe') {  // jede Grafik mit Linie, je Reihe die Einordnung "hoeher als X %", Metall-Auswahl wirkt
         const rs = JSON.parse(fs.readFileSync(ROOT + 'output/rohstoffe.json', 'utf8'));

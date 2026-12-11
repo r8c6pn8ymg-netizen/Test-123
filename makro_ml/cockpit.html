@@ -80,7 +80,7 @@ label.chk.off { opacity: .45; }
 .chartbox { position: relative; }
 .chartbox svg { width: 100%; height: auto; display: block; }
 #statView .chartbox svg { touch-action: pan-y; }
-#mdView .chartbox svg, #rsView .chartbox svg { touch-action: pan-y; }
+#mdView .chartbox svg, #rsView .chartbox svg, #stBlock .chartbox svg { touch-action: pan-y; }
 #fiView .chartbox svg { touch-action: pan-y; }
 .fi-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
 @media (max-width: 900px) { .fi-grid { grid-template-columns: minmax(0, 1fr); } }
@@ -575,6 +575,14 @@ textarea { width: 100%; resize: vertical; }
     </section>
     <div id="mdRatings"></div>
     <div id="mdCharts" class="view"></div>
+    <div id="stBlock" hidden>
+      <section class="panel">
+        <div class="ph"><span>Marktstimmung USA · Kredit, Leerverkäufe, Positionierung</span><span class="eyebrow">Quellen: US-Notenbank (Z.1), FINRA, CFTC</span></div>
+        <div class="pb"><div class="note">Margin-Kredite (Kauf auf Pump), Leerverkäufe der S&amp;P-500-Aktien und die Positionierung von Hedgefonds und Vermögensverwaltern in Index-Futures. Unter jeder Grafik steht, wo der neueste Wert im historischen Vergleich liegt.</div>
+          <div class="warnbox" id="stHinweis"></div></div>
+      </section>
+      <div id="stCharts" class="view"></div>
+    </div>
   </div>
 
   <div id="rsView" class="view" hidden>
@@ -1937,7 +1945,19 @@ window.renderFirmen = async function () {
 <script>
 // Reiter "Makrodaten": nur Anzeige der Reihen aus makro_daten.py (makro.json), keine Berechnung ausser Darstellung.
 // Jede Grafik hat ihre eigene Bedienung (Länder, Laufzeit bei Renditen, Zeitraum, Skala).
-window.renderMakrodaten = () => window.mdChartsView({ file: 'makro.json', view: '#mdView', box: '#mdCharts', prefix: 'md', store: 'mlc_md4_' });
+window.renderMakrodaten = async () => {
+  const V = await window.mdChartsView({ file: 'makro.json', view: '#mdView', box: '#mdCharts', prefix: 'md', store: 'mlc_md4_' });
+  // Block "Marktstimmung USA" (stimmung.json); fehlt die Datei, bleibt er ausgeblendet und die Makrodaten laufen weiter
+  try {
+    const S = await window.mdChartsView({ file: 'stimmung.json', view: '#stBlock', box: '#stCharts', prefix: 'mst', store: 'mlc_mst1_', pers: ['max', '20', '10', '5', '2', '1'] });
+    const esc = v => String(v ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+    document.querySelector('#stHinweis').innerHTML = `<b>Nur Einordnung, kein Signal.</b> ${esc(String(S.M.hinweis || '').replace(/^Nur Einordnung, kein Signal: /, ''))}`
+      + ((S.M.missing || []).length ? ` <b>Heute nicht verfügbar:</b> ${esc(S.M.missing.join(', '))}.` : '');
+    document.querySelector('#stBlock').hidden = false;
+    document.querySelector('#stamp').innerHTML = window.freshPill ? window.freshPill(V.M.generated) : '';
+  } catch (e) { document.querySelector('#stBlock').hidden = true; }
+  return V;
+};
 // Grafik-Ansicht mit Fadenkreuz (Makrodaten, Rohstoffe): cfg = Datei, Ansicht, Grafik-Container, Kennung, Speicher-Praefix
 window.mdChartsView = async function (cfg) {
   const $ = s => document.querySelector(s);
@@ -2154,7 +2174,7 @@ window.mdChartsView = async function (cfg) {
   const drawAll = () => Object.keys(M.charts).forEach(draw);
   if (M.ratings) {
     const cls = o => o === 'negativ' ? 'bear' : o === 'positiv' ? 'bull' : '';
-    $('#mdRatings').innerHTML = `<section class="panel"><div class="ph"><span>Länder-Ratings</span><span class="eyebrow">Stand ${esc(M.ratings.asof)} · nicht automatisch aktualisiert</span></div>
+    $('#mdRatings').innerHTML = `<section class="panel"><div class="ph"><span>Länder-Ratings</span><span class="eyebrow">Stand ${esc(M.ratings.asof)} · montags automatisch geprüft</span></div>
       <div class="pb"><div class="scroll-x"><table class="rc" style="min-width:0"><thead><tr><th style="text-align:left">Land</th><th>S&amp;P</th><th>Ausblick</th><th>Moody's</th><th>Ausblick</th><th style="text-align:left">Hinweis</th></tr></thead><tbody>
       ${M.ratings.rows.map(r => `<tr><td style="text-align:left">${esc(r.land)}</td><td><b>${esc(r.sp)}</b></td><td class="${cls(r.sp_out)}">${esc(r.sp_out)}</td><td><b>${esc(r.moody)}</b></td><td class="${cls(r.moody_out)}">${esc(r.moody_out)}</td><td style="text-align:left" class="dim">${esc(r.note)}</td></tr>`).join('')}
       </tbody></table></div>
