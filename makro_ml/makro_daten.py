@@ -13,6 +13,7 @@ Aufruf aus makro_ml/:  python3 makro_daten.py [--cache]   -> output/makro.json
 from __future__ import annotations
 
 import io
+import json
 import math
 import sys
 import zipfile
@@ -146,11 +147,11 @@ CHARTS = {
 
 # Laender-Ratings (langfristige Fremdwaehrungs-Ratings). Keine freie Datenquelle -> recherchiert, NICHT automatisch
 # aktualisiert. Quellen: Agenturmeldungen laut Wirtschaftspresse (Reuters, Morningstar/Dow Jones, Il Sole 24 Ore, RNZ u. a.).
-RATINGS_ASOF = "27.11.2026"
+RATINGS_ASOF = "07.12.2026"
 RATINGS = [
     dict(land="USA", sp="AA+", sp_out="stabil", moody="Aa1", moody_out="stabil", note="S&P bestätigt 06/2026, Moody's 11/2026"),
     dict(land="Deutschland", sp="AAA", sp_out="stabil", moody="Aaa", moody_out="stabil", note="Euroraum hat kein eigenes Rating"),
-    dict(land="Frankreich", sp="A+", sp_out="stabil", moody="Aa3", moody_out="negativ", note="S&P-Überprüfung am 27.11.2026, Ergebnis offen"),
+    dict(land="Frankreich", sp="A+", sp_out="negativ", moody="Aa3", moody_out="negativ", note="S&P Ausblick negativ seit 27.11.2026"),
     dict(land="Italien", sp="BBB+", sp_out="positiv", moody="Baa2", moody_out="stabil", note="S&P 01/2026"),
     dict(land="Japan", sp="A+", sp_out="stabil", moody="A1", moody_out="stabil", note="Moody's bestätigt 10/2025"),
     dict(land="Großbritannien", sp="AA", sp_out="stabil", moody="Aa3", moody_out="stabil", note=""),
@@ -159,6 +160,26 @@ RATINGS = [
     dict(land="Australien", sp="AAA", sp_out="stabil", moody="Aaa", moody_out="stabil", note=""),
     dict(land="Neuseeland", sp="AA+", sp_out="stabil", moody="Aaa", moody_out="negativ", note="Moody's Ausblick negativ seit 04/2026"),
 ]
+# Laufender Stand der Ratings (Daten, kein Code): output/ratings.json mit {"asof": "TT.MM.JJJJ", "rows": [...]} im
+# Format von RATINGS. Die taegliche Automatik traegt dort montags gefundene Rating-Aenderungen ein und veroeffentlicht
+# die Datei mit; fehlt sie oder ist sie unlesbar, gilt die Liste oben.
+RATINGS_FILE = OUT / "ratings.json"
+RATING_KEYS = ("land", "sp", "sp_out", "moody", "moody_out", "note")
+
+
+def load_ratings(path: Path = RATINGS_FILE) -> tuple[str, list[dict]]:
+    try:
+        d = json.loads(path.read_text(encoding="utf-8"))
+        rows = d["rows"]
+        if isinstance(d["asof"], str) and rows and all(set(r) == set(RATING_KEYS) for r in rows):
+            return d["asof"], rows
+        print(f"  ! {path.name} hat ein falsches Format – eingebaute Ratings verwendet", file=sys.stderr)
+    except FileNotFoundError:
+        pass
+    except (ValueError, KeyError, TypeError) as e:
+        print(f"  ! {path.name} unlesbar ({e}) – eingebaute Ratings verwendet", file=sys.stderr)
+    return RATINGS_ASOF, RATINGS
+
 
 # Reihenfolge der Grafiken im Cockpit
 ORDER = ["infl", "core", "rate", "real", "yld", "spread", "curve", "gdp", "unr", "ca", "debt", "cmd", "cape"]
@@ -554,7 +575,7 @@ def main(refresh: bool = True) -> dict:
     out = {"generated": pd.Timestamp.now(tz="UTC").strftime("%Y-%m-%dT%H:%MZ"), "stale": STALE,
            "countries": [{"id": c, "label": lab} for c, lab, _, _ in COUNTRIES],
            "charts": {k: dict(CHARTS[k], series={cid: pack(s) for cid, s in data[k].items()}) for k in ORDER},
-           "ratings": {"asof": RATINGS_ASOF, "rows": RATINGS},
+           "ratings": dict(zip(("asof", "rows"), load_ratings())),
            "commodities": [{"id": c, "label": lab, "rel": rel, "color": col, "on": on, "unit": COMMODITY_UNITS[c]}
                            for c, lab, _, rel, col, on in COMMODITIES],
            "missing": missing}

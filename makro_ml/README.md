@@ -130,3 +130,8 @@ Makrodaten: Shiller-KGV des S&P 500 (Robert Shiller, shillerdata.com, `ie_data.x
 und Rekord 12/1999 als Vergleichslinien.
 **Ausfall einer Quelle (z. B. Yahoo):** Unternehmensbewertung, Kurscharts und Gold behalten den letzten Stand; `pipeline.py`
 schreibt `output/status.json` (Feld `stale`), die Seite zeigt „Alt vom …“. Alle anderen Teile werden normal aktualisiert.
+
+## Ratings und Terminprüfung
+
+- Ratings: eingebaute Liste `RATINGS` in `makro_daten.py`; liegt `output/ratings.json` (`{"asof": …, "rows": […]}`, gleiches Format) vor, gilt diese Datei. Die tägliche Automatik trägt montags gefundene Rating-Änderungen dort ein, veröffentlicht sie mit und meldet sie oben im Morgenbericht.
+- `pruefe_termine.py`: Ist eine einzelne Seite nicht erreichbar (z. B. HTTP 403 der Bank of Canada), wird nur diese Notenbank bzw. Quelle übersprungen und unter „NICHT ERREICHBAR“ gemeldet; alle anderen werden geprüft. Exit-Code 1 nur bei echter Abweichung.

@@ -2074,7 +2074,8 @@ window.mdChartsView = async function (cfg) {
     const finv = sym ? u => Math.sign(u) * Math.expm1(Math.abs(u)) : u => u;
     let lo = isIdx ? Math.min(...vis) : Math.min(0, ...vis), hi = isIdx ? Math.max(...vis) : Math.max(0, ...vis);
     let fa = f(lo), fb = f(hi); if (fb - fa < 1e-9) fb = fa + 1;
-    const pad = (fb - fa) * 0.06; fa -= pad; fb += pad;
+    // Reihen, die nie ueber 0 gehen (z. B. Abstand zum Hoch): mehr Luft ueber der 0-Linie, damit die Linie dort nicht abgeschnitten wirkt
+    const pad = (fb - fa) * 0.06, padTop = !isIdx && hi === 0 && lo < 0 ? (fb - fa) * 0.14 : pad; fa -= pad; fb += padTop;
     lo = finv(fa); hi = finv(fb);
     const X = t => L + (t - t0) / (t1 - t0) * (W - L - R), Y = v => T + (1 - (f(v) - fa) / (fb - fa)) * (H - T - B);
     let yt, dec;

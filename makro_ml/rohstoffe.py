@@ -111,7 +111,9 @@ CHARTS = {
                   explain="Goldminen-ETF (GDX) ÷ Gold-ETF (GLD) und Silberminen-ETF (SIL) ÷ Silber-ETF (SLV). Ersatz "
                           "für die Förderkosten (AISC), die nicht frei verfügbar sind: Laufen die Minen deutlich "
                           "schlechter als das Metall, sind die Margen unter Druck (Kosten nahe am Preis); laufen sie "
-                          "besser, verdienen die Minen gut.",
+                          "besser, verdienen die Minen gut. Index: 100 = Verhältnis am Anfang des gewählten Zeitraums; 50 heißt, die "
+                          "Minen haben seitdem halb so gut abgeschnitten wie das Metall. Mit „Wert“ siehst du das "
+                          "Verhältnis selbst.",
                   source="Yahoo Finance (GDX, GLD, SIL, SLV)"),
     "abstand200": dict(title="Abstand zum 200-Tage-Durchschnitt", unit="% über/unter dem Durchschnitt", suffix=" %",
                        metal=True,
@@ -121,7 +123,8 @@ CHARTS = {
                        source="Berechnet aus Yahoo Finance (GC=F, SI=F), täglich"),
     "drawdown": dict(title="Abstand zum bisherigen Höchststand", unit="% unter dem Hoch", suffix=" %", metal=True,
                      explain="Wie weit der Preis unter seinem bisher höchsten Wert (seit 2000) liegt. 0 % = neues "
-                             "Allzeithoch.",
+                             "Allzeithoch; mehr als 0 geht nicht, deshalb laufen die Linien bei neuen Hochs oben "
+                             "flach an der 0-Linie entlang. −30 % heißt: 30 % unter dem Hoch.",
                      source="Berechnet aus Yahoo Finance (GC=F, SI=F), Schlusskurse ab 2000"),
     "vola": dict(title="Erwartete Schwankung (Volatilitätsindex)", unit="% p. a.", suffix=" %", metal=True,
                  explain="Aus Optionspreisen abgeleitete erwartete Schwankung für die nächsten 30 Tage (Gold: GVZ, "
