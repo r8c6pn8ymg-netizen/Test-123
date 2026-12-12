@@ -1072,10 +1072,123 @@ def compute(f: dict, close: pd.Series, splits: pd.Series, cpi: pd.Series | None 
                     cape[m] = float(c.loc[m]) / avg
             if cape:
                 out["cape"] = {"d": [str(x.date())[:7] for x in cape], "v": [round(float(x), 4) for x in cape.values()]}
+    if len(c) and not base.empty:
+        fyb2 = pd.DataFrame({"eps": v["eps"]["val0"].reindex(idx).astype(float) / ratio,
+                             "filed": pd.concat([v[k]["filed0"].reindex(idx) for k in ("rev", "ni")], axis=1).min(axis=1)}).dropna()
+        if not fyb2.empty:   # Jahres-EPS auf heutige Split-Basis (wie Shiller-KGV)
+            fyb2["eps"] = fyb2["eps"] / pd.Series([split_factor(splits, fd) for fd in fyb2["filed"]], index=fyb2.index)
+        out["_fv"] = fair_value(base, c, fyb2.sort_values("filed"), ctx.get("aaa"))
     out["_base"] = base
     out["_eps_now"] = eps.dropna().iloc[-10:] if eps.notna().any() else None
     out["_fy"] = str(idx[-1].date())
     return out
+
+
+# ------------------------------------------------------------------ Fairer Wert (KGV x EPS, Graham)
+FV_PE_YEARS, FV_PE_MIN = 10, 36      # Ziel-KGV: Median des eigenen KGV der letzten 10 Jahre, mind. 36 Monatswerte
+FV_PE_MAX = 60                        # KGV ueber 60 = Gewinn nahe null, nicht aussagekraeftig (zaehlt nicht zum Median)
+FV_G_YEARS, FV_G_CAP = 5, (0.0, 15.0)  # Graham-Formel: Gewinnwachstum der letzten 5 Geschaeftsjahre, begrenzt auf 0-15 %
+
+
+def eps_growth(fy_eps: pd.DataFrame, upto: int) -> float | None:
+    """Jaehrliches Wachstum des Gewinns je Aktie (%) ueber die letzten FV_G_YEARS Geschaeftsjahre, die bis zur Zeile
+    upto (nach Einreichung sortiert) veroeffentlicht waren; Start- und Endwert muessen positiv sein und rund 5 Jahre
+    auseinanderliegen. Begrenzt auf FV_G_CAP (Graham: vorsichtige Wachstumsannahme)."""
+    if upto < FV_G_YEARS:
+        return None
+    rows = fy_eps.iloc[:upto + 1].sort_index()
+    if len(rows) <= FV_G_YEARS:
+        return None
+    e1, e0 = rows["eps"].iloc[-1], rows["eps"].iloc[-1 - FV_G_YEARS]
+    yrs = (rows.index[-1] - rows.index[-1 - FV_G_YEARS]).days / 365.25
+    if not (e1 > 0 and e0 > 0) or not (FV_G_YEARS - 0.5 <= yrs <= FV_G_YEARS + 0.5):
+        return None
+    g = ((e1 / e0) ** (1 / yrs) - 1) * 100
+    return float(min(max(g, FV_G_CAP[0]), FV_G_CAP[1]))
+
+
+def fair_value(base: pd.DataFrame, close: pd.Series, fy_eps: pd.DataFrame, aaa: pd.Series | None) -> dict:
+    """Fairer Wert je Monat, nur mit damals veroeffentlichten Zahlen (Bewertungsbasis ab Einreichung):
+    kgv = Gewinn je Aktie (12 Monate) x Median des eigenen KGV der letzten 10 Jahre bis zu diesem Monat
+          (nur Monate mit KGV bis FV_PE_MAX; mind. FV_PE_MIN solche Monate),
+    gf  = Graham-Formel EPS x (8,5 + 2g) x 4,4 / Y (g = Gewinnwachstum 5 Jahre, Y = Rendite AAA-Firmenanleihen),
+    gz  = Graham-Zahl Wurzel(22,5 x EPS x Buchwert je Aktie).
+    Gewinn und Buchwert je Aktie = Gewinn bzw. Eigenkapital / Aktien (heutige Split-Basis, wie die Kurse).
+    Rueckgabe: Monatsreihen px, kgv, gf, gz ({Monat: Wert}) und 'info' mit den Bestandteilen des letzten Monats."""
+    c = close.dropna()
+    out = {k: {} for k in ("px", "kgv", "gf", "gz")}
+    info = {}
+    if not len(c) or base.empty:
+        return {**out, "info": info}
+    mi = c.index
+    pos = base["filed"].searchsorted(mi + pd.offsets.MonthEnd(0), side="right") - 1
+    fpos = fy_eps["filed"].searchsorted(mi + pd.offsets.MonthEnd(0), side="right") - 1 if not fy_eps.empty else [-1] * len(mi)
+    pe_hist: list[tuple[pd.Timestamp, float]] = []
+    for m, q, qf in zip(mi, pos, fpos):
+        px = float(c.loc[m])
+        out["px"][m] = px
+        if q < 0:
+            continue
+        r = base.iloc[q]
+        if not (pd.notna(r["ni"]) and pd.notna(r["shares"]) and r["shares"] > 0):
+            continue
+        eps = float(r["ni"] / r["shares"])
+        bv = float(r["eq"] / r["shares"]) if pd.notna(r["eq"]) else float("nan")
+        if eps > 0 and px / eps <= FV_PE_MAX:
+            pe_hist.append((m, px / eps))
+        start = m - pd.DateOffset(years=FV_PE_YEARS)
+        win = [x for d, x in pe_hist if d > start]
+        zk = float(np.median(win)) if len(win) >= FV_PE_MIN else None
+        g = eps_growth(fy_eps, qf) if qf >= 0 else None
+        y = float(aaa.asof(m)) if aaa is not None and len(aaa) and m >= aaa.index[0] else None
+        if eps > 0 and zk:
+            out["kgv"][m] = eps * zk
+        if eps > 0 and g is not None and y and y > 0:
+            out["gf"][m] = eps * (8.5 + 2 * g) * 4.4 / y
+        if eps > 0 and bv > 0:
+            out["gz"][m] = float(np.sqrt(22.5 * eps * bv))
+        info = {"eps": eps, "bv": bv if np.isfinite(bv) else None, "zk": zk, "n_pe": len(win), "g": g, "y": y,
+                "stand": str(base.index[q].date()), "monat": str(m.date())[:7]}
+    return {**out, "info": info}
+
+
+def fair_now(fv: dict, px: float | None, fe: float | None) -> tuple[dict, dict]:
+    """Heutiger fairer Wert je Methode mit Rechenweg. Kursziel KGV x EPS mit der Analystenschaetzung fuer das naechste
+    Geschaeftsjahr (Yahoo), ohne Schaetzung mit dem Gewinn der letzten 12 Monate; kgv12 immer mit dem Gewinn der letzten
+    12 Monate; Graham mit den Werten des letzten Monats. Nur wenn die Zahlen fuer den letzten Kursmonat vollstaendig
+    sind (sonst info['alt']). Abstand = heutiger Kurs / fairer Wert - 1."""
+    i, val, how = dict(fv.get("info") or {}), {}, {}
+    if not i:
+        return val, how
+    last_px = max(fv["px"]) if fv.get("px") else None
+    if last_px is None or str(last_px.date())[:7] != i.get("monat"):   # keine vollstaendigen Zahlen fuer den Kursmonat
+        i["alt"] = True
+        return val, i
+    zk, eps = i.get("zk"), i.get("eps")
+    if zk:
+        if fe and fe > 0:
+            val["kgv"] = fe * zk
+            how["kgv"] = f"erwarteter Gewinn je Aktie {fe:.2f} $ (nächstes Geschäftsjahr, Analysten) × Median-KGV {zk:.1f} ({i['n_pe']} Monate)"
+        elif eps and eps > 0:
+            val["kgv"] = eps * zk
+            how["kgv"] = f"keine Analystenschätzung: Gewinn je Aktie 12 Monate {eps:.2f} $ × Median-KGV {zk:.1f} ({i['n_pe']} Monate)"
+        if eps and eps > 0:
+            val["kgv12"] = eps * zk
+            how["kgv12"] = f"Gewinn je Aktie 12 Monate {eps:.2f} $ × Median-KGV {zk:.1f} ({i['n_pe']} Monate)"
+    for k in ("gf", "gz"):
+        if fv.get(k):
+            last_m = max(fv[k])
+            if str(last_m.date())[:7] == i.get("monat"):
+                val[k] = fv[k][last_m]
+    if "gf" in val:
+        how["gf"] = f"Gewinn je Aktie 12 Monate {eps:.2f} $ × (8,5 + 2 × {i['g']:.1f}) × 4,4 / AAA-Rendite {i['y']:.2f} %"
+    if "gz" in val:
+        how["gz"] = f"√(22,5 × Gewinn je Aktie {eps:.2f} $ × Buchwert je Aktie {i['bv']:.2f} $)"
+    out = {}
+    for k, v in val.items():
+        if v and np.isfinite(v) and v > 0:
+            out[k] = {"v": v, "abst": (px / v - 1) * 100 if px else None, "how": how.get(k, ""), "stand": i.get("stand")}
+    return out, i
 
 
 def _sig(x, n: int = 4):
@@ -1344,6 +1457,12 @@ def main(refresh: bool = True) -> int:
     except Exception as e:
         print(f"  ! CPI nicht verfügbar, ohne Shiller-KGV: {e}")
         cpi = None
+    try:   # Rendite AAA-bewerteter US-Firmenanleihen (Moody's, Monatsmittel) fuer die Graham-Formel
+        aaa = ds.fred("AAA", refresh).dropna()
+        aaa.index = pd.DatetimeIndex(aaa.index).to_period("M").to_timestamp()
+    except Exception as e:
+        print(f"  ! AAA-Rendite nicht verfügbar, ohne Graham-Formel: {e}")
+        aaa = None
     fwd = forward_eps(sp["ticker"].tolist())
     print(f"  Analystenschätzungen: {len(fwd)} Firmen · {time.time() - t0:.0f} s", flush=True)
     try:
@@ -1401,11 +1520,12 @@ def main(refresh: bool = True) -> int:
                        cover_raw_n=len((cover or {}).get("classes", [])),
                        finance_arm=arm, arm_groups=bsi.get("groups", []), debt_free=debt_free, class_cands=cands,
                        cover_date=cover.get("date"), cover_shares=None if multi else traded_class(cover, r.ticker),
-                       yahoo_shares=SHARES_YAHOO.get(r.ticker))
+                       yahoo_shares=SHARES_YAHOO.get(r.ticker), aaa=aaa)
             m = compute(f, cs, sps, cpi=cpi, ctx=ctx)
             if not m:
                 raise ValueError("keine Jahreszahlen")
             base, eps10, fy = m.pop("_base"), m.pop("_eps_now"), m.pop("_fy")
+            fv = m.pop("_fv", None)
             px = float(last.get(r.ticker)) if pd.notna(last.get(r.ticker)) else None
             now, meta, mcap = now_values(base, ctx, px, pd.Timestamp(today))
             if px and cpi is not None and eps10 is not None and len(eps10) == 10 and eps10.index[-1] == pd.Timestamp(fy):
@@ -1434,6 +1554,13 @@ def main(refresh: bool = True) -> int:
                         meta["dtc"] = {"st": "ok", "d": sr[1]["d"][-1], "g": "FINRA"}
             except Exception as e:
                 print(f"  ! Leerverkäufe {r.ticker}: {type(e).__name__}", flush=True)
+            fvn, fvi, fvm = {}, {}, {}
+            if fv:
+                fvn, fvi = fair_now(fv, px, fwd.get(r.ticker))
+                for x in fvn.values():   # Abstand aus den gespeicherten (gerundeten) Werten: Tabelle, Karten und Nachrechnen stimmen ueberein
+                    x["abst"] = round((_sig(px, 6) / _sig(x["v"]) - 1) * 100, 1) if px else None
+                fvm = pack({k: {"d": [str(d.date())[:7] for d in fv[k]], "v": list(fv[k].values())}
+                            for k in ("px", "kgv", "gf", "gz") if fv[k]}, {k: "monat" for k in ("px", "kgv", "gf", "gz")})
             hint = None
             if multi:
                 hint = ("mehrere Aktiengattungen (" + ", ".join((c["symbol"] or "nicht gehandelt") + f" {c['shares'] / 1e6:,.1f} Mio." for c in cls) +
@@ -1448,10 +1575,14 @@ def main(refresh: bool = True) -> int:
                    "pxd": str(last_d.get(r.ticker).date()) if pd.notna(last_d.get(r.ticker)) else None,
                    "mcap": _sig(mcap / 1e9) if mcap else None, "fy": fy, "now": {k: _sig(v) for k, v in now.items()},
                    "meta": sig_meta, "hint": hint, "ttm": str(base.index.max().date()) if not base.empty else None,
-                   "m": pack(m, KINDS)}
+                   "m": pack(m, KINDS),
+                   "fv": fvm, "fvn": {k: {"v": _sig(x["v"]), "abst": x["abst"], "how": x["how"], "stand": x["stand"]}
+                                      for k, x in fvn.items()},
+                   "fvi": {k: (_sig(x) if isinstance(x, float) else x) for k, x in fvi.items()}}
             ch = r.ticker[0].upper()
             chunks.setdefault(ch, []).append(rec)
-            index.append({"t": r.ticker, "n": r.name, "s": r.sector, "c": ch, "fy": fy, "mcap": rec["mcap"]})
+            index.append({"t": r.ticker, "n": r.name, "s": r.sector, "c": ch, "fy": fy, "mcap": rec["mcap"], "px": rec["px"],
+                          "fv": {k: [_sig(x["v"]), x["abst"]] for k, x in fvn.items()}})
         except Exception as e:
             failed.append(f"{r.ticker} ({type(e).__name__})")
             # trotzdem in die Liste (Kurschart ist da); Kennzahlen folgen mit dem ersten Jahresbericht

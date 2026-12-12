@@ -141,6 +141,16 @@ const ROOT = __dirname + path.sep;
         if (all < 15 || n < all) errs.push(`Unternehmen: nur ${n} von ${all} Grafiken mit Linien`);   // einzel = taegliche Aufzeichnung mit erst einem Wert
         const px = await p.evaluate(() => !!document.querySelector('#fi_px svg path[d^="M"]'));
         if (!px) errs.push('Unternehmen: Kurschart fehlt');
+        // Fairer Wert: Uebersicht aller Firmen (Zeilen = Firmen im Index) und Band-Chart der gewaehlten Firma
+        const fvc = await p.evaluate(() => [document.querySelectorAll('#fiFairAll tr.fi-row').length, document.querySelectorAll('#fiFairAll .fv-chip').length,
+          !!document.querySelector('#fi_fv svg path[d^="M"]'), document.querySelectorAll('#fiFair .fv-card').length]);
+        const nFirms = JSON.parse(fs.readFileSync(ROOT + 'output/firmen_index.json', 'utf8')).firms.length;
+        if (fvc[0] !== nFirms) errs.push(`Fairer Wert: ${fvc[0]} von ${nFirms} Firmen in der Übersicht`);
+        if (fvc[1] < nFirms / 2) errs.push(`Fairer Wert: nur ${fvc[1]} Einordnungen`);
+        if (!fvc[2] || fvc[3] !== 4) errs.push('Fairer Wert: Band-Chart oder Karten fehlen');
+        await p.click('#fvMeth button[data-v="gz"]'); await p.waitForTimeout(300);
+        if (!(await p.evaluate(() => document.querySelector('#fiFair .fv-card[data-v="gz"]').getAttribute('aria-pressed') === 'true'))) errs.push('Fairer Wert: Methodenwahl wirkt nicht auf die Firma');
+        await p.click('#fvMeth button[data-v="kgv"]'); await p.waitForTimeout(300);
         // Audit 2: "aktuell" nur mit heutigem Wert und Status ok; ohne heutigen Wert nie "aktuell" (Stichprobe)
         if (name === 'Desktop') {
           const idx = JSON.parse(fs.readFileSync(ROOT + 'output/firmen_index.json', 'utf8'));

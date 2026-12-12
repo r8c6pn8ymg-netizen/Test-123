@@ -98,6 +98,19 @@ label.chk.off { opacity: .45; }
 .fi-iv button { min-width: 0; padding: 5px 9px; }
 .fi-px { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 16px; margin-bottom: 6px; }
 .fi-px .big { font: 600 22px var(--mono); color: var(--fg); }
+.fv-chip { display: inline-block; padding: 1px 7px; border-radius: 10px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.fv-chip.g2 { background: var(--bull-bg-2); color: var(--fg); } .fv-chip.g1 { background: var(--bull-bg); color: var(--bull); }
+.fv-chip.n0 { background: var(--line); color: var(--fg); }
+.fv-chip.r1 { background: rgba(242,98,107,.12); color: var(--bear); } .fv-chip.r2 { background: rgba(242,98,107,.32); color: var(--fg); }
+.fv-sub { font-weight: 400; font-size: 10px; text-transform: none; letter-spacing: 0; color: var(--muted); } .fv-pot { font-weight: 600; font-variant-numeric: tabular-nums; } .fv-pot.up { color: var(--bull); } .fv-pot.dn { color: var(--bear); }
+.fv-sum { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
+.fv-list { max-height: 420px; overflow: auto; margin-top: 8px; border: 1px solid var(--line); border-radius: 8px; }
+.fv-list th[data-s] { cursor: pointer; white-space: nowrap; } .fv-list tr.fi-row { cursor: pointer; }
+.fv-list tr.fi-row:hover td, .fv-list tr.fi-row.sel td { background: var(--accent-bg); } .fv-list thead th { position: sticky; top: 0; background: var(--panel); }
+.fv-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; margin: 6px 0 10px; }
+.fv-card { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; cursor: pointer; }
+.fv-card[aria-pressed="true"] { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+.fv-card .v { font-size: 20px; font-weight: 650; margin: 2px 0; } .fv-card .h { color: var(--fg-2); font-size: 12px; line-height: 1.45; }
 .fi-stale { margin: 4px 0 12px; padding: 9px 12px; border-radius: 8px; border: 1px solid var(--warn); color: var(--warn); font-size: 13px; }
 .fi-up { color: var(--bull); } .fi-dn { color: var(--bear); }
 .mdc { display: inline-flex; align-items: center; gap: 6px; font: 500 12px var(--sans); padding: 5px 11px; border-radius: 999px; border: 1px solid var(--line-2); background: none; color: var(--fg); cursor: pointer; }
@@ -563,7 +576,9 @@ textarea { width: 100%; resize: vertical; }
         <details class="fi-all" id="fiAll"><summary>Alle Firmen anzeigen und auswählen</summary><div class="fi-list" id="fiTable"></div></details>
       </div>
     </section>
+    <div id="fiFairAll"></div>
     <div id="fiHead"></div>
+    <div id="fiFair"></div>
     <div id="fiPrice"></div>
     <div id="fiCharts" class="fi-grid"></div>
   </div>
@@ -1648,8 +1663,9 @@ window.renderFirmen = async function () {
     const hit = sorted.find(f => f.n.toUpperCase() === s) || sorted.find(f => f.n.toUpperCase().startsWith(s)) || sorted.find(f => f.t.startsWith(s));
     return hit ? hit.t : null;
   };
-  $('#fiSearch').addEventListener('change', e => { const t = pick(e.target.value); if (t) select(t); });
-  $('#fiSearch').addEventListener('keydown', e => { if (e.key === 'Enter') { const t = pick(e.target.value); if (t) select(t); } });
+  // nur bei anderer Firma neu aufbauen: sonst loest das Verlassen des Feldes (change) beim naechsten Klick einen Neuaufbau aus und der Klick geht verloren
+  $('#fiSearch').addEventListener('change', e => { const t = pick(e.target.value); if (t && t !== CUR.t) select(t); });
+  $('#fiSearch').addEventListener('keydown', e => { if (e.key === 'Enter') { const t = pick(e.target.value); if (t && t !== CUR.t) select(t); } });
   $('#fiTable').addEventListener('click', e => { const tr = e.target.closest('tr.fi-row'); if (tr) { select(tr.dataset.t); $('#fiAll').open = false; window.scrollTo({ top: $('#fiHead').offsetTop - 10, behavior: 'smooth' }); } });
 
   // Grafik je Kennzahl: Verlauf, Bandbreite (Min–Max, Median) im gewaehlten Zeitraum, Fadenkreuz
@@ -1741,9 +1757,11 @@ window.renderFirmen = async function () {
   $('#fiView').addEventListener('pointermove', hover);
   $('#fiView').addEventListener('pointerdown', hover);
   $('#fiView').addEventListener('pointermove', e => hoverPrice(e));
+  $('#fiView').addEventListener('pointermove', e => hoverFair(e));
+  $('#fiView').addEventListener('pointerdown', e => hoverFair(e));
   $('#fiView').addEventListener('pointerdown', e => hoverPrice(e));
-  $('#fiView').addEventListener('pointerout', ev => { if (ev.pointerType === 'touch') return; const box = ev.target.closest && ev.target.closest('.chartbox[data-fi], #fi_px'); if (box && !(ev.relatedTarget && box.contains(ev.relatedTarget))) hide(box); });
-  document.addEventListener('pointerdown', ev => { const own = ev.target.closest && ev.target.closest('.chartbox[data-fi], #fi_px'); document.querySelectorAll('#fiView .chartbox[data-fi], #fi_px').forEach(b => { if (b !== own) hide(b); }); });
+  $('#fiView').addEventListener('pointerout', ev => { if (ev.pointerType === 'touch') return; const box = ev.target.closest && ev.target.closest('.chartbox[data-fi], #fi_px, #fi_fv'); if (box && !(ev.relatedTarget && box.contains(ev.relatedTarget))) hide(box); });
+  document.addEventListener('pointerdown', ev => { const own = ev.target.closest && ev.target.closest('.chartbox[data-fi], #fi_px, #fi_fv'); document.querySelectorAll('#fiView .chartbox[data-fi], #fi_px, #fi_fv').forEach(b => { if (b !== own) hide(b); }); });
 
   function noDataWhy(id) {
     const mt = CUR.meta && CUR.meta[id];
@@ -1893,6 +1911,169 @@ window.renderFirmen = async function () {
     tip.hidden = false;
     placeTip(box, tip, lx / k);
   }
+  // ---- Fairer Wert (KGV x EPS, Graham-Formel, Graham-Zahl): Uebersicht aller Firmen und Band-Chart je Firma
+  const FVM = [
+    { id: 'kgv', lab: 'KGV × erwarteter Gewinn', ex: 'Kursziel = erwarteter Gewinn je Aktie für das nächste Geschäftsjahr (Durchschnitt der Analystenschätzungen, Yahoo Finance) × Median-KGV der Firma in den letzten 10 Jahren. Achtung: Die Schätzung gilt für ein späteres Jahr und ist meist ein bereinigter Gewinn – sie liegt im Mittel aller Firmen rund ein Viertel über dem gemeldeten Gewinn der letzten 12 Monate. Das Kursziel fällt damit höher aus als mit „KGV × Gewinn 12 Monate“. Im Verlauf (keine Schätzhistorie vorhanden): Gewinn der letzten 12 Monate × Median-KGV der 10 Jahre bis zu diesem Monat. Ohne Analystenschätzung wird auch heute der Gewinn der letzten 12 Monate genommen.' },
+    { id: 'kgv12', ser: 'kgv', lab: 'KGV × Gewinn 12 Monate', ex: 'Fairer Wert = gemeldeter Gewinn je Aktie der letzten 12 Monate (Quartals- und Jahresberichte bei der SEC) × Median-KGV der Firma in den letzten 10 Jahren (mind. 36 Monate mit Gewinn). Beide Teile passen zueinander (dasselbe KGV, mit dem die Aktie früher gehandelt wurde); Wachstum ist nicht eingerechnet.' },
+    { id: 'gf', lab: 'Graham-Formel', ex: 'Benjamin Graham (1962, angepasst 1974): fairer Wert = Gewinn je Aktie × (8,5 + 2 × g) × 4,4 ÷ Y. 8,5 = KGV einer Firma ohne Wachstum; g = Gewinnwachstum in % pro Jahr (hier: die letzten 5 Geschäftsjahre laut SEC, begrenzt auf 0–15 %, weil Graham vorsichtige Annahmen verlangte); 4,4 = Rendite AAA-bewerteter Anleihen 1962; Y = heutige Rendite AAA-bewerteter US-Firmenanleihen (Moody’s, FRED).' },
+    { id: 'gz', lab: 'Graham-Zahl', ex: 'Benjamin Graham: höchster Preis, den ein vorsichtiger Anleger zahlen sollte = √(22,5 × Gewinn je Aktie × Buchwert je Aktie); 22,5 = höchstens KGV 15 × KBV 1,5. Sehr streng: Firmen mit wenig Buchwert (Software, Marken, viele Aktienrückkäufe) erscheinen damit fast immer „überbewertet“.' }];
+  const fvCls = a => a == null ? '' : a <= -30 ? 'g2' : a <= -10 ? 'g1' : a < 10 ? 'n0' : a < 30 ? 'r1' : 'r2';
+  const fvTxt = a => a == null ? '' : a <= -30 ? 'deutlich unter fairem Wert' : a <= -10 ? 'unter fairem Wert' : a < 10 ? 'fair bewertet' : a < 30 ? 'über fairem Wert' : 'deutlich über fairem Wert';
+  const fvChip = a => a == null ? '–' : `<span class="fv-chip ${fvCls(a)}">${a > 0 ? '+' : ''}${nf(a, 0)} %</span>`;
+  // Kurspotenzial = fairer Wert / Kurs - 1 (Weg bis zum fairen Wert); Abstand = Kurs / fairer Wert - 1 (Lage in den Baendern)
+  const fvPot = (v, px) => v && px ? (v / px - 1) * 100 : null;
+  const potTxt = p => p == null ? '–' : `<span class="fv-pot ${p >= 0 ? 'up' : 'dn'}">${p > 0 ? '+' : ''}${nf(p, 0)} %</span>`;
+  function fvWhy(id, I) {
+    if (!I || I.eps == null) return 'Kein Wert: keine Gewinnzahlen der letzten 12 Monate bei der SEC.';
+    if (I.alt) return `Kein heutiger Wert: Gewinn, Buchwert und Aktienzahl liegen zuletzt für ${I.monat ? I.monat.slice(5, 7) + '/' + I.monat.slice(0, 4) : '–'} vollständig vor (Zahlen bis ${dmyS(I.stand)}); der Verlauf im Chart endet dort.`;
+    if (I.eps <= 0 && id !== 'kgv') return 'Kein Wert: Verlust in den letzten 12 Monaten.';
+    if (id === 'kgv' && I.eps <= 0 && I.zk) return 'Kein Wert: Verlust in den letzten 12 Monaten und keine Analystenschätzung.';
+    if (id === 'kgv' || id === 'kgv12') return 'Kein Wert: weniger als 36 Monate mit aussagekräftigem KGV (positiv und höchstens 60) in den letzten 10 Jahren – der Gewinn war zu oft nahe null oder negativ.';
+    if (id === 'gf') return 'Kein Wert: Gewinnwachstum der letzten 5 Jahre nicht berechenbar (Verlustjahr oder weniger als 6 Geschäftsjahre bei der SEC).';
+    return 'Kein Wert: Buchwert (Eigenkapital) negativ oder nicht gemeldet.';
+  }
+  function renderFairAll() {
+    const box = $('#fiFairAll'); if (!box) return;
+    const meth = FVM.some(m => m.id === ST.fvm) ? ST.fvm : 'kgv', srt = ST.fvs || { k: 'a', dir: 1 }, M = FVM.find(m => m.id === meth);
+    const rows = IDX.firms.map(f => { const x = f.fv && f.fv[meth]; return { f, v: x ? x[0] : null, a: x ? x[1] : null, p: x ? fvPot(x[0], f.px) : null }; });
+    const cls = ['g2', 'g1', 'n0', 'r1', 'r2'], cnt = [0, 0, 0, 0, 0];
+    rows.forEach(r => { if (r.a != null) cnt[cls.indexOf(fvCls(r.a))]++; });
+    const key = r => ({ t: r.f.t, n: r.f.n, px: r.f.px, v: r.v, a: r.a, p: r.p })[srt.k];
+    rows.sort((x, y) => { const a = key(x), b = key(y); if (a == null && b == null) return 0; if (a == null) return 1; if (b == null) return -1; return (typeof a === 'string' ? a.localeCompare(b) : a - b) * srt.dir; });
+    const th = (k, lab, left) => `<th data-s="${k}"${left ? ' style="text-align:left"' : ''}>${lab}${srt.k === k ? (srt.dir > 0 ? ' ▲' : ' ▼') : ''}</th>`;
+    const n = cnt.reduce((a, b) => a + b, 0);
+    box.innerHTML = `<section class="panel"><div class="ph"><span>Fairer Wert · alle Firmen</span><span class="eyebrow">${n} von ${IDX.firms.length} Firmen mit Wert</span></div><div class="pb">
+      <div class="seg" id="fvMeth">${FVM.map(m => `<button type="button" data-v="${m.id}" aria-pressed="${m.id === meth}">${esc(m.lab)}</button>`).join('')}</div>
+      <div class="fv-sum">${[['deutlich darunter (≤ −30 %)'], ['darunter (−30 bis −10 %)'], ['fair (±10 %)'], ['darüber (+10 bis +30 %)'], ['deutlich darüber (≥ +30 %)']].map(([l], i) => `<span><span class="fv-chip ${cls[i]}">${cnt[i]}</span> <span class="dim">${l}</span></span>`).join('')}</div>
+      <div class="fv-list"><table class="rc" style="min-width:0"><thead><tr>${th('t', 'Ticker')}${th('n', 'Name', 1)}${th('px', 'Kurs')}${th('v', 'Fairer Wert<br><span class="fv-sub">' + esc(M.lab) + '</span>')}${th('a', 'Abstand<br><span class="fv-sub">Kurs zu fairem Wert</span>')}${th('p', 'Kurspotenzial<br><span class="fv-sub">bis fairer Wert</span>')}<th style="text-align:left">Einordnung</th></tr></thead><tbody>
+      ${rows.map(r => `<tr class="fi-row" data-t="${esc(r.f.t)}"><td><b>${esc(r.f.t)}</b></td><td style="text-align:left">${esc(r.f.n)}</td><td>${r.f.px != null ? nf(r.f.px, 2) + ' $' : '–'}</td><td>${r.v != null ? nf(r.v, 2) + ' $' : '–'}</td><td>${fvChip(r.a)}</td><td>${potTxt(r.p)}</td><td style="text-align:left" class="dim">${r.a != null ? fvTxt(r.a) : 'kein Wert'}</td></tr>`).join('')}</tbody></table></div>
+      <div class="md-explain"><b>${esc(M.lab)}:</b> ${esc(M.ex)} <b>Abstand</b> = Kurs ÷ fairer Wert − 1 (+ = Kurs liegt darüber, − = darunter; danach richten sich die Farben und Bänder wie bei GuruFocus). <b>Kurspotenzial</b> = fairer Wert ÷ Kurs − 1 = so viel müsste der Kurs steigen (+) oder fallen (−), um den fairen Wert zu erreichen. Beispiel: Kurs 100 $, fairer Wert 300 $ → Abstand −67 %, Kurspotenzial +200 %. Kein Wert z. B. bei Verlust in den letzten 12 Monaten, negativem Eigenkapital oder zu kurzer Historie. Spaltenkopf antippen = sortieren, Zeile antippen = Firma unten öffnen.</div>
+      <div class="note">Nur eine Einordnung, keine Kaufempfehlung: Jede Methode beruht auf Annahmen (Ziel-KGV, Wachstum, Zins). Ob der Abstand zum fairen Wert die künftige Rendite vorhersagt, ist hier nicht getestet.</div>
+    </div></section>`;
+    box.querySelectorAll('#fvMeth button').forEach(b => b.addEventListener('click', () => { ST.fvm = b.dataset.v; store.set('state', ST); renderFairAll(); if (CUR && CUR.t) renderFair(CUR); }));
+    box.querySelectorAll('th[data-s]').forEach(h => h.addEventListener('click', () => { const k = h.dataset.s; ST.fvs = { k, dir: srt.k === k ? -srt.dir : 1 }; store.set('state', ST); renderFairAll(); }));
+    box.querySelector('tbody').addEventListener('click', e => { const tr = e.target.closest('tr.fi-row'); if (tr) { select(tr.dataset.t); window.scrollTo({ top: $('#fiHead').offsetTop - 10, behavior: 'smooth' }); } });
+  }
+  let FV = null;
+  function renderFair(F) {
+    const box = $('#fiFair'); if (!box) return;
+    const meth = FVM.some(m => m.id === ST.fvm) ? ST.fvm : 'kgv', N = F.fvn || {}, I = F.fvi || {}, M = FVM.find(m => m.id === meth);
+    if (!F.fv || !F.fv.px) { box.innerHTML = ''; FV = null; return; }
+    box.innerHTML = `<section class="panel"><div class="ph"><span>Fairer Wert ${esc(F.t)}</span><span class="eyebrow">Kurs ${F.px != null ? nf(F.px, 2) + ' $' : '–'}${F.pxd ? ' am ' + dmyS(F.pxd) : ''}</span></div><div class="pb">
+      <div class="fv-cards">${FVM.map(m => { const x = N[m.id]; return `<div class="fv-card" role="button" tabindex="0" data-v="${m.id}" aria-pressed="${m.id === meth}"><div class="dim">${esc(m.lab)}</div>
+        ${x ? `<div class="v">${nf(x.v, 2)} $</div><div>${fvChip(x.abst)} <span class="dim">${esc(fvTxt(x.abst))}</span></div><div class="h">Kurspotenzial bis zum fairen Wert: ${potTxt(fvPot(x.v, F.px))}</div><div class="h">${esc(x.how)}${x.stand ? ` · Zahlen bis ${dmyS(x.stand)}` : ''}</div>` : `<div class="v">–</div><div class="h">${esc(fvWhy(m.id, I))}</div>`}</div>`; }).join('')}</div>
+      <div class="filters"><div class="fld"><label>Zeitraum</label><div class="seg" id="fvPer">${['max', '20', '10', '5'].map(v => `<button type="button" data-v="${v}" aria-pressed="${(ST.fvp || '10') === v}">${v === 'max' ? 'Max' : v + ' J'}</button>`).join('')}</div></div>
+      <div class="fld"><label>Skala</label><div class="seg" id="fvSc"><button type="button" data-v="log" aria-pressed="${ST.fvl !== false}">Logarithmisch</button><button type="button" data-v="lin" aria-pressed="${ST.fvl === false}">Linear</button></div></div></div>
+      <div class="chartbox" id="fi_fv"></div>
+      <div class="note">Linie: Monatsschlusskurs (split-bereinigt). Gestrichelt: fairer Wert „${esc(M.lab)}“, je Monat nur mit den damals schon veröffentlichten Zahlen, geglättet über die letzten 12 Monate (durchgehender Verlauf ohne Sprünge bei jedem Bericht, kein Blick in die Zukunft); die Karten oben zeigen den genauen heutigen Wert. Flächen (wie bei GuruFocus): grün = Kurs bis 10 % bzw. 10–30 % unter dem fairen Wert, rot = bis 10 % bzw. 10–30 % darüber; je weiter außen, desto kräftiger die Farbe (Grenzen ±10 % und ±30 % rechts beschriftet). Liegt der Kurs unter dem grünen Band, ist die Aktie nach dieser Methode mehr als 30 % billiger als der faire Wert; über dem roten Band mehr als 30 % teurer. Ring rechts = heutiger fairer Wert${meth === 'kgv' ? ' (mit dem erwarteten Gewinn der Analysten)' : ''}. Karte oben antippen = Methode wechseln.</div>
+      <div class="md-explain"><b>${esc(M.lab)}:</b> ${esc(M.ex)}</div>
+    </div></section>`;
+    const un = s => { if (!s || !s.m0) return s; let y = +s.m0.slice(0, 4), mo = +s.m0.slice(5, 7); const d = [], v = []; s.v.forEach(x => { if (x != null) { d.push(`${y}-${String(mo).padStart(2, '0')}`); v.push(x); } if (++mo > 12) { mo = 1; y++; } }); return { d, v }; };
+    FV = { F, meth, px: un(F.fv.px), fv: un(F.fv[M.ser || meth]), now: N[meth] || null };
+    box.querySelectorAll('.fv-card').forEach(c => { const go = () => { ST.fvm = c.dataset.v; store.set('state', ST); renderFair(F); renderFairAll(); }; c.addEventListener('click', go); c.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } }); });
+    box.querySelectorAll('#fvPer button').forEach(b => b.addEventListener('click', () => { ST.fvp = b.dataset.v; store.set('state', ST); box.querySelectorAll('#fvPer button').forEach(x => x.setAttribute('aria-pressed', String(x === b))); drawFair(); }));
+    box.querySelectorAll('#fvSc button').forEach(b => b.addEventListener('click', () => { ST.fvl = b.dataset.v === 'log'; store.set('state', ST); box.querySelectorAll('#fvSc button').forEach(x => x.setAttribute('aria-pressed', String(x === b))); drawFair(); }));
+    drawFair();
+  }
+  // wie GuruFocus: Farbverlauf vom fairen Wert nach aussen kraeftiger (rot bis +30 %, gruen bis -30 %), ausserhalb kein Band
+  const BANDS = []; for (let k = 0; k < 15; k++) { const op = (0.06 + k * 0.028).toFixed(3);
+    BANDS.push([1 + k * 0.02, 1 + (k + 1) * 0.02, 'bear', op], [1 - (k + 1) * 0.02, 1 - k * 0.02, 'bull', op]); }
+  // weiche Kurve durch die Punkte (monotone kubische Interpolation, kein Ueberschwingen): Liste von Bezier-Segmenten
+  function smoothSegs(P) {
+    const n = P.length, d = [], m = [];
+    for (let i = 0; i < n - 1; i++) d.push((P[i + 1][1] - P[i][1]) / ((P[i + 1][0] - P[i][0]) || 1e-9));
+    for (let i = 0; i < n; i++) m.push(i === 0 ? d[0] : i === n - 1 ? d[n - 2] : d[i - 1] * d[i] <= 0 ? 0 : 2 / (1 / d[i - 1] + 1 / d[i]));
+    const out = [];
+    for (let i = 0; i < n - 1; i++) { const h = (P[i + 1][0] - P[i][0]) / 3;
+      out.push([P[i], [P[i][0] + h, P[i][1] + m[i] * h], [P[i + 1][0] - h, P[i + 1][1] - m[i + 1] * h], P[i + 1]]); }
+    return out;
+  }
+  const fx = q => q[0].toFixed(1) + ' ' + q[1].toFixed(1);
+  const segD = S => S.map(s => `C${fx(s[1])} ${fx(s[2])} ${fx(s[3])}`).join('');
+  const revSegs = S => S.slice().reverse().map(s => [s[3], s[2], s[1], s[0]]);
+  function drawFair() {
+    const box = $('#fi_fv'); if (!FV || !box) return;
+    const { F, px, fv, now } = FV, per = ST.fvp || '10';
+    let tp = px.d.map(toT), vp = [...px.v];
+    // gleitend geglaettet wie bei GuruFocus (durchgehende Linie statt Spruengen bei jedem Bericht): geometrisches Mittel
+    // der letzten 12 Monatswerte, nur Vergangenheit (kein Blick in die Zukunft); Luecken ueber 3 Monate beginnen neu
+    const fvm = new Map();
+    if (fv) { let buf = [], prev = null; fv.d.forEach((d, i) => {
+      const t = toT(d); if (prev != null && t - prev > 3.5 * 2.63e9) buf = []; prev = t;
+      buf.push(Math.log(fv.v[i])); if (buf.length > 12) buf.shift();
+      fvm.set(d, Math.exp(buf.reduce((a, b) => a + b, 0) / buf.length)); }); }
+    const tNow = F.pxd ? toT(F.pxd) : null;
+    const tEnd = Math.max(tp[tp.length - 1], tNow || 0);
+    const tStart = per === 'max' ? tp[0] : Date.UTC(new Date(tEnd).getUTCFullYear() - +per, new Date(tEnd).getUTCMonth(), 1);
+    const months = px.d.filter((d, i) => tp[i] >= tStart);
+    vp = vp.filter((_, i) => tp[i] >= tStart); tp = tp.filter(t => t >= tStart);
+    const W = Math.max(320, Math.min(1300, Math.round(box.clientWidth || 900))), H = W < 520 ? 300 : 400;
+    if (tp.length < 2) { box.innerHTML = `<svg viewBox="0 0 ${W} ${H}"><text x="${W / 2}" y="${H / 2}" text-anchor="middle" fill="${C('muted')}">Zu wenig Daten in diesem Zeitraum</text></svg>`; return; }
+    const fvVals = months.map(d => fvm.get(d)).filter(x => x != null);
+    const allV = [...vp, ...fvVals.flatMap(x => [x * 0.7, x * 1.3]), ...(now ? [now.v * 0.7, now.v * 1.3] : []), ...(F.px ? [F.px] : [])].filter(x => x > 0);
+    const lg = ST.fvl !== false && allV.length && Math.min(...allV) > 0;
+    const f = lg ? Math.log10 : x => x;
+    let lo = f(Math.min(...allV)), hi = f(Math.max(...allV)); if (hi - lo < 1e-9) { hi += 0.5; lo -= 0.5; }
+    const pad = (hi - lo) * 0.07; lo -= pad; hi += pad;
+    const Lp = 8, Rp = 70, Tp = 12, Bp = 26, t0 = tp[0], t1 = Math.max(tEnd, t0 + 864e5);
+    const X = t => Lp + (t - t0) / (t1 - t0) * (W - Lp - Rp), Y = y => Tp + (1 - (f(Math.max(y, 1e-9)) - lo) / (hi - lo)) * (H - Tp - Bp);
+    let g = `<defs><clipPath id="fvclip"><rect x="${Lp}" y="${Tp}" width="${W - Lp - Rp}" height="${H - Tp - Bp}"/></clipPath></defs>`;
+    // Teilstriche
+    let yt;
+    if (lg) { const a = 10 ** lo, z = 10 ** hi, c = []; for (let e = Math.floor(lo); e <= Math.ceil(hi); e++) for (const m of [1, 2, 5]) { const x = m * 10 ** e; if (x >= a && x <= z) c.push(x); } yt = c.length >= 3 ? c : ticks(a, z, 5).out; }
+    else yt = ticks(lo, hi, 5).out;
+    for (const y of yt) { const yy = Y(y).toFixed(1); g += `<line x1="${Lp}" x2="${W - Rp}" y1="${yy}" y2="${yy}" stroke="${C('line')}"/><text x="${W - Rp + 6}" y="${+yy + 4}" fill="${C('muted')}" font-family="var(--mono)" font-size="10.5">${nf(y, y < 10 ? 2 : 0)} $</text>`; }
+    const y0 = new Date(t0).getUTCFullYear(), y1 = new Date(t1).getUTCFullYear(), pxY = (W - Lp - Rp) / Math.max(1, (t1 - t0) / 3.156e10);
+    const stp = [1, 2, 5, 10].find(k => pxY * k >= 40) || 20;
+    for (let y = Math.ceil(y0 / stp) * stp; y <= y1; y += stp) { const x = X(Date.UTC(y, 0, 1)); if (x < Lp || x > W - Rp) continue; g += `<text x="${x.toFixed(1)}" y="${H - 7}" text-anchor="middle" fill="${C('muted')}" font-family="var(--mono)" font-size="10.5">${y}</text>`; }
+    // Baender um den fairen Wert (zusammenhaengende Monatsabschnitte)
+    const segs = []; let cur = [];
+    let gap = 0;   // Luecken bis 3 Monate ueberbruecken
+    months.forEach((d, i) => { const v = fvm.get(d); if (v != null) { cur.push([tp[i], v]); gap = 0; } else if (cur.length && ++gap > 3) { segs.push(cur); cur = []; } });
+    if (cur.length) segs.push(cur);
+    if (tNow && segs.length) { const last = segs[segs.length - 1], lp = last[last.length - 1]; if (fvm.get(months[months.length - 1]) != null && tNow > lp[0]) last.push([tNow, lp[1]]); }
+    g += `<g clip-path="url(#fvclip)">`;
+    for (const sg of segs) {
+      if (sg.length < 2) continue;
+      const edge = f => smoothSegs(sg.map(([t, v]) => [X(t), Y(v * f)]));
+      for (const [a, b, col, op] of BANDS) {
+        const up = edge(b), dn = revSegs(edge(a));
+        g += `<path d="M${fx(up[0][0])}${segD(up)}L${fx(dn[0][0])}${segD(dn)}Z" fill="${C(col)}" fill-opacity="${op}" stroke="none"/>`;
+      }
+      const mid = edge(1);
+      g += `<path d="M${fx(mid[0][0])}${segD(mid)}" fill="none" stroke="${C('fg')}" stroke-width="1.8" stroke-dasharray="7 4"/>`;
+    }
+    // Kurs
+    let d = ''; tp.forEach((t, i) => { d += (i ? 'L' : 'M') + X(t).toFixed(1) + ' ' + Y(vp[i]).toFixed(1); });
+    if (F.px && tNow && tNow > tp[tp.length - 1]) d += `L${X(tNow).toFixed(1)} ${Y(F.px).toFixed(1)}`;
+    g += `<path d="${d}" fill="none" stroke="${C('accent')}" stroke-width="1.9" stroke-linejoin="round"/></g>`;
+    // Bandbeschriftung rechts am letzten fairen Wert
+    const lastSeg = segs.length ? segs[segs.length - 1] : null;
+    if (lastSeg && lastSeg.length) {
+      const [lt, lv] = lastSeg[lastSeg.length - 1];
+      let prev = -99;   // nur Beschriftungen mit genug Abstand zueinander
+      if (X(lt) > W - Rp - 30) for (const [fct, lab] of [[1.3, '+30 %'], [1.1, '+10 %'], [0.9, '−10 %'], [0.7, '−30 %']]) { const yy = Y(lv * fct); if (yy - prev < 12) continue; prev = yy; if (yy > Tp + 6 && yy < H - Bp - 2) g += `<text x="${W - Rp - 4}" y="${(yy + 3.5).toFixed(1)}" text-anchor="end" fill="${C('fg-2')}" font-family="var(--mono)" font-size="9.5">${lab}</text>`; }
+    }
+    if (now && tNow) g += `<circle cx="${X(tNow).toFixed(1)}" cy="${Y(now.v).toFixed(1)}" r="5" fill="none" stroke="${C('fg')}" stroke-width="2"/>`;
+    if (F.px && tNow) g += `<circle cx="${X(tNow).toFixed(1)}" cy="${Y(F.px).toFixed(1)}" r="4" fill="${C('accent')}" stroke="${C('bg')}" stroke-width="1.4"/>`;
+    g += `<g class="fi-x" pointer-events="none"></g>`;
+    box.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Kurs und fairer Wert">${g}</svg><div class="tip fi-tip" hidden></div>`;
+    Object.assign(FV, { X, Y, W, H, tp, vp, months, fvm, Lp, Rp, Tp, Bp, tNow });
+  }
+  function hoverFair(ev) {
+    const box = ev.target.closest && ev.target.closest('#fi_fv'); if (!box || !FV || !FV.X) return;
+    const svg = box.querySelector('svg'); if (!svg) return;
+    const c = FV, r = svg.getBoundingClientRect(), k = c.W / r.width, x = (ev.clientX - r.left) * k;
+    if (x < c.Lp || x > c.W - c.Rp) return;
+    const pts = c.tp.map((t, i) => ({ t, p: c.vp[i], f: c.fvm.get(c.months[i]), lab: c.months[i].slice(5, 7) + '.' + c.months[i].slice(0, 4) }));
+    if (c.tNow && c.F.px && c.tNow > c.tp[c.tp.length - 1]) pts.push({ t: c.tNow, p: c.F.px, f: c.fvm.get(c.months[c.months.length - 1]) || null, lab: 'heute (' + dmyS(c.F.pxd) + ')' });
+    let best = pts[0]; for (const q of pts) if (Math.abs(c.X(q.t) - x) < Math.abs(c.X(best.t) - x)) best = q;
+    const lx = c.X(best.t).toFixed(1), ab = best.f ? (best.p / best.f - 1) * 100 : null;
+    svg.querySelector('g.fi-x').innerHTML = `<line x1="${lx}" x2="${lx}" y1="${c.Tp}" y2="${c.H - c.Bp}" stroke="${C('fg-2')}" stroke-dasharray="3 3"/><circle cx="${lx}" cy="${c.Y(best.p).toFixed(1)}" r="4" fill="${C('accent')}"/>` + (best.f ? `<circle cx="${lx}" cy="${c.Y(best.f).toFixed(1)}" r="4" fill="none" stroke="${C('fg')}" stroke-width="1.6"/>` : '');
+    const tip = box.querySelector('.fi-tip');
+    tip.innerHTML = `<div class="t">${esc(best.lab)}</div><div class="r"><span>Kurs</span><b>${nf(best.p, 2)} $</b></div><div class="r"><span>Fairer Wert (geglättet)</span><b>${best.f ? nf(best.f, 2) + ' $' : '–'}</b></div>${ab != null ? `<div class="r"><span>Abstand</span><b>${fvChip(ab)}</b></div><div class="r"><span>Kurspotenzial</span><b>${potTxt(fvPot(best.f, best.p))}</b></div><div class="r"><span></span><b>${esc(fvTxt(ab))}</b></div>` : ''}`;
+    tip.hidden = false; placeTip(box, tip, lx / k);
+  }
   async function select(t) {
     const f0 = byT[t]; if (!f0) return;
     ST.t = t; store.set('state', ST);
@@ -1904,8 +2085,10 @@ window.renderFirmen = async function () {
       s.v.forEach(x => { if (x != null) { d.push(`${y}-${String(mo).padStart(2, '0')}`); v.push(x); } if (++mo > 12) { mo = 1; y++; } });
       s.d = d; s.v = v;
     }
-    if (!F) { $('#fiHead').innerHTML = '<div class="panel err">Für diese Firma liegen keine Daten vor.</div>'; $('#fiCharts').innerHTML = ''; $('#fiPrice').innerHTML = ''; return; }
+    if (!F) { $('#fiHead').innerHTML = '<div class="panel err">Für diese Firma liegen keine Daten vor.</div>'; $('#fiCharts').innerHTML = ''; $('#fiPrice').innerHTML = ''; $('#fiFair').innerHTML = ''; FV = null; return; }
     CUR = F;
+    renderFair(F);
+    document.querySelectorAll('#fiFairAll tr.fi-row').forEach(tr => tr.classList.toggle('sel', tr.dataset.t === t));
     renderPrice(F.t, f0.c);
     const pv = (k, lab) => {
       const mm = MET.find(x => x.id === k), mt = META(F, k); if (!mm || !F.now || F.now[k] == null) return '';
@@ -1937,7 +2120,8 @@ window.renderFirmen = async function () {
       b.parentElement.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', String(x === b))); draw(k);
     }));
   }
-  let rz = null; window.addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => { Object.keys(CH).forEach(draw); drawPrice(); }, 150); });
+  let rz = null; window.addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => { Object.keys(CH).forEach(draw); drawPrice(); drawFair(); }, 150); });
+  renderFairAll();
   await select(byT[ST.t] ? ST.t : sorted[0].t);
 };
 </script>

@@ -126,6 +126,17 @@ Investitionen, wo der Standardposten fehlt (nur wenn eindeutig), und der Umsatzp
 `berichte.py` liest außerdem je jüngstem Bericht Deckblatt (Aktien je Gattung) und Bilanz (Schuldenzeilen, Segmentblöcke).
 Das Börsenkürzel gehört zu der Gattung, deren Name dem Titel des Wertpapiers entspricht (A. O. Smith: „Common Stock“,
 nicht „Class A“; Nike: „Class B“); das gilt auch für zwischengespeicherte Deckblätter (`fix_symbol_class`).
+**Fairer Wert** (oben im Reiter: Übersicht aller Firmen, sortierbar, und je Firma Kurs gegen fairen Wert mit Zonen
+±10 % / ±30 %, grün darunter, rot darüber; `fair_value`, `fair_now` in `firmen.py`, Felder `fv`, `fvn`, `fvi` je Firma,
+`px`/`fv` im Index). Vier Methoden: **KGV × erwarteter Gewinn** = Gewinn je Aktie nächstes Geschäftsjahr (Yahoo
+`forwardEps`, ohne Schätzung Gewinn 12 Monate) × Median des eigenen KGV der letzten 10 Jahre (mind. 36 Monatswerte mit
+KGV zwischen 0 und 60 – höheres KGV heißt Gewinn nahe null und ist nicht aussagekräftig, z. B. Insulet früher bis 33.690; die Schätzung liegt im Median rund 24 % über dem Gewinn 12 Monate, daher höheres Ziel); **KGV × Gewinn
+12 Monate** = gemeldeter Gewinn 12 Monate × dasselbe Median-KGV; **Graham-Formel** = EPS 12 Monate × (8,5 + 2g) × 4,4 ÷ Y, g = Wachstum des Jahres-EPS über 5 Geschäftsjahre
+(beide positiv, begrenzt 0–15 %), Y = Moody's AAA-Rendite (FRED `AAA`); **Graham-Zahl** = √(22,5 × EPS × Buchwert je Aktie).
+Der Verlauf nutzt je Monat nur damals eingereichte Zahlen (EPS 12 Monate statt Schätzung, da es keine Schätzhistorie gibt).
+Heutiger Wert nur, wenn Gewinn, Buchwert und Aktienzahl für den aktuellen Kursmonat vollständig vorliegen (sonst `fvi.alt`).
+Abstand = Kurs ÷ fairer Wert − 1 (Farben/Bänder), Kurspotenzial = fairer Wert ÷ Kurs − 1 (Weg bis zum fairen Wert). Der Verlauf im Chart ist über 12 Monate geglättet (nur Vergangenheit).
+Nur Einordnung, kein Signal: ob der Abstand künftige Renditen vorhersagt, ist nicht getestet.
 `pruefe_firmen.py` prüft jeden Basiswert des letzten Geschäftsjahres gegen die Tabellen des Jahresberichts, dazu zum jüngsten
 Bericht Finanzschulden (Regel gegen Bilanzzeilen), Kasse und Deckblatt-Aktienzahl.
 Makrodaten: Shiller-KGV des S&P 500 (Robert Shiller, shillerdata.com, `ie_data.xls`, ab 1881) mit Durchschnitt, Hoch 1929

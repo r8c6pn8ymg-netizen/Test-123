@@ -1311,3 +1311,94 @@ def test_firmen_referenzen_aus_dem_stand():
     for tk in ("AAPL", "T", "KO", "GM", "BRK.B", "DVN"):
         r = _firm(tk)
         assert set(r["now"]) <= set(r["meta"])
+
+
+# --- Fairer Wert (KGV x EPS, Graham-Formel, Graham-Zahl) ---------------------------------------------
+def _fv_base():
+    """Quartalsbasis: Gewinn 12 Monate 10 je Aktie (100 Aktien), Buchwert 40 je Aktie, eingereicht 15.02. jedes Jahr."""
+    idx = pd.to_datetime([f"{y}-12-31" for y in range(2010, 2026)])
+    return pd.DataFrame({"ni": 1000.0, "eq": 4000.0, "shares": 100.0,
+                         "filed": pd.to_datetime([f"{y + 1}-02-15" for y in range(2010, 2026)])}, index=idx)
+
+
+def test_fair_value_formeln_und_kein_vorgriff():
+    import firmen
+    base = _fv_base()
+    close = pd.Series(200.0, index=pd.date_range("2011-01-01", "2026-12-01", freq="MS"))   # KGV immer 20
+    fy = pd.DataFrame({"eps": [10.0 * 1.1 ** i for i in range(16)],
+                       "filed": base["filed"].values}, index=base.index)
+    aaa = pd.Series(5.5, index=pd.date_range("2000-01-01", "2026-12-01", freq="MS"))
+    fv = firmen.fair_value(base, close, fy, aaa)
+    # Januar 2011: erster Bericht erst am 15.02.2011 eingereicht -> noch kein Wert (kein Vorgriff)
+    assert pd.Timestamp("2011-01-01") not in fv["gz"] and pd.Timestamp("2011-02-01") in fv["gz"]
+    # Graham-Zahl = Wurzel(22,5 x 10 x 40) = 94,87
+    assert fv["gz"][pd.Timestamp("2020-06-01")] == pytest.approx((22.5 * 10 * 40) ** 0.5)
+    # Ziel-KGV erst nach 36 Monatswerten; dann 10 x Median 20 = 200
+    assert pd.Timestamp("2013-12-01") not in fv["kgv"]
+    assert fv["kgv"][pd.Timestamp("2014-01-01")] == pytest.approx(200.0)
+    # Graham-Formel: Wachstum 10 %/J (5 Jahre), Y = 5,5 -> 10 x (8,5 + 20) x 4,4 / 5,5 = 228
+    assert fv["gf"][pd.Timestamp("2020-06-01")] == pytest.approx(10 * (8.5 + 2 * 10.0) * 4.4 / 5.5, rel=1e-3)
+    # vor 6 veroeffentlichten Jahreswerten kein Wachstum -> keine Graham-Formel
+    assert pd.Timestamp("2015-06-01") not in fv["gf"] and pd.Timestamp("2016-03-01") in fv["gf"]
+    assert fv["info"]["monat"] == "2026-12" and fv["info"]["n_pe"] == 120
+
+
+def test_fair_value_verlust_und_negatives_eigenkapital():
+    import firmen
+    base = _fv_base()
+    base.loc[base.index[-1], "ni"] = -500.0
+    base.loc[base.index[-2], "eq"] = -100.0
+    close = pd.Series(200.0, index=pd.date_range("2011-01-01", "2026-12-01", freq="MS"))
+    fv = firmen.fair_value(base, close, pd.DataFrame(columns=["eps", "filed"]), None)
+    assert pd.Timestamp("2026-06-01") not in fv["kgv"] and pd.Timestamp("2026-06-01") not in fv["gz"]   # Verlust
+    assert pd.Timestamp("2025-06-01") in fv["kgv"] and pd.Timestamp("2025-06-01") not in fv["gz"]       # EK negativ
+    assert fv["gf"] == {}                                                                              # ohne Zins/Wachstum
+    val, info = firmen.fair_now(fv, 200.0, 12.0)
+    assert info["eps"] == -5.0 and set(val) == {"kgv"}           # Verlust heute: nur Kursziel mit erwartetem Gewinn
+    assert val["kgv"]["v"] == pytest.approx(12.0 * 20.0)
+    assert firmen.fair_now(fv, 200.0, None)[0] == {}             # ohne Schaetzung: kein Wert
+
+
+def test_eps_wachstum_begrenzt_und_nur_veroeffentlicht():
+    import firmen
+    d = pd.to_datetime([f"{y}-12-31" for y in range(2015, 2022)])
+    fy = pd.DataFrame({"eps": [1.0, 1.2, 1.5, 2.0, 3.0, 4.0, 8.0], "filed": d + pd.Timedelta(days=50)}, index=d)
+    assert firmen.eps_growth(fy, 4) is None                           # erst 5 Jahreswerte veroeffentlicht
+    assert firmen.eps_growth(fy, 5) == pytest.approx(15.0)            # 4^(1/5)-1 = 32 % -> Obergrenze 15 %
+    fy2 = fy.copy(); fy2["eps"] = [2.0, 1.9, 1.8, 1.7, 1.6, 1.5, 1.4]
+    assert firmen.eps_growth(fy2, 5) == 0.0                           # Rueckgang -> Untergrenze 0 %
+    fy3 = fy.copy(); fy3.iloc[1, 0] = -0.5
+    assert firmen.eps_growth(fy3, 6) is None                          # Startjahr mit Verlust
+    fy4 = fy.copy(); fy4.iloc[0, 0] = 2.0
+    assert firmen.eps_growth(fy4, 5) == pytest.approx(((4.0 / 2.0) ** (1 / 5) - 1) * 100, rel=1e-3)
+
+
+def test_fair_now_analystenschaetzung_und_abstand():
+    import firmen
+    fv = {"px": {pd.Timestamp("2026-11-01"): 280.0, pd.Timestamp("2026-12-01"): 300.0}, "kgv": {}, "gf": {pd.Timestamp("2026-12-01"): 150.0}, "gz": {pd.Timestamp("2026-11-01"): 90.0},
+          "info": {"eps": 10.0, "bv": 40.0, "zk": 20.0, "n_pe": 120, "g": 5.0, "y": 5.0, "stand": "2026-09-30", "monat": "2026-12"}}
+    val, _ = firmen.fair_now(fv, 300.0, 12.0)
+    assert val["kgv"]["v"] == pytest.approx(240.0) and val["kgv"]["abst"] == pytest.approx(25.0)
+    assert "Analysten" in val["kgv"]["how"]
+    assert val["gf"]["abst"] == pytest.approx(100.0)
+    assert "gz" not in val                                            # letzter Wert nicht aus dem aktuellen Monat
+    val2, _ = firmen.fair_now(fv, 300.0, None)                        # ohne Schaetzung: Gewinn 12 Monate
+    assert val2["kgv"]["v"] == pytest.approx(200.0) and "keine Analystenschätzung" in val2["kgv"]["how"]
+    assert val["kgv12"]["v"] == pytest.approx(200.0) and val["kgv12"]["abst"] == pytest.approx(50.0)
+    # Zahlen nicht fuer den letzten Kursmonat vollstaendig (z. B. Aktienzahl fehlt seither): kein heutiger Wert
+    fv["px"][pd.Timestamp("2027-01-01")] = 310.0
+    val3, info3 = firmen.fair_now(fv, 310.0, 12.0)
+    assert val3 == {} and info3["alt"] is True and "alt" not in fv["info"]
+
+
+def test_fair_value_kgv_ueber_60_zaehlt_nicht():
+    import firmen
+    base = _fv_base()
+    # Kurs 1.000 bei Gewinn 10 je Aktie = KGV 100 bis Ende 2019, danach Kurs 200 = KGV 20
+    close = pd.Series(1000.0, index=pd.date_range("2011-01-01", "2026-12-01", freq="MS"))
+    close[close.index >= "2020-01-01"] = 200.0
+    fv = firmen.fair_value(base, close, pd.DataFrame(columns=["eps", "filed"]), None)
+    assert pd.Timestamp("2019-06-01") not in fv["kgv"]                    # nur KGV 100: nicht aussagekraeftig
+    assert pd.Timestamp("2022-11-01") not in fv["kgv"]                    # erst 35 Monate mit KGV <= 60
+    assert fv["kgv"][pd.Timestamp("2022-12-01")] == pytest.approx(200.0)  # Median nur aus KGV 20, nicht 100
+    assert fv["info"]["zk"] == pytest.approx(20.0) and fv["info"]["n_pe"] == 84
