@@ -1072,7 +1072,7 @@ def compute(f: dict, close: pd.Series, splits: pd.Series, cpi: pd.Series | None 
                     cape[m] = float(c.loc[m]) / avg
             if cape:
                 out["cape"] = {"d": [str(x.date())[:7] for x in cape], "v": [round(float(x), 4) for x in cape.values()]}
-    if len(c) and not base.empty:
+    if len(c):   # auch ohne Bewertungsbasis: Kurs und heutiger Wert aus den heutigen Kennzahlen
         fyb2 = pd.DataFrame({"eps": v["eps"]["val0"].reindex(idx).astype(float) / ratio,
                              "filed": pd.concat([v[k]["filed0"].reindex(idx) for k in ("rev", "ni")], axis=1).min(axis=1)}).dropna()
         if not fyb2.empty:   # Jahres-EPS auf heutige Split-Basis (wie Shiller-KGV)
@@ -1086,7 +1086,7 @@ def compute(f: dict, close: pd.Series, splits: pd.Series, cpi: pd.Series | None 
 
 # ------------------------------------------------------------------ Fairer Wert (KGV x EPS, Graham)
 FV_PE_YEARS, FV_PE_MIN = 10, 36      # Ziel-KGV: Median des eigenen KGV der letzten 10 Jahre, mind. 36 Monatswerte
-FV_PE_MAX = 60                        # KGV ueber 60 = Gewinn nahe null, nicht aussagekraeftig (zaehlt nicht zum Median)
+FV_PE_HINT = 60                       # Ziel-KGV ueber 60: Hinweis (frueher Gewinn nahe null, Wert wenig aussagekraeftig)
 FV_G_YEARS, FV_G_CAP = 5, (0.0, 15.0)  # Graham-Formel: Gewinnwachstum der letzten 5 Geschaeftsjahre, begrenzt auf 0-15 %
 
 
@@ -1109,8 +1109,8 @@ def eps_growth(fy_eps: pd.DataFrame, upto: int) -> float | None:
 
 def fair_value(base: pd.DataFrame, close: pd.Series, fy_eps: pd.DataFrame, aaa: pd.Series | None) -> dict:
     """Fairer Wert je Monat, nur mit damals veroeffentlichten Zahlen (Bewertungsbasis ab Einreichung):
-    kgv = Gewinn je Aktie (12 Monate) x Median des eigenen KGV der letzten 10 Jahre bis zu diesem Monat
-          (nur Monate mit KGV bis FV_PE_MAX; mind. FV_PE_MIN solche Monate),
+    kgv = Gewinn je Aktie (12 Monate) x Median des eigenen positiven KGV der letzten 10 Jahre bis zu diesem Monat
+          (mind. FV_PE_MIN Monate; ohne Obergrenze, ueber FV_PE_HINT nur Hinweis),
     gf  = Graham-Formel EPS x (8,5 + 2g) x 4,4 / Y (g = Gewinnwachstum 5 Jahre, Y = Rendite AAA-Firmenanleihen),
     gz  = Graham-Zahl Wurzel(22,5 x EPS x Buchwert je Aktie).
     Gewinn und Buchwert je Aktie = Gewinn bzw. Eigenkapital / Aktien (heutige Split-Basis, wie die Kurse).
@@ -1118,8 +1118,11 @@ def fair_value(base: pd.DataFrame, close: pd.Series, fy_eps: pd.DataFrame, aaa: 
     c = close.dropna()
     out = {k: {} for k in ("px", "kgv", "gf", "gz")}
     info = {}
+    now = {"g_now": eps_growth(fy_eps, len(fy_eps) - 1) if not fy_eps.empty else None,
+           "y_now": float(aaa.dropna().iloc[-1]) if aaa is not None and len(aaa.dropna()) else None}
     if not len(c) or base.empty:
-        return {**out, "info": info}
+        out["px"] = {m: float(x) for m, x in c.items()}
+        return {**out, "info": now}
     mi = c.index
     pos = base["filed"].searchsorted(mi + pd.offsets.MonthEnd(0), side="right") - 1
     fpos = fy_eps["filed"].searchsorted(mi + pd.offsets.MonthEnd(0), side="right") - 1 if not fy_eps.empty else [-1] * len(mi)
@@ -1134,7 +1137,7 @@ def fair_value(base: pd.DataFrame, close: pd.Series, fy_eps: pd.DataFrame, aaa: 
             continue
         eps = float(r["ni"] / r["shares"])
         bv = float(r["eq"] / r["shares"]) if pd.notna(r["eq"]) else float("nan")
-        if eps > 0 and px / eps <= FV_PE_MAX:
+        if eps > 0:
             pe_hist.append((m, px / eps))
         start = m - pd.DateOffset(years=FV_PE_YEARS)
         win = [x for d, x in pe_hist if d > start]
@@ -1149,41 +1152,54 @@ def fair_value(base: pd.DataFrame, close: pd.Series, fy_eps: pd.DataFrame, aaa: 
             out["gz"][m] = float(np.sqrt(22.5 * eps * bv))
         info = {"eps": eps, "bv": bv if np.isfinite(bv) else None, "zk": zk, "n_pe": len(win), "g": g, "y": y,
                 "stand": str(base.index[q].date()), "monat": str(m.date())[:7]}
-    return {**out, "info": info}
+    return {**out, "info": {**info, **now}}
 
 
-def fair_now(fv: dict, px: float | None, fe: float | None) -> tuple[dict, dict]:
-    """Heutiger fairer Wert je Methode mit Rechenweg. Kursziel KGV x EPS mit der Analystenschaetzung fuer das naechste
-    Geschaeftsjahr (Yahoo), ohne Schaetzung mit dem Gewinn der letzten 12 Monate; kgv12 immer mit dem Gewinn der letzten
-    12 Monate; Graham mit den Werten des letzten Monats. Nur wenn die Zahlen fuer den letzten Kursmonat vollstaendig
-    sind (sonst info['alt']). Abstand = heutiger Kurs / fairer Wert - 1."""
+def fair_now(fv: dict, px: float | None, fe: float | None, now: dict | None = None) -> tuple[dict, dict]:
+    """Heutiger fairer Wert je Methode mit Rechenweg. Gewinn und Buchwert je Aktie wie die heutigen Kennzahlen des
+    Cockpits: Kurs / KGV bzw. Kurs / KBV (now = nur Kennzahlen mit Status ok; geprueft Aktienzahl vom Deckblatt);
+    ohne sie die Werte des letzten Monats der Bewertungsbasis, aber nur wenn diese fuer den letzten Kursmonat
+    vollstaendig ist (sonst info['alt']). Ziel-KGV (Median der eigenen Historie) nur aus einer aktuellen Historie.
+    kgv = Analystenschaetzung naechstes Geschaeftsjahr (Yahoo) x Ziel-KGV, ohne Schaetzung Gewinn 12 Monate x Ziel-KGV;
+    kgv12 = Gewinn 12 Monate x Ziel-KGV; gf = Graham-Formel; gz = Graham-Zahl. Abstand = Kurs / fairer Wert - 1."""
     i, val, how = dict(fv.get("info") or {}), {}, {}
-    if not i:
-        return val, how
+    now = now or {}
     last_px = max(fv["px"]) if fv.get("px") else None
-    if last_px is None or str(last_px.date())[:7] != i.get("monat"):   # keine vollstaendigen Zahlen fuer den Kursmonat
+    cur = bool(i.get("monat")) and last_px is not None and str(last_px.date())[:7] == i.get("monat")
+    if i.get("monat") and not cur:
         i["alt"] = True
+    eps_n = px / now["pe"] if px and now.get("pe") else None
+    bv_n = px / now["pb"] if px and now.get("pb") else None
+    eps = eps_n if eps_n else (i.get("eps") if cur else None)
+    bv = bv_n if bv_n else (i.get("bv") if cur else None)
+    zk = i.get("zk") if cur else None
+    g, y = i.get("g_now"), i.get("y_now")
+    i.update({"eps": eps, "bv": bv, "zk": zk, "g": g, "y": y, "quelle": "heutige Kennzahlen" if eps_n else "Bewertungsbasis"})
+    if eps_n and now.get("d"):
+        i["stand"] = now["d"]
+    if eps is None:
         return val, i
-    zk, eps = i.get("zk"), i.get("eps")
+    n_pe = i.get("n_pe")
     if zk:
         if fe and fe > 0:
             val["kgv"] = fe * zk
-            how["kgv"] = f"erwarteter Gewinn je Aktie {fe:.2f} $ (nächstes Geschäftsjahr, Analysten) × Median-KGV {zk:.1f} ({i['n_pe']} Monate)"
-        elif eps and eps > 0:
+            how["kgv"] = f"erwarteter Gewinn je Aktie {fe:.2f} $ (nächstes Geschäftsjahr, Analysten) × Median-KGV {zk:.1f} ({n_pe} Monate)"
+        elif eps > 0:
             val["kgv"] = eps * zk
-            how["kgv"] = f"keine Analystenschätzung: Gewinn je Aktie 12 Monate {eps:.2f} $ × Median-KGV {zk:.1f} ({i['n_pe']} Monate)"
-        if eps and eps > 0:
+            how["kgv"] = f"keine Analystenschätzung: Gewinn je Aktie 12 Monate {eps:.2f} $ × Median-KGV {zk:.1f} ({n_pe} Monate)"
+        if eps > 0:
             val["kgv12"] = eps * zk
-            how["kgv12"] = f"Gewinn je Aktie 12 Monate {eps:.2f} $ × Median-KGV {zk:.1f} ({i['n_pe']} Monate)"
-    for k in ("gf", "gz"):
-        if fv.get(k):
-            last_m = max(fv[k])
-            if str(last_m.date())[:7] == i.get("monat"):
-                val[k] = fv[k][last_m]
-    if "gf" in val:
-        how["gf"] = f"Gewinn je Aktie 12 Monate {eps:.2f} $ × (8,5 + 2 × {i['g']:.1f}) × 4,4 / AAA-Rendite {i['y']:.2f} %"
-    if "gz" in val:
-        how["gz"] = f"√(22,5 × Gewinn je Aktie {eps:.2f} $ × Buchwert je Aktie {i['bv']:.2f} $)"
+            how["kgv12"] = f"Gewinn je Aktie 12 Monate {eps:.2f} $ × Median-KGV {zk:.1f} ({n_pe} Monate)"
+    if eps > 0 and g is not None and y and y > 0:
+        val["gf"] = eps * (8.5 + 2 * g) * 4.4 / y
+        how["gf"] = f"Gewinn je Aktie 12 Monate {eps:.2f} $ × (8,5 + 2 × {g:.1f}) × 4,4 / AAA-Rendite {y:.2f} %"
+    if eps > 0 and bv and bv > 0:
+        val["gz"] = float(np.sqrt(22.5 * eps * bv))
+        how["gz"] = f"√(22,5 × Gewinn je Aktie {eps:.2f} $ × Buchwert je Aktie {bv:.2f} $)"
+    if zk and zk > FV_PE_HINT:
+        for k in ("kgv", "kgv12"):
+            if k in how:
+                how[k] += f" · Achtung: Ziel-KGV über {FV_PE_HINT} – die Firma hatte früher oft einen Gewinn nahe null, der Wert ist wenig aussagekräftig"
     out = {}
     for k, v in val.items():
         if v and np.isfinite(v) and v > 0:
@@ -1556,7 +1572,9 @@ def main(refresh: bool = True) -> int:
                 print(f"  ! Leerverkäufe {r.ticker}: {type(e).__name__}", flush=True)
             fvn, fvi, fvm = {}, {}, {}
             if fv:
-                fvn, fvi = fair_now(fv, px, fwd.get(r.ticker))
+                now_ok = {k: now[k] for k in ("pe", "pb") if now.get(k) is not None and (k not in meta or meta[k].get("st") == "ok")}
+                now_ok["d"] = (meta.get("pe") or {}).get("d") or (str(base.index.max().date()) if not base.empty else None)
+                fvn, fvi = fair_now(fv, px, fwd.get(r.ticker), now_ok)
                 for x in fvn.values():   # Abstand aus den gespeicherten (gerundeten) Werten: Tabelle, Karten und Nachrechnen stimmen ueberein
                     x["abst"] = round((_sig(px, 6) / _sig(x["v"]) - 1) * 100, 1) if px else None
                 fvm = pack({k: {"d": [str(d.date())[:7] for d in fv[k]], "v": list(fv[k].values())}
@@ -1582,7 +1600,7 @@ def main(refresh: bool = True) -> int:
             ch = r.ticker[0].upper()
             chunks.setdefault(ch, []).append(rec)
             index.append({"t": r.ticker, "n": r.name, "s": r.sector, "c": ch, "fy": fy, "mcap": rec["mcap"], "px": rec["px"],
-                          "fv": {k: [_sig(x["v"]), x["abst"]] for k, x in fvn.items()}})
+                          "fv": {k: [_sig(x["v"]), x["abst"]] for k, x in fvn.items()}, "zk": _sig(fvi.get("zk"))})
         except Exception as e:
             failed.append(f"{r.ticker} ({type(e).__name__})")
             # trotzdem in die Liste (Kurschart ist da); Kennzahlen folgen mit dem ersten Jahresbericht

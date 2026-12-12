@@ -1375,30 +1375,41 @@ def test_eps_wachstum_begrenzt_und_nur_veroeffentlicht():
 
 def test_fair_now_analystenschaetzung_und_abstand():
     import firmen
-    fv = {"px": {pd.Timestamp("2026-11-01"): 280.0, pd.Timestamp("2026-12-01"): 300.0}, "kgv": {}, "gf": {pd.Timestamp("2026-12-01"): 150.0}, "gz": {pd.Timestamp("2026-11-01"): 90.0},
-          "info": {"eps": 10.0, "bv": 40.0, "zk": 20.0, "n_pe": 120, "g": 5.0, "y": 5.0, "stand": "2026-09-30", "monat": "2026-12"}}
+    fv = {"px": {pd.Timestamp("2026-11-01"): 280.0, pd.Timestamp("2026-12-01"): 300.0}, "kgv": {}, "gf": {}, "gz": {},
+          "info": {"eps": 10.0, "bv": 40.0, "zk": 20.0, "n_pe": 120, "stand": "2026-09-30", "monat": "2026-12",
+                   "g_now": 5.0, "y_now": 5.0}}
     val, _ = firmen.fair_now(fv, 300.0, 12.0)
     assert val["kgv"]["v"] == pytest.approx(240.0) and val["kgv"]["abst"] == pytest.approx(25.0)
     assert "Analysten" in val["kgv"]["how"]
-    assert val["gf"]["abst"] == pytest.approx(100.0)
-    assert "gz" not in val                                            # letzter Wert nicht aus dem aktuellen Monat
+    assert val["gf"]["v"] == pytest.approx(10 * (8.5 + 10) * 4.4 / 5)
+    assert val["gz"]["v"] == pytest.approx((22.5 * 10 * 40) ** 0.5)
     val2, _ = firmen.fair_now(fv, 300.0, None)                        # ohne Schaetzung: Gewinn 12 Monate
     assert val2["kgv"]["v"] == pytest.approx(200.0) and "keine Analystenschätzung" in val2["kgv"]["how"]
     assert val["kgv12"]["v"] == pytest.approx(200.0) and val["kgv12"]["abst"] == pytest.approx(50.0)
-    # Zahlen nicht fuer den letzten Kursmonat vollstaendig (z. B. Aktienzahl fehlt seither): kein heutiger Wert
+    # heutige Kennzahlen des Cockpits (KGV, KBV mit Status ok) haben Vorrang: Gewinn je Aktie = Kurs / KGV
+    val4, info4 = firmen.fair_now(fv, 300.0, None, {"pe": 25.0, "pb": 6.0, "d": "2026-10-31"})
+    assert info4["eps"] == pytest.approx(12.0) and info4["bv"] == pytest.approx(50.0) and info4["stand"] == "2026-10-31"
+    assert val4["kgv12"]["v"] == pytest.approx(240.0) and val4["gz"]["v"] == pytest.approx((22.5 * 12 * 50) ** 0.5)
+    # Bewertungsbasis nicht fuer den letzten Kursmonat vollstaendig: ohne heutige Kennzahlen kein Wert
     fv["px"][pd.Timestamp("2027-01-01")] = 310.0
     val3, info3 = firmen.fair_now(fv, 310.0, 12.0)
     assert val3 == {} and info3["alt"] is True and "alt" not in fv["info"]
+    # ... mit heutigen Kennzahlen: Graham ja, KGV-Methoden nein (keine aktuelle KGV-Historie)
+    val5, _ = firmen.fair_now(fv, 310.0, 12.0, {"pe": 31.0, "pb": 6.2})
+    assert set(val5) == {"gf", "gz"}
 
 
-def test_fair_value_kgv_ueber_60_zaehlt_nicht():
+def test_fair_value_kgv_ohne_obergrenze_mit_hinweis():
     import firmen
     base = _fv_base()
     # Kurs 1.000 bei Gewinn 10 je Aktie = KGV 100 bis Ende 2019, danach Kurs 200 = KGV 20
     close = pd.Series(1000.0, index=pd.date_range("2011-01-01", "2026-12-01", freq="MS"))
     close[close.index >= "2020-01-01"] = 200.0
     fv = firmen.fair_value(base, close, pd.DataFrame(columns=["eps", "filed"]), None)
-    assert pd.Timestamp("2019-06-01") not in fv["kgv"]                    # nur KGV 100: nicht aussagekraeftig
-    assert pd.Timestamp("2022-11-01") not in fv["kgv"]                    # erst 35 Monate mit KGV <= 60
-    assert fv["kgv"][pd.Timestamp("2022-12-01")] == pytest.approx(200.0)  # Median nur aus KGV 20, nicht 100
-    assert fv["info"]["zk"] == pytest.approx(20.0) and fv["info"]["n_pe"] == 84
+    assert fv["kgv"][pd.Timestamp("2014-01-01")] == pytest.approx(1000.0)   # KGV 100 zaehlt mit (keine Obergrenze)
+    assert fv["info"]["zk"] == pytest.approx(20.0) and fv["info"]["n_pe"] == 120   # 2017-2026: 36 x 100, 84 x 20
+    val, _ = firmen.fair_now(fv, 200.0, None)
+    assert "Achtung" not in val["kgv12"]["how"]
+    close[:] = 1000.0                                                      # immer KGV 100 -> Hinweis
+    val2, _ = firmen.fair_now(firmen.fair_value(base, close, pd.DataFrame(columns=["eps", "filed"]), None), 1000.0, None)
+    assert "Achtung: Ziel-KGV über 60" in val2["kgv12"]["how"] and "Achtung" in val2["kgv"]["how"]

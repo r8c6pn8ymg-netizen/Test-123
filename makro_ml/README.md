@@ -130,10 +130,11 @@ nicht „Class A“; Nike: „Class B“); das gilt auch für zwischengespeicher
 ±10 % / ±30 %, grün darunter, rot darüber; `fair_value`, `fair_now` in `firmen.py`, Felder `fv`, `fvn`, `fvi` je Firma,
 `px`/`fv` im Index). Vier Methoden: **KGV × erwarteter Gewinn** = Gewinn je Aktie nächstes Geschäftsjahr (Yahoo
 `forwardEps`, ohne Schätzung Gewinn 12 Monate) × Median des eigenen KGV der letzten 10 Jahre (mind. 36 Monatswerte mit
-KGV zwischen 0 und 60 – höheres KGV heißt Gewinn nahe null und ist nicht aussagekräftig, z. B. Insulet früher bis 33.690; die Schätzung liegt im Median rund 24 % über dem Gewinn 12 Monate, daher höheres Ziel); **KGV × Gewinn
+positivem KGV, ohne Obergrenze; Ziel-KGV über 60 bekommt einen Hinweis, weil die Firma dann früher oft einen Gewinn nahe null hatte, z. B. Insulet bis 33.690; die Schätzung liegt im Median rund 24 % über dem Gewinn 12 Monate, daher höheres Ziel); **KGV × Gewinn
 12 Monate** = gemeldeter Gewinn 12 Monate × dasselbe Median-KGV; **Graham-Formel** = EPS 12 Monate × (8,5 + 2g) × 4,4 ÷ Y, g = Wachstum des Jahres-EPS über 5 Geschäftsjahre
 (beide positiv, begrenzt 0–15 %), Y = Moody's AAA-Rendite (FRED `AAA`); **Graham-Zahl** = √(22,5 × EPS × Buchwert je Aktie).
 Der Verlauf nutzt je Monat nur damals eingereichte Zahlen (EPS 12 Monate statt Schätzung, da es keine Schätzhistorie gibt).
+Ohne geprüfte Aktienzahl (mehrere Gattungen, Gewinn je Aktie nur je Gattung gemeldet: ABNB, KKR, STZ, ARES, ERIE) kein Wert, mit Grund.
 Heutiger Wert nur, wenn Gewinn, Buchwert und Aktienzahl für den aktuellen Kursmonat vollständig vorliegen (sonst `fvi.alt`).
 Abstand = Kurs ÷ fairer Wert − 1 (Farben/Bänder), Kurspotenzial = fairer Wert ÷ Kurs − 1 (Weg bis zum fairen Wert). Der Verlauf im Chart ist über 12 Monate geglättet (nur Vergangenheit).
 Nur Einordnung, kein Signal: ob der Abstand künftige Renditen vorhersagt, ist nicht getestet.
