@@ -115,11 +115,39 @@ def build_dashboard():
     print("Dashboard-Daten:", len(out), "Wochen bis", out.week.iloc[-1], "Score", out.score.iloc[-1])
 
 
+def build_overall():
+    """Seite 'Sentiment Overall': alle Quellen auf 0-100, Zonen 30/70, Konsens = Anzahl Quellen in Angst/Gier."""
+    w = pd.read_csv(os.path.join(DASH, "sentiment_weekly.csv"), parse_dates=["week"]).set_index("week")
+    st = pd.read_csv(os.path.join(DATA, "stocktwits_spy.csv"), parse_dates=["date"])
+    st["avail"] = st.date + pd.Timedelta(days=1)          # Monats-/Wochenwert erst nach Ablauf bekannt
+    st = weekly_start(st.set_index("avail")["stocktwits_spy"])
+    o = pd.DataFrame(index=w.index)
+    o["spx"] = w.spx
+    o["momentum"] = w.osc
+    o["aaii"] = (w.aaii4.clip(-30, 30) + 30) / 60 * 100
+    o["cnn"] = w.cnn
+    o["bofa"] = w.bofa * 10
+    o["stocktwits"] = st.reindex(o.index.union(st.index)).ffill().reindex(o.index)
+    o.loc[o.index < "2022-01-03", "stocktwits"] = np.nan
+    src = ["momentum", "aaii", "cnn", "bofa", "stocktwits"]
+    o["fear_n"] = (o[src] <= 30).sum(axis=1)
+    o["greed_n"] = (o[src] >= 70).sum(axis=1)
+    o["avail_n"] = o[src].notna().sum(axis=1)
+    o["consensus"] = np.select([o.fear_n >= 2, o.greed_n >= 2], ["Kaufbereich", "Vorsicht"], "Neutral")
+    o.index.name = "week"
+    out = o.reset_index()
+    out["week"] = out.week.dt.strftime("%Y-%m-%d")
+    out = out[out.week >= "2005-01-01"].round(1)
+    out.to_csv(os.path.join(DASH, "sentiment_overall.csv"), index=False)
+    print("Overall:", out.iloc[-1].to_dict())
+
+
 if __name__ == "__main__":
     import sys
     if "--offline" not in sys.argv:
         fetch_aaii()
         fetch_cnn()
     build_dashboard()
+    build_overall()
     import make_pine
     make_pine.main()

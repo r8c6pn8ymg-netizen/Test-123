@@ -35,13 +35,37 @@
   .sc td.bad { color: var(--color-bad); font-weight: var(--cds-font-weight-medium); }
   .sc pre.code { max-height: 260px; overflow: auto; background: var(--color-panel); border: 1px solid var(--color-border-line); border-radius: var(--cds-radius); padding: var(--cds-pad-md); font-size: 11px; white-space: pre; margin: 0; }
   .sc .copyrow { display: flex; gap: var(--cds-gap-md); align-items: center; flex-wrap: wrap; }
+
+  .sc .tabs { display: flex; gap: var(--cds-gap-xs); flex-wrap: wrap; border-bottom: 1px solid var(--color-border-line); padding-bottom: var(--cds-gap-sm); }
+  .sc .tabs button { font: inherit; font-size: var(--cds-font-size-body); padding: 6px 14px; border-radius: 999px; border: 1px solid transparent; background: transparent; color: var(--color-fg-muted); cursor: pointer; }
+  .sc .tabs button.on { background: var(--color-panel); border-color: var(--color-border-line); color: var(--color-fg); font-weight: var(--cds-font-weight-medium); }
+  .sc .tabs button:focus-visible { outline: 2px solid var(--color-fg); outline-offset: 2px; }
+  .sc .sc-page { display: flex; flex-direction: column; gap: var(--cds-gap-xl); }
+  .sc .sc-page[hidden] { display: none; }
+  .sc .ovtop { display: grid; grid-template-columns: minmax(0, 2.2fr) minmax(0, 1fr); gap: var(--cds-gap-md); }
+  .sc .panel { background: var(--color-panel); border: 1px solid var(--color-border-line); border-radius: var(--cds-radius); padding: var(--cds-pad-lg); display: flex; flex-direction: column; gap: var(--cds-gap-sm); min-width: 0; }
+  .sc .panel h3 { margin: 0; font-size: var(--cds-font-size-body); font-weight: var(--cds-font-weight-medium); }
+  .sc .ovgrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: var(--cds-gap-md); }
+  .sc .donutbox { position: relative; min-height: 240px; display: flex; flex-direction: column; align-items: center; gap: var(--cds-gap-sm); }
+  .sc .counts { display: flex; gap: var(--cds-gap-md); flex-wrap: wrap; justify-content: center; font-size: var(--cds-font-size-caption); letter-spacing: .03em; }
+  .sc .srclist { display: flex; flex-direction: column; gap: 4px; font-size: var(--cds-font-size-caption); width: 100%; }
+  .sc .srclist div { display: flex; justify-content: space-between; gap: var(--cds-gap-sm); }
+  .sc .good { color: var(--color-ok); }
+  .sc .badc { color: var(--color-bad); }
+  @media (max-width: 720px) { .sc .ovtop { grid-template-columns: minmax(0, 1fr); } }
   .sc details summary { cursor: pointer; font-weight: var(--cds-font-weight-medium); }
   .sc details p, .sc details li { max-width: 70ch; font-size: var(--cds-font-size-body); }
 </style>
 
 <div class="sc" data-read lang="de">
+  <h1>Sentiment-Cockpit</h1>
+  <nav class="tabs" id="seiten" aria-label="Seiten">
+    <button type="button" data-tab="cockpit" class="on">Score &amp; TradingView</button>
+    <button type="button" data-tab="overall">Sentiment Overall</button>
+  </nav>
+
+  <section class="sc-page" id="cockpit">
   <header id="kopf">
-    <h1>Sentiment-Cockpit</h1>
     <p class="lead">Stimmung am US-Aktienmarkt in der Woche vom <b data-draw="week" data-source="latest" data-field="week" data-row="0">—</b>: Gesamt-Score <b data-draw="score" data-source="latest" data-field="score" data-row="0">—</b> von 100, das ist <b data-draw="zone" data-source="latest" data-field="zone" data-row="0">—</b>.</p>
     <p class="muted">Score = (2 × Kurs-Oszillator + AAII + CNN Fear &amp; Greed) ÷ 4, auf dem Wochenchart des S&amp;P 500. Kontra-Lesart: grün = Angst (historisch gute Kaufzeitpunkte), rot = Gier (Vorsicht).</p>
   </header>
@@ -127,6 +151,75 @@
       <li>Die Werte werden einmal pro Woche aktualisiert. Die AAII-Umfrage erscheint donnerstags; bis dahin gilt der Wert der Vorwoche.</li>
     </ul>
   </details>
+
+  </section>
+
+  <section class="sc-page" id="overall" hidden>
+    <header>
+      <p class="lead">Konsens der Stimmungsquellen in der Woche vom <b data-draw="ov-week" data-source="ovlatest" data-field="week" data-row="0">—</b>: <b data-draw="ov-cons" data-source="ovlatest" data-field="consensus" data-row="0">—</b>. <span data-draw="ov-fear" data-source="ovlatest" data-field="fear_n" data-row="0">—</span> von <span data-draw="ov-avail" data-source="ovlatest" data-field="avail_n" data-row="0">—</span> Quellen stehen im Kaufbereich (Angst ≤ 30), <span data-draw="ov-greed" data-source="ovlatest" data-field="greed_n" data-row="0">—</span> im Vorsichtsbereich (Gier ≥ 70).</p>
+      <p class="muted">Jede Quelle ist auf 0–100 umgerechnet. Kontra-Lesart: Kaufbereich, sobald mindestens 2 Quellen gleichzeitig Angst zeigen; Vorsicht, sobald mindestens 2 Gier zeigen.</p>
+    </header>
+
+    <div class="ovtop" id="konsens">
+      <div class="panel">
+        <h3>Konsens: S&amp;P 500 nach Stimmungs-Zone</h3>
+        <div class="ranges" id="zeitraum-ov" role="group" aria-label="Zeitraum">
+          <button type="button" data-range="1">1 J</button>
+          <button type="button" data-range="3" class="on">3 J</button>
+          <button type="button" data-range="5">5 J</button>
+          <button type="button" data-range="99">Alle</button>
+        </div>
+        <div class="chartbox" data-draw="ov-cons-chart" data-source="overall"></div>
+        <div class="legend"><span><i style="background: var(--color-ok)"></i>Kaufbereich</span><span><i style="background: var(--color-fg-muted)"></i>Neutral</span><span><i style="background: var(--color-bad)"></i>Vorsicht</span></div>
+      </div>
+      <div class="panel" id="verteilung">
+        <h3>Verteilung jetzt</h3>
+        <div class="donutbox" data-draw="ov-donut" data-source="ovlatest"></div>
+      </div>
+    </div>
+
+    <section class="section" id="balken">
+      <h2>Aktueller Stand je Quelle</h2>
+      <p class="muted">0 = extreme Angst, 100 = extreme Gier. Grüne Zone ≤ 30 = Kaufbereich, rote Zone ≥ 70 = Vorsicht.</p>
+      <div class="chartbox small" data-draw="ov-bars" data-source="ovlatest"></div>
+    </section>
+
+    <section class="section" id="quellen">
+      <h2>Die Quellen im Verlauf</h2>
+      <p class="muted">Farbige Linie: Stimmungswert (linke Achse). Helle Linie: S&amp;P 500 (rechte Achse). Hintergrund grün, wenn die Quelle im Kaufbereich war, rot im Vorsichtsbereich.</p>
+      <div class="ovgrid">
+        <div class="panel"><h3>Kurs-Momentum (RSI, Spanne, Z-Score)</h3><div class="chartbox small" data-draw="ov-panel" data-key="momentum" data-ci="0" data-source="overall"></div></div>
+        <div class="panel"><h3>AAII Bullen − Bären (4 Wochen)</h3><div class="chartbox small" data-draw="ov-panel" data-key="aaii" data-ci="1" data-source="overall"></div></div>
+        <div class="panel"><h3>CNN Fear &amp; Greed</h3><div class="chartbox small" data-draw="ov-panel" data-key="cnn" data-ci="2" data-source="overall"></div></div>
+        <div class="panel"><h3>BofA Fondsmanager-Sentiment</h3><div class="chartbox small" data-draw="ov-panel" data-key="bofa" data-ci="3" data-source="overall"></div></div>
+        <div class="panel"><h3>Stocktwits (Social Media, SPY)</h3><div class="chartbox small" data-draw="ov-panel" data-key="stocktwits" data-ci="4" data-source="overall"></div></div>
+      </div>
+    </section>
+
+    <section class="section" id="ov-backtest">
+      <h2>Was brachte der Konsens bisher?</h2>
+      <p class="muted">Durchschnittliche S&amp;P-500-Rendite nach Wochen in der jeweiligen Zone.</p>
+      <div class="tablewrap">
+        <table data-source="overallbt" data-row-key="Zeitraum,Zone">
+          <thead><tr>
+            <th data-field="Zeitraum">Zeitraum</th><th data-field="Zone">Zone</th><th data-field="Wochen">Wochen</th><th data-field="Anteil">Anteil %</th>
+            <th data-field="Ø 4 Wo. %">Ø 4 Wo. %</th><th data-field="Ø 13 Wo. %">Ø 13 Wo. %</th><th data-field="Ø 26 Wo. %">Ø 26 Wo. %</th><th data-field="Treffer 13 Wo. %">Treffer 13 Wo. %</th>
+          </tr></thead>
+          <tbody data-draw="ov-bt"></tbody>
+        </table>
+      </div>
+      <p class="muted">Seit 2017 lohnte sich der Kaufbereich deutlich (+5,3 % statt +3,3 % in 13 Wochen). Davor nicht: 2008 blieb die Angst lange hoch, während der Markt weiter fiel. Die Logik „gute Stimmung = kaufen“ aus Krypto-Tools funktionierte beim S&amp;P 500 im Test nicht.</p>
+    </section>
+
+    <details id="ov-quellen-info">
+      <summary>Welche Quellen fehlen noch</summary>
+      <ul>
+        <li>X (Twitter) und YouTube-Kommentare: brauchen einen kostenpflichtigen bzw. eigenen API-Schlüssel. Stocktwits deckt die Social-Media-Stimmung von Tradern bereits ab.</li>
+        <li>Google Trends: hat keine offizielle Schnittstelle und sperrt automatische Abrufe häufig.</li>
+        <li>BofA erscheint monatlich, Stocktwits liegt seit 2022 vor, CNN seit Juli 2020. Fehlt eine Quelle, zählt der Konsens nur die vorhandenen.</li>
+      </ul>
+    </details>
+  </section>
 </div>
 
 <script>
@@ -339,5 +432,212 @@
       return { btn, msg };
     },
     update: () => {},
+  });
+  // ───────── Reiter ─────────
+  window.scShowTab = (id) => {
+    document.querySelectorAll('.sc .sc-page').forEach((p) => { p.hidden = p.id !== id; });
+    document.querySelectorAll('#seiten button').forEach((b) => b.classList.toggle('on', b.dataset.tab === id));
+    dash.setLink(id);
+  };
+  document.querySelectorAll('#seiten button').forEach((b) => b.addEventListener('click', () => scShowTab(b.dataset.tab)));
+  if (['cockpit', 'overall'].includes(location.hash.slice(1))) scShowTab(location.hash.slice(1));
+
+  // ───────── Sentiment Overall ─────────
+  window.ovRange = 3;
+  window.ovSrc = [
+    { key: 'momentum', name: 'Kurs-Momentum' },
+    { key: 'aaii', name: 'AAII' },
+    { key: 'cnn', name: 'CNN Fear & Greed' },
+    { key: 'bofa', name: 'BofA Fondsmanager' },
+    { key: 'stocktwits', name: 'Stocktwits' },
+  ];
+  window.ovRows = () => {
+    const d = dash.data('overall');
+    if (d.status !== 'ok') return null;
+    const p = d3.utcParse('%Y-%m-%d');
+    return d.data.map((r) => {
+      const o = { week: r.week, t: p(r.week), spx: scNum(r.spx), consensus: r.consensus };
+      ovSrc.forEach((s) => { o[s.key] = scNum(r[s.key]); });
+      return o;
+    });
+  };
+  dash.calc('ovlatest', {
+    inputs: ['overall'],
+    title: 'Aktuelle Woche (Overall)',
+    description: 'Die letzte Zeile der Overall-Daten.',
+    fn: (overall) => (overall.length ? [overall[overall.length - 1]] : []),
+  });
+  const ovField = (f) => {
+    const l = dash.data('ovlatest');
+    return l.status === 'ok' && l.data && l.data.length ? l.data[0][f] : null;
+  };
+  const ovText = (name, f, format) => dash.draw(name, (el) => {
+    const v = ovField(f);
+    el.textContent = v == null || v === '' ? '—' : format(v);
+  });
+  ovText('ov-week', 'week', fmtDate);
+  ovText('ov-cons', 'consensus', (v) => v);
+  ovText('ov-fear', 'fear_n', (v) => fmt0(+v));
+  ovText('ov-greed', 'greed_n', (v) => fmt0(+v));
+  ovText('ov-avail', 'avail_n', (v) => fmt0(+v));
+  const consColor = (z) => (z === 'Kaufbereich' ? 'var(--color-ok)' : z === 'Vorsicht' ? 'var(--color-bad)' : 'var(--color-fg-muted)');
+  const zoneOf = (v) => (v == null ? null : v <= 30 ? 'fear' : v >= 70 ? 'greed' : 'neutral');
+
+  document.querySelectorAll('#zeitraum-ov button').forEach((b) => {
+    b.addEventListener('click', () => {
+      window.ovRange = +b.dataset.range;
+      document.querySelectorAll('#zeitraum-ov button').forEach((x) => x.classList.toggle('on', x === b));
+      dash.draw('ov-cons-chart');
+      dash.draw('ov-panel');
+    });
+  });
+  const ovFilter = (rows) => {
+    const last = rows[rows.length - 1].t;
+    const from = d3.utcYear.offset(last, -window.ovRange);
+    return rows.filter((r) => r.t >= from);
+  };
+  const addCrosshair = (svg, el, rows, x, m, H, W, text) => {
+    const tip = makeTip(el);
+    const vline = svg.append('line').attr('y1', m.t).attr('y2', H - m.b).style('stroke', 'var(--color-fg-muted)').attr('stroke-dasharray', '3 3').attr('visibility', 'hidden');
+    const bis = d3.bisector((r) => r.t).center;
+    svg.on('pointerdown pointermove', (ev) => {
+      const [px] = d3.pointer(ev);
+      const r = rows[bis(rows, x.invert(px))];
+      vline.attr('x1', x(r.t)).attr('x2', x(r.t)).attr('visibility', 'visible');
+      tip.hidden = false;
+      tip.textContent = text(r);
+      const bw = tip.offsetWidth;
+      tip.style.left = Math.min(Math.max(0, x(r.t) / W * el.clientWidth - bw / 2), el.clientWidth - bw) + 'px';
+      tip.style.top = '0px';
+    }).on('pointerleave', (ev) => { if (ev.pointerType === 'mouse') { tip.hidden = true; vline.attr('visibility', 'hidden'); } });
+  };
+
+  dash.draw('ov-cons-chart', (el) => {
+    const all = ovRows();
+    el.replaceChildren();
+    if (!all) { el.textContent = dash.data('overall').status === 'error' ? 'Laden fehlgeschlagen' : '—'; return; }
+    const rows = ovFilter(all.filter((r) => r.spx != null));
+    const W = el.clientWidth || 600, H = 300, m = { t: 10, r: 12, b: 24, l: 48 };
+    const x = d3.scaleUtc().domain(d3.extent(rows, (r) => r.t)).range([m.l, W - m.r]);
+    const y = d3.scaleLog().domain(d3.extent(rows, (r) => r.spx)).nice().range([H - m.b, m.t]);
+    const svg = d3.select(el).append('svg').attr('width', '100%').attr('viewBox', `0 0 ${W} ${H}`).attr('role', 'img')
+      .attr('aria-label', 'S&P 500, gefärbt nach Konsens der Stimmungsquellen');
+    const wk = 7 * 864e5;
+    svg.append('g').selectAll('rect').data(rows.filter((r) => r.consensus !== 'Neutral')).join('rect')
+      .attr('x', (r) => x(r.t)).attr('width', (r) => Math.max(1, x(new Date(+r.t + wk)) - x(r.t)))
+      .attr('y', m.t).attr('height', H - m.b - m.t)
+      .style('fill', (r) => consColor(r.consensus)).style('fill-opacity', 0.16);
+    svg.append('g').attr('class', 'axis').attr('transform', `translate(${m.l},0)`).call(d3.axisLeft(y).ticks(4).tickFormat(d3.format(',.0f')).tickSizeOuter(0));
+    svg.append('g').attr('class', 'axis').attr('transform', `translate(0,${H - m.b})`).call(d3.axisBottom(x).ticks(Math.max(3, Math.floor(W / 110))).tickSizeOuter(0));
+    const seg = svg.append('g');
+    for (let i = 1; i < rows.length; i++) {
+      seg.append('line').attr('x1', x(rows[i - 1].t)).attr('y1', y(rows[i - 1].spx)).attr('x2', x(rows[i].t)).attr('y2', y(rows[i].spx))
+        .style('stroke', consColor(rows[i].consensus)).attr('stroke-width', 2);
+    }
+    addCrosshair(svg, el, rows, x, m, H, W, (r) => `${fmtDate(r.week)} · S&P ${d3.format(',.0f')(r.spx)} · ${r.consensus}`);
+  });
+
+  dash.draw('ov-donut', (el) => {
+    el.replaceChildren();
+    const l = dash.data('ovlatest');
+    if (l.status !== 'ok' || !l.data || !l.data.length) { el.textContent = '—'; return; }
+    const r = l.data[0];
+    const vals = ovSrc.map((s) => ({ name: s.name, v: scNum(r[s.key]) })).filter((s) => s.v != null);
+    const fear = vals.filter((s) => s.v <= 30).length, greed = vals.filter((s) => s.v >= 70).length, neu = vals.length - fear - greed;
+    const parts = [{ k: 'Kaufbereich', n: fear, c: 'var(--color-ok)' }, { k: 'Neutral', n: neu, c: 'var(--color-fg-muted)' }, { k: 'Vorsicht', n: greed, c: 'var(--color-bad)' }];
+    const S = 180, R = S / 2;
+    const svg = d3.select(el).append('svg').attr('width', S).attr('height', S).attr('viewBox', `0 0 ${S} ${S}`).attr('role', 'img')
+      .attr('aria-label', `${fear} Quellen im Kaufbereich, ${neu} neutral, ${greed} im Vorsichtsbereich`);
+    const g = svg.append('g').attr('transform', `translate(${R},${R})`);
+    const arcs = d3.pie().sort(null).value((d) => d.n)(parts.filter((p) => p.n > 0));
+    g.selectAll('path').data(arcs).join('path').attr('d', d3.arc().innerRadius(R * 0.62).outerRadius(R - 4).padAngle(0.02)).style('fill', (d) => d.data.c);
+    g.append('text').attr('text-anchor', 'middle').attr('dy', '0.35em').style('fill', 'var(--color-fg)').style('font-size', '34px').style('font-family', 'var(--font-anthropic-serif)').text(vals.length);
+    const counts = document.createElement('div');
+    counts.className = 'counts';
+    parts.forEach((p) => { const s = document.createElement('span'); s.style.color = p.c; s.textContent = `${p.k.toUpperCase()}: ${p.n}`; counts.appendChild(s); });
+    const list = document.createElement('div');
+    list.className = 'srclist';
+    vals.forEach((s) => {
+      const row = document.createElement('div');
+      const a = document.createElement('span'); a.textContent = s.name;
+      const b = document.createElement('span'); b.textContent = fmt0(s.v);
+      b.className = s.v <= 30 ? 'good' : s.v >= 70 ? 'badc' : '';
+      row.append(a, b); list.appendChild(row);
+    });
+    el.append(counts, list);
+  });
+
+  dash.draw('ov-bars', (el) => {
+    el.replaceChildren();
+    const l = dash.data('ovlatest');
+    if (l.status !== 'ok' || !l.data || !l.data.length) { el.textContent = '—'; return; }
+    const r = l.data[0];
+    const vals = ovSrc.map((s, i) => ({ name: s.name, v: scNum(r[s.key]), c: dash.colors[i] }));
+    const W = el.clientWidth || 600, rowH = 34, m = { t: 8, r: 40, b: 24, l: 130 }, H = m.t + m.b + rowH * vals.length;
+    const x = d3.scaleLinear().domain([0, 100]).range([m.l, W - m.r]);
+    const y = d3.scaleBand().domain(vals.map((d) => d.name)).range([m.t, H - m.b]).padding(0.28);
+    const svg = d3.select(el).append('svg').attr('width', '100%').attr('viewBox', `0 0 ${W} ${H}`).attr('role', 'img')
+      .attr('aria-label', 'Aktueller Stimmungswert je Quelle als Balken von 0 bis 100');
+    svg.append('rect').attr('x', x(0)).attr('width', x(30) - x(0)).attr('y', m.t).attr('height', H - m.t - m.b).style('fill', 'var(--color-ok)').style('fill-opacity', 0.12);
+    svg.append('rect').attr('x', x(70)).attr('width', x(100) - x(70)).attr('y', m.t).attr('height', H - m.t - m.b).style('fill', 'var(--color-bad)').style('fill-opacity', 0.12);
+    svg.append('g').attr('class', 'axis').attr('transform', `translate(0,${H - m.b})`).call(d3.axisBottom(x).tickValues([0, 30, 50, 70, 100]).tickSizeOuter(0));
+    svg.append('g').attr('class', 'axis').attr('transform', `translate(${m.l},0)`).call(d3.axisLeft(y).tickSize(0)).call((g) => g.select('.domain').remove());
+    svg.append('g').selectAll('rect').data(vals.filter((d) => d.v != null)).join('rect')
+      .attr('x', x(0)).attr('y', (d) => y(d.name)).attr('height', y.bandwidth()).attr('width', (d) => x(d.v) - x(0)).attr('rx', 3).style('fill', (d) => d.c);
+    svg.append('g').selectAll('text').data(vals).join('text')
+      .attr('x', (d) => (d.v == null ? x(0) + 4 : x(d.v) + 6)).attr('y', (d) => y(d.name) + y.bandwidth() / 2).attr('dy', '0.35em')
+      .style('fill', 'var(--color-fg)').style('font-size', '12px').style('font-variant-numeric', 'tabular-nums')
+      .text((d) => (d.v == null ? 'keine Daten' : fmt0(d.v)));
+  });
+
+  dash.draw('ov-panel', (el) => {
+    const all = ovRows();
+    el.replaceChildren();
+    if (!all) { el.textContent = dash.data('overall').status === 'error' ? 'Laden fehlgeschlagen' : '—'; return; }
+    const key = el.dataset.key, col = dash.colors[+el.dataset.ci || 0];
+    const rows = ovFilter(all);
+    const vr = rows.filter((r) => r[key] != null);
+    const W = el.clientWidth || 400, H = 220, m = { t: 10, r: 46, b: 22, l: 30 };
+    const x = d3.scaleUtc().domain(d3.extent(rows, (r) => r.t)).range([m.l, W - m.r]);
+    const y = d3.scaleLinear().domain([0, 100]).range([H - m.b, m.t]);
+    const sp = rows.filter((r) => r.spx != null);
+    const y2 = d3.scaleLog().domain(d3.extent(sp, (r) => r.spx)).nice().range([H - m.b, m.t]);
+    const svg = d3.select(el).append('svg').attr('width', '100%').attr('viewBox', `0 0 ${W} ${H}`).attr('role', 'img')
+      .attr('aria-label', `Verlauf ${key} von 0 bis 100 mit S&P 500`);
+    const wk = 7 * 864e5;
+    svg.append('g').selectAll('rect').data(vr.filter((r) => zoneOf(r[key]) !== 'neutral')).join('rect')
+      .attr('x', (r) => x(r.t)).attr('width', (r) => Math.max(1, x(new Date(+r.t + wk)) - x(r.t)))
+      .attr('y', m.t).attr('height', H - m.b - m.t)
+      .style('fill', (r) => (zoneOf(r[key]) === 'fear' ? 'var(--color-ok)' : 'var(--color-bad)')).style('fill-opacity', 0.14);
+    [30, 70].forEach((v) => svg.append('line').attr('x1', m.l).attr('x2', W - m.r).attr('y1', y(v)).attr('y2', y(v)).style('stroke', 'var(--cds-chart-reference)').attr('stroke-dasharray', '3 3'));
+    svg.append('g').attr('class', 'axis').attr('transform', `translate(${m.l},0)`).call(d3.axisLeft(y).tickValues([0, 30, 70, 100]).tickSizeOuter(0));
+    svg.append('g').attr('class', 'axis').attr('transform', `translate(${W - m.r},0)`).call(d3.axisRight(y2).ticks(3).tickFormat(d3.format('~s')).tickSizeOuter(0));
+    svg.append('g').attr('class', 'axis').attr('transform', `translate(0,${H - m.b})`).call(d3.axisBottom(x).ticks(Math.max(2, Math.floor(W / 120))).tickSizeOuter(0));
+    svg.append('path').datum(sp).attr('fill', 'none').style('stroke', 'var(--color-fg-muted)').attr('stroke-width', 1.2)
+      .attr('d', d3.line().x((r) => x(r.t)).y((r) => y2(r.spx)));
+    svg.append('path').datum(rows).attr('fill', 'none').style('stroke', col).attr('stroke-width', 1.8)
+      .attr('d', d3.line().defined((r) => r[key] != null).x((r) => x(r.t)).y((r) => y(r[key])));
+    if (!vr.length) {
+      svg.append('text').attr('x', W / 2).attr('y', H / 2).attr('text-anchor', 'middle').style('fill', 'var(--color-fg-muted)').style('font-size', '12px').text('Für diesen Zeitraum keine Daten');
+    }
+    addCrosshair(svg, el, rows, x, m, H, W, (r) => `${fmtDate(r.week)} · Wert ${r[key] == null ? '–' : fmt0(r[key])} · S&P ${r.spx == null ? '–' : d3.format(',.0f')(r.spx)}`);
+  });
+
+  dash.draw('ov-bt', (tb) => {
+    const d = dash.data('overallbt');
+    tb.replaceChildren();
+    if (d.status !== 'ok') return;
+    const cols = ['Zeitraum', 'Zone', 'Wochen', 'Anteil', 'Ø 4 Wo. %', 'Ø 13 Wo. %', 'Ø 26 Wo. %', 'Treffer 13 Wo. %'];
+    d.data.forEach((r) => {
+      const tr = document.createElement('tr');
+      tr.dataset.key = encodeURIComponent(r.Zeitraum) + ',' + encodeURIComponent(r.Zone);
+      cols.forEach((c) => {
+        const td = document.createElement('td');
+        td.textContent = r[c] == null || r[c] === '' ? '–' : r[c];
+        if (c === 'Zone') td.className = r.Zone === 'Kaufbereich' ? 'good' : r.Zone === 'Vorsicht' ? 'badc' : '';
+        tr.appendChild(td);
+      });
+      tb.appendChild(tr);
+    });
   });
 </script>
