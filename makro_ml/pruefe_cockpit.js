@@ -154,6 +154,12 @@ const ROOT = __dirname + path.sep;
         const nFs = JSON.parse(fs.readFileSync(ROOT + 'output/firmen_index.json', 'utf8')).firms.filter(f => f.fs).length;
         if (nFs < nFirms * 0.8) errs.push(`F-Score: nur ${nFs} von ${nFirms} Firmen mit Wert`);
         if (fsc[3] && (fsc[0] !== 12 || fsc[1] + fsc[2] !== 9 || !fsc[4])) errs.push(`F-Score: Fragentabelle oder Feld unvollständig (${fsc[0]} Zeilen, ${fsc[1]}+${fsc[2]} Fragen)`);
+        // Altman Z-Score: Feld im Kopf der Firma und Tabelle der 5 Kennzahlen + Summe; Wert = Summe der Beitraege
+        const azc = await p.evaluate(() => [document.querySelectorAll('#fiAz .az-tab tbody tr').length, !!document.querySelector('#fiAz .az-tab'),
+          [...document.querySelectorAll('#fiHead .pill')].some(x => x.textContent.startsWith('Z-Score'))]);
+        const nAz = JSON.parse(fs.readFileSync(ROOT + 'output/firmen_index.json', 'utf8')).firms.filter(f => f.az).length;
+        if (nAz < nFirms * 0.7) errs.push(`Z-Score: nur ${nAz} von ${nFirms} Firmen mit Wert`);
+        if (azc[1] && (azc[0] !== 6 || !azc[2])) errs.push(`Z-Score: Tabelle oder Feld unvollständig (${azc[0]} Zeilen)`);
         await p.click('#fvMeth button[data-v="gz"]'); await p.waitForTimeout(300);
         if (!(await p.evaluate(() => document.querySelector('#fiFair .fv-card[data-v="gz"]').getAttribute('aria-pressed') === 'true'))) errs.push('Fairer Wert: Methodenwahl wirkt nicht auf die Firma');
         await p.click('#fvMeth button[data-v="kgv"]'); await p.waitForTimeout(300);

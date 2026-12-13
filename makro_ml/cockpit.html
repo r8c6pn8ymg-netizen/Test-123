@@ -584,6 +584,7 @@ textarea { width: 100%; resize: vertical; }
     <div id="fiHead"></div>
     <div id="fiFair"></div>
     <div id="fiFs"></div>
+    <div id="fiAz"></div>
     <div id="fiPrice"></div>
     <div id="fiCharts" class="fi-grid"></div>
   </div>
@@ -1990,6 +1991,28 @@ window.renderFirmen = async function () {
       <div class="md-explain"><b>Piotroski F-Score</b> (Joseph Piotroski, Universität Chicago, 2000): 9 Ja/Nein-Fragen zur finanziellen Gesundheit, je 1 Punkt. 7–9 = gut, 4–6 = mittel (typisch für stabile Firmen), 0–3 = schwach. Gerechnet wie bei GuruFocus: Gewinn, Cashflow, Umsatz und Bruttogewinn der letzten 12 Monate, Bilanz zum jüngsten Quartalsende, verglichen mit denselben Zahlen ein Jahr zuvor; alle Zahlen aus den Quartals- und Jahresberichten bei der SEC (Abgleich NVIDIA 25.10.2026: alle 9 Fragen und 6 Punkte wie bei GuruFocus). „–“ = Posten bei der SEC nicht gemeldet (z. B. Banken ohne Umlaufvermögen und Bruttomarge) – die Frage zählt dann nicht mit, die Zahl der prüfbaren Fragen steht dabei. Piotroski fand 1976–1996 bei günstig bewerteten Aktien mit 8–9 Punkten deutlich höhere Renditen als mit 0–1 Punkten – hier nicht nachgeprüft. Verlauf je Quartal unten im Diagramm „Piotroski F-Score“.</div>
     </div></section>`;
   }
+  // Altman Z-Score (5 Kennzahlen) - Daten aus firmen.py altman_z()
+  const azCls = z => z >= 2.99 ? 'g2' : z <= 1.81 ? 'r2' : 'n0';
+  const azTxt = z => z >= 2.99 ? 'sicher (ab 2,99)' : z <= 1.81 ? 'Gefahr (bis 1,81)' : 'Graubereich (1,81–2,99)';
+  function renderAz(F) {
+    const box = $('#fiAz'); if (!box) return;
+    const A = F && F.az; if (!A) { box.innerHTML = F && F.fy ? `<section class="panel"><div class="ph"><span>Altman Z-Score ${esc(F.t)}</span></div><div class="pb"><div class="note">Kein Wert: Für den Z-Score braucht es zum jüngsten Quartal (höchstens gut ein Jahr alt) Bilanzsumme, Umlaufvermögen, kurzfristige Verbindlichkeiten, Gewinnrücklagen, Verbindlichkeiten, Gewinn vor Steuern und Umsatz der letzten 12 Monate bei der SEC sowie einen Börsenwert. Banken und Versicherungen melden meist kein Umlaufvermögen – für sie ist der Z-Score ohnehin nicht gedacht. Ein älterer Verlauf steht gegebenenfalls unten im Diagramm „Altman Z-Score“.</div></div></section>` : ''; return; }
+    const i = A.in || {}, x = A.x || [], W = [1.2, 1.4, 3.3, 0.6, 1.0], mio = v => v == null ? '–' : nf(v / 1e6, 0);
+    const R = [
+      ['X1 Working Capital ÷ Bilanzsumme', '(Umlaufvermögen − kurzfristige Verbindlichkeiten) ÷ Bilanzsumme', `(${mio(i.ca)} − ${mio(i.cl)}) ÷ ${mio(i.ta)}`],
+      ['X2 Gewinnrücklagen ÷ Bilanzsumme', 'einbehaltene Gewinne aller Jahre ÷ Bilanzsumme', `${mio(i.re)} ÷ ${mio(i.ta)}`],
+      ['X3 EBIT ÷ Bilanzsumme', '(Gewinn vor Steuern + Zinsaufwand, 12 Monate) ÷ Bilanzsumme', `(${mio(i.pretax)} + ${A.int0 ? '0 (nicht gemeldet)' : mio(i.int) + (A.intn ? ' (Zinssaldo)' : '')}) ÷ ${mio(i.ta)}`],
+      ['X4 Börsenwert ÷ Verbindlichkeiten', `Börsenwert ${A.mcd === A.d ? 'zum Quartalsende' : 'heute (' + dmyS(A.mcd) + ')'} ÷ Verbindlichkeiten`, `${mio(i.mcap)} ÷ ${mio(i.liab)}`],
+      ['X5 Umsatz ÷ Bilanzsumme', 'Umsatz 12 Monate ÷ Bilanzsumme', `${mio(i.rev)} ÷ ${mio(i.ta)}`]];
+    box.innerHTML = `<section class="panel"><div class="ph"><span>Altman Z-Score ${esc(F.t)}</span><span class="eyebrow">Bilanz zum ${dmyS(A.d)}, 12 Monate bis ${dmyS(A.d)}</span></div><div class="pb">
+      <div><span class="fs-big">${nf(A.z, 2)}</span> <span class="fv-chip ${azCls(A.z)}">${esc(azTxt(A.z))}</span>${A.fin ? ' <span class="fv-chip n0" title="Altman Z-Score ist für Finanzfirmen nicht gedacht">Finanzfirma – nur eingeschränkt aussagekräftig</span>' : ''}</div>
+      <div class="fs-wrap"><table class="rc fs-tab az-tab" style="min-width:0"><thead><tr><th style="text-align:left">Kennzahl</th><th style="text-align:left">Berechnung</th><th>Zahlen (Mio. $)</th><th>Wert</th><th>Gewicht</th><th>Beitrag</th></tr></thead><tbody>
+      ${R.map((r, k) => `<tr><td style="text-align:left">${esc(r[0])}</td><td style="text-align:left" class="dim">${esc(r[1])}</td><td>${esc(r[2])}</td><td>${nf(x[k], 4)}</td><td>${nf(W[k], 1)}</td><td>${nf(W[k] * x[k], 2)}</td></tr>`).join('')}
+      <tr><td style="text-align:left"><b>Z-Score</b></td><td style="text-align:left" class="dim">Summe der Beiträge</td><td></td><td></td><td></td><td><b>${nf(A.z, 2)}</b></td></tr>
+      </tbody></table></div>
+      <div class="md-explain"><b>Altman Z-Score</b> (Edward Altman, New York University, 1968): schätzt aus 5 Kennzahlen die Gefahr einer Insolvenz in den nächsten zwei Jahren. Ab 2,99 = sicher, 1,81 bis 2,99 = Graubereich, bis 1,81 = Gefahr (Grenzen wie GuruFocus). Gerechnet wie bei GuruFocus: Bilanz zum jüngsten Quartalsende, Gewinn vor Steuern, Zinsaufwand und Umsatz der letzten 12 Monate aus den Quartals- und Jahresberichten bei der SEC, Börsenwert von heute (Kurs × heutige Aktienzahl). Abgleich NVIDIA 25.10.2026: X1, X2, X3 und X5 wie bei GuruFocus; mit derselben Aktienzahl wie GuruFocus (24,1 Mrd.) genau 22,36 – hier zählt die neuere Aktienzahl vom 09.12.2026 (24,0 Mrd.), daher etwas weniger. Ursprünglich für Industriefirmen entwickelt; für Banken und Versicherungen nicht gedacht. Meldet eine Firma nur den Zinssaldo (Zinsaufwand minus Zinserträge), zählt ein negativer Saldo als Zinsaufwand („Zinssaldo“); meldet sie gar keinen, wird mit 0 gerechnet. Ein hoher Wert sagt nichts über die Bewertung der Aktie. Verlauf je Quartal (Börsenwert zum Monatsschluss) unten im Diagramm „Altman Z-Score“.</div>
+    </div></section>`;
+  }
   function renderFair(F) {
     const box = $('#fiFair'); if (!box) return;
     const meth = FVM.some(m => m.id === ST.fvm) ? ST.fvm : 'kgv', N = F.fvn || {}, I = F.fvi || {}, M = FVM.find(m => m.id === meth);
@@ -2120,10 +2143,11 @@ window.renderFirmen = async function () {
       s.v.forEach(x => { if (x != null) { d.push(`${y}-${String(mo).padStart(2, '0')}`); v.push(x); } if (++mo > 12) { mo = 1; y++; } });
       s.d = d; s.v = v;
     }
-    if (!F) { $('#fiHead').innerHTML = '<div class="panel err">Für diese Firma liegen keine Daten vor.</div>'; $('#fiCharts').innerHTML = ''; $('#fiPrice').innerHTML = ''; $('#fiFair').innerHTML = ''; $('#fiFs').innerHTML = ''; FV = null; return; }
+    if (!F) { $('#fiHead').innerHTML = '<div class="panel err">Für diese Firma liegen keine Daten vor.</div>'; $('#fiCharts').innerHTML = ''; $('#fiPrice').innerHTML = ''; $('#fiFair').innerHTML = ''; $('#fiFs').innerHTML = ''; $('#fiAz').innerHTML = ''; FV = null; return; }
     CUR = F;
     renderFair(F);
     renderFs(F);
+    renderAz(F);
     document.querySelectorAll('#fiFairAll tr.fi-row').forEach(tr => tr.classList.toggle('sel', tr.dataset.t === t));
     renderPrice(F.t, f0.c);
     const pv = (k, lab) => {
@@ -2135,7 +2159,7 @@ window.renderFirmen = async function () {
     $('#fiHead').innerHTML = `<section class="panel"><div class="pb">
       <div class="fi-head"><span class="big">${esc(F.n)} (${esc(F.t)})</span><span class="dim">${esc(F.s)} · ${esc(F.i)}</span></div>
       <div class="fi-kv"><span class="pill">Kurs <b>${F.px != null ? nf(F.px, 2) + ' $' : '–'}</b>${F.pxd ? ' am ' + F.pxd.split('-').reverse().join('.') : ''}</span><span class="pill"${shm && shm.g ? ` title="Aktienzahl: ${esc(shm.g)}"` : ''}>Börsenwert <b>${F.mcap != null ? nf(F.mcap, 0) + ' Mrd. $' : '–'}</b>${shm && shm.st !== 'ok' ? ` <span class="dim">(${esc(shm.st)})</span>` : ''}</span><span class="pill">Letztes Geschäftsjahr bis <b>${F.fy ? F.fy.split('-').reverse().join('.') : '–'}</b></span>
-        ${pv('pe', 'KGV')}${pv('fpe', 'KGV erwartet')}${pv('cape', 'Shiller-KGV')}${pv('ps', 'KUV')}${pv('ev_ebitda', 'EV/EBITDA')}${pv('fcf_y', 'FCF-Rendite')}${pv('pb', 'KBV')}${pv('dy', 'Dividendenrendite')}${pv('short', 'Short-Quote')}${pv('dtc', 'Tage zum Eindecken')}${F.fs ? `<span class="pill" title="Piotroski F-Score, 12 Monate bis ${dmyS(F.fs.d)}; Einzelheiten unten">F-Score <b>${F.fs.s}${F.fs.n !== 9 ? ' von ' + F.fs.n : ' von 9'}</b> <span class="fv-chip ${fsCls(F.fs.s, F.fs.n)}">${esc(fsTxt(F.fs.s, F.fs.n))}</span></span>` : ''}</div>
+        ${pv('pe', 'KGV')}${pv('fpe', 'KGV erwartet')}${pv('cape', 'Shiller-KGV')}${pv('ps', 'KUV')}${pv('ev_ebitda', 'EV/EBITDA')}${pv('fcf_y', 'FCF-Rendite')}${pv('pb', 'KBV')}${pv('dy', 'Dividendenrendite')}${pv('short', 'Short-Quote')}${pv('dtc', 'Tage zum Eindecken')}${F.fs ? `<span class="pill" title="Piotroski F-Score, 12 Monate bis ${dmyS(F.fs.d)}; Einzelheiten unten">F-Score <b>${F.fs.s}${F.fs.n !== 9 ? ' von ' + F.fs.n : ' von 9'}</b> <span class="fv-chip ${fsCls(F.fs.s, F.fs.n)}">${esc(fsTxt(F.fs.s, F.fs.n))}</span></span>` : ''}${F.az ? `<span class="pill" title="Altman Z-Score, Bilanz zum ${dmyS(F.az.d)}; Einzelheiten unten">Z-Score <b>${nf(F.az.z, 2)}</b> <span class="fv-chip ${azCls(F.az.z)}">${esc(azTxt(F.az.z))}</span></span>` : ''}</div>
       ${F.hint ? `<div class="note"><b>Hinweis:</b> ${esc(F.hint)}.</div>` : ''}
       ${shm && shm.st !== 'ok' ? `<div class="note"><b>Aktienzahl ${esc(shm.st)}:</b> ${esc(shm.g || '')}.</div>` : shm && shm.g ? `<div class="note">Aktienzahl: ${esc(shm.g)}.</div>` : ''}
       <div class="note">Heutige Bewertung = heutiger Kurs mit den Zahlen der letzten 12 Monate${F.ttm ? ' bis ' + F.ttm.split('-').reverse().join('.') : ''} (Quartals- und Jahresberichte bei der SEC; Bilanz zum jüngsten Quartal). Die Grafiken zeigen je Kennzahl den Verlauf; die Fläche und die gestrichelten Linien markieren Minimum, Median und Maximum im gewählten Zeitraum.</div>

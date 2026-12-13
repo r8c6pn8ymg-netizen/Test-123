@@ -142,7 +142,16 @@ Cashflow > 0, ROA gestiegen, Cashflow > Gewinn, (langfristige Schulden + langfri
 der 5 Quartalsenden nicht gestiegen, Current Ratio gestiegen, verwässerte Aktienzahl des Quartals nicht gestiegen,
 Bruttomarge gestiegen, Umsatz ÷ Bilanzsumme vor einem Jahr gestiegen. Abgleich NVIDIA (Quartal bis 25.10.2026): alle
 Einzelwerte und 6 Punkte wie bei GuruFocus. Nicht gemeldete Posten zählen nicht (Zahl der beantworteten Fragen steht
-dabei); Schuldenposten fehlt -> 0 nur bei schuldenfreien Firmen. SEC-Zwischenspeicher Version 16 (neue Quartalsreihen).
+dabei); Schuldenposten fehlt -> 0 nur bei schuldenfreien Firmen. 
+**Altman Z-Score** (`altman_z`, `altman`, `az_inputs` in `firmen.py`, Feld `az` je Firma, im Index `[Z, Quartal]`, Reihe
+`zscore` je Quartal als Diagramm, Abschnitt unter dem F-Score und Feld im Kopf der Firma): wie GuruFocus
+Z = 1,2 X1 + 1,4 X2 + 3,3 X3 + 0,6 X4 + 1,0 X5 mit X1 = (Umlaufvermögen − kurzfristige Verbindlichkeiten) ÷ Bilanzsumme,
+X2 = Gewinnrücklagen ÷ Bilanzsumme, X3 = (Gewinn vor Steuern + Zinsaufwand, 12 Monate) ÷ Bilanzsumme, X4 = Börsenwert ÷
+Verbindlichkeiten (sonst Passiva − Eigenkapital inkl. Dritter), X5 = Umsatz 12 Monate ÷ Bilanzsumme. Heute mit dem heutigen
+Börsenwert, im Verlauf mit Monatsschlusskurs × verwässerter Aktienzahl des Quartals. Zonen: ab 2,99 sicher, bis 1,81
+Gefahr. Zinsaufwand: gemeldeter Aufwand (auch unter mehreren Namen zusammengelegt), sonst negativer Zinssaldo (Vermerk „Zinssaldo“), sonst 0 mit Vermerk. Fehlt ein anderer Posten oder ist X4/X5 null: kein Wert; Finanzfirmen bekommen einen
+Hinweis. Abgleich NVIDIA (25.10.2026): mit GuruFocus' Börsenwert genau 22,36; mit der neueren Aktienzahl (09.12.2026) 22,29.
+SEC-Zwischenspeicher Version 20 (Gewinnrücklagen, Verbindlichkeiten, Gewinn vor Steuern, Zinsaufwand).
 Ohne geprüfte Aktienzahl (mehrere Gattungen, Gewinn je Aktie nur je Gattung gemeldet: ABNB, KKR, STZ, ARES, ERIE) kein Wert, mit Grund.
 Heutiger Wert nur, wenn Gewinn, Buchwert und Aktienzahl für den aktuellen Kursmonat vollständig vorliegen (sonst `fvi.alt`).
 Abstand = Kurs ÷ fairer Wert − 1 (Farben/Bänder), Kurspotenzial = fairer Wert ÷ Kurs − 1 (Weg bis zum fairen Wert). Der Verlauf im Chart ist über 12 Monate geglättet (nur Vergangenheit).

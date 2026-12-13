@@ -36,7 +36,7 @@ SEC_DIR = ds.CACHE / "sec"
 SEC_UA = "makro-ml-cockpit dominikm2002@icloud.com"
 SP500_URL = "https://en.wikipedia.org/wiki/List_of_S%26P_500_companies"
 SEC_MAX_AGE_DAYS = 6
-CACHE_VERSION = 16  # 16 = Quartalsreihen fuer den Piotroski F-Score (Bilanzsumme, Umlaufvermoegen, kurzfr. Verbindlichkeiten, Leasing, Bruttogewinn 12 Monate); 12-15 = Gewinn der Muttergesellschaft ohne Minderheiten (ProfitLoss nur mit EPS-Probe derselben Basis und Einreichung); 11 = Bilanzposten je Stichtag, 12-Monats-EPS, Deckblatt-Aktien (Audit 2); 10 = 10 = Bank-Umsatz auch fuer 12 Monate; 9 = letzte 12 Monate aus Quartalsberichten; 8 = Umsatzposten laut GuV des Jahresberichts; 7 = mit Abschreibungen (EBITDA); Zwischenspeicher-Format (2 = Erstveroeffentlichung, 3 = Basis-Aktienzahl, 4/5 = Posten, 6 = Jahresberichte)
+CACHE_VERSION = 20  # 17-20 = Altman Z-Score (Gewinnruecklagen, Verbindlichkeiten je Quartal, Gewinn vor Steuern und Zinsaufwand 12 Monate, Ersatzposten); 16 = Quartalsreihen fuer den Piotroski F-Score (Bilanzsumme, Umlaufvermoegen, kurzfr. Verbindlichkeiten, Leasing, Bruttogewinn 12 Monate); 12-15 = Gewinn der Muttergesellschaft ohne Minderheiten (ProfitLoss nur mit EPS-Probe derselben Basis und Einreichung); 11 = Bilanzposten je Stichtag, 12-Monats-EPS, Deckblatt-Aktien (Audit 2); 10 = 10 = Bank-Umsatz auch fuer 12 Monate; 9 = letzte 12 Monate aus Quartalsberichten; 8 = Umsatzposten laut GuV des Jahresberichts; 7 = mit Abschreibungen (EBITDA); Zwischenspeicher-Format (2 = Erstveroeffentlichung, 3 = Basis-Aktienzahl, 4/5 = Posten, 6 = Jahresberichte)
 
 # Kennzahl-Bausteine: Name -> XBRL-Konzepte in Reihenfolge der Bevorzugung (je Geschaeftsjahr der erste vorhandene)
 DUR = {  # Zeitraum-Groessen (Geschaeftsjahr)
@@ -71,7 +71,15 @@ PIO_Q = {  # Bilanzposten je Quartalsende fuer den Piotroski F-Score
     "assets": ["Assets"], "ca": ["AssetsCurrent"], "cl": ["LiabilitiesCurrent"],
     "ltd_nc2": ["LongTermDebtNoncurrent"], "ltdcl": ["LongTermDebtAndCapitalLeaseObligations"], "ltd2": ["LongTermDebt"],
     "ltd_c2": ["LongTermDebtCurrent"], "oll": ["OperatingLeaseLiabilityNoncurrent"], "fll": ["FinanceLeaseLiabilityNoncurrent"],
+    # Altman Z-Score: Gewinnruecklagen, Verbindlichkeiten (sonst Bilanzsumme der Passivseite - Eigenkapital inkl. Dritter)
+    "re": ["RetainedEarningsAccumulatedDeficit", "RetainedEarningsUnappropriated"], "liab": ["Liabilities"], "le": ["LiabilitiesAndStockholdersEquity"],
+    "eqt": ["StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest"], "eqp": ["StockholdersEquity"],
+    "mi": ["MinorityInterest"],
 }
+AZ_PRETAX = ["IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest",
+             "IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments"]
+AZ_INT = ["InterestExpenseNonoperating", "InterestExpense", "InterestAndDebtExpense", "InterestExpenseDebt", "InterestExpenseBorrowings"]
+AZ_INTN = ["InterestIncomeExpenseNonoperatingNet", "InterestIncomeExpenseNet"]   # nur Zinssaldo gemeldet (negativ = Aufwand)
 
 # ------------------------------------------------------------------ Schulden- und EV-Posten (Audit 2, Plan 2.1 und 2.3)
 # Familien langfristiger Schulden: (Gesamt inkl. faelliger Teile, Teil langfristig, Teil faellig). Empirisch belegt
@@ -157,6 +165,14 @@ METRICS = [
      "Gerechnet wie bei GuruFocus: letzte 12 Monate und Bilanz zum Quartalsende, verglichen mit einem Jahr zuvor (Quartals- "
      "und Jahresberichte bei der SEC), ein Wert je Quartal. Meldet eine Firma einen Posten nicht (z. B. Banken: "
      "Umlaufvermögen, Bruttomarge), zählt die Frage nicht mit."),
+    ("zscore", "Altman Z-Score", "Punkte", "jahr",
+     "Insolvenzgefahr nach Edward Altman (1968) aus 5 Kennzahlen: Z = 1,2 × X1 + 1,4 × X2 + 3,3 × X3 + 0,6 × X4 + 1,0 × X5. "
+     "X1 = Working Capital (Umlaufvermögen − kurzfristige Verbindlichkeiten) ÷ Bilanzsumme, X2 = Gewinnrücklagen ÷ "
+     "Bilanzsumme, X3 = EBIT (Gewinn vor Steuern + Zinsaufwand, 12 Monate) ÷ Bilanzsumme, X4 = Börsenwert ÷ "
+     "Verbindlichkeiten, X5 = Umsatz 12 Monate ÷ Bilanzsumme. Ab 2,99 sicher, 1,81 bis 2,99 Graubereich, bis 1,81 Gefahr. "
+     "Gerechnet wie bei GuruFocus: Bilanz zum Quartalsende, 12 Monate aus den Quartals- und Jahresberichten bei der SEC, "
+     "Börsenwert im Verlauf zum Monatsschluss des Quartals. Für Banken und Versicherungen nicht gedacht (dort fehlt "
+     "meist das Umlaufvermögen, dann kein Wert)."),
     ("shares", "Aktienanzahl (verwässert)", "Mrd.", "jahr",
      "Durchschnittliche Zahl der Aktien im Jahr, auf heutige Splits umgerechnet. Sinkt die Zahl, kauft das Unternehmen "
      "eigene Aktien zurück – jeder Aktionär besitzt dann einen größeren Anteil."),
@@ -441,6 +457,23 @@ def _rows(facts: dict, concept: str, units=("USD",)) -> pd.DataFrame:
     return d
 
 
+def _merged(facts: dict, concepts: list[str], name: str) -> dict:
+    """Ein Posten aus mehreren gleichbedeutenden Konzepten (z. B. Zinsaufwand im Jahresbericht unter einem anderen Namen
+    als in den Quartalsberichten): Meldungen zusammengelegt, bei gleichem Zeitraum und Einreichung gilt die Rangfolge."""
+    seen, vals = set(), []
+    for c in concepts:
+        for u, xs in facts.get("us-gaap", {}).get(c, {}).get("units", {}).items():
+            for x in xs:
+                k = (u, x.get("start"), x["end"], x["filed"])
+                if k not in seen:
+                    seen.add(k)
+                    vals.append({**x, "_u": u})
+    units: dict = {}
+    for x in vals:
+        units.setdefault(x.pop("_u"), []).append(x)
+    return {"us-gaap": {name: {"units": units}}}
+
+
 def _ttm(facts: dict, concepts: list[str], units=("USD",)) -> pd.DataFrame:
     """Werte der letzten 12 Monate je Quartalsende, aus den SEC-Meldungen der Quartals- (10-Q) und Jahresberichte (10-K):
     am Geschaeftsjahresende = Jahreswert; sonst letztes Geschaeftsjahr + laufendes Jahr bis zum Quartal - gleicher
@@ -600,6 +633,13 @@ def fundamentals(cik: int, refresh: bool) -> dict | None:
     a_ends = q_ends | {e for e in _rows(facts, "Assets")["e"]}
     for k, cs in PIO_Q.items():
         out["q_" + k] = _qinst(facts, cs, a_ends)
+    # Altman Z-Score: Gewinn vor Steuern (fehlt der Posten: Gewinn inkl. Anteil Dritter + Steueraufwand), Zinsaufwand,
+    # Umsatz (fehlt er im Quartal: auch regulierter + nicht regulierter Umsatz der Versorger)
+    out["t_pretax"] = _prefer(_ttm(facts, AZ_PRETAX), _combine(_prefer(t_pl, _ttm(facts, ["NetIncomeLoss"])),
+                                                               _ttm(facts, ["IncomeTaxExpenseBenefit"])))
+    out["t_int"] = _prefer(_ttm(facts, AZ_INT), _ttm(_merged(facts, AZ_INT, "_int"), ["_int"]))
+    out["t_intn"] = _prefer(_ttm(facts, AZ_INTN), _ttm(_merged(facts, AZ_INTN, "_intn"), ["_intn"]))
+    out["t_rev_az"] = _prefer(out["t_rev"], _ttm(facts, DUR["rev"] + ["RegulatedAndUnregulatedOperatingRevenue"]))
     # Audit 2: jeder Schulden-/EV-Posten einzeln je Bilanzstichtag (Erstveroeffentlichung) - Kombination erst in
     # debt_from_tags nach festen Regeln, keine pauschale Addition
     b_ends = q_ends | {pd.Timestamp(e) for e in fy_ends}
@@ -1102,6 +1142,12 @@ def compute(f: dict, close: pd.Series, splits: pd.Series, cpi: pd.Series | None 
     if fs:
         out["fscore"] = {"d": [x["d"] for x in fs], "v": [x["s"] for x in fs]}
         out["_fs"] = fs[-1]
+    zs = altman(**az_inputs(f, splits, c, ctx.get("ratio", 1.0)))
+    zh = [x for x in zs if x["z"] is not None]
+    if zh:
+        out["zscore"] = {"d": [x["d"] for x in zh], "v": [round(x["z"], 4) for x in zh]}
+    if zs:
+        out["_az"] = zs[-1]   # juengstes Quartal mit vollstaendiger Bilanz; heute mit heutigem Boersenwert (main)
     out["_base"] = base
     out["_eps_now"] = eps.dropna().iloc[-10:] if eps.notna().any() else None
     out["_fy"] = str(idx[-1].date())
@@ -1207,6 +1253,73 @@ def pio_inputs(f: dict, splits: pd.Series, debt_free: bool = False) -> dict:
     sh = sh["val"].astype(float) * pd.Series([split_factor(splits, fd) for fd in sh["filed"]], index=sh.index)
     return {"ni": val("t_ni"), "ocf": val("t_ocf"), "rev": val("t_rev"), "gross": val("t_gross"), "assets": val("q_assets"),
             "ca": val("q_ca"), "cl": val("q_cl"), "ltd": debt.dropna(), "shares": sh}
+
+
+# ------------------------------------------------------------------ Altman Z-Score
+AZ_W = (1.2, 1.4, 3.3, 0.6, 1.0)     # Gewichte X1..X5 (Altman 1968)
+AZ_ZONE = (1.81, 2.99)              # Grenzen wie GuruFocus: bis 1,81 Gefahr, ab 2,99 sicher, dazwischen Graubereich
+
+
+def altman_z(ta, ca, cl, re_, pretax, intexp, rev, liab, mcap) -> dict | None:
+    """Altman Z-Score (1968) wie GuruFocus: X1 = (Umlaufvermoegen - kurzfr. Verbindlichkeiten) / Bilanzsumme,
+    X2 = Gewinnruecklagen / Bilanzsumme, X3 = EBIT / Bilanzsumme mit EBIT = Gewinn vor Steuern + Zinsaufwand (12 Monate),
+    X4 = Boersenwert / Verbindlichkeiten, X5 = Umsatz 12 Monate / Bilanzsumme; Z = 1,2 X1 + 1,4 X2 + 3,3 X3 + 0,6 X4 + X5.
+    Fehlt ein Posten (ausser dem Zinsaufwand, dann 0) oder ist X4 bzw. X5 null, gibt es keinen Wert (wie GuruFocus)."""
+    if any(v is None or not np.isfinite(v) for v in (ta, ca, cl, re_, pretax, rev, liab, mcap)) or ta <= 0 or liab <= 0 or mcap <= 0 or rev <= 0:
+        return None
+    i0 = intexp is None or not np.isfinite(intexp)
+    ie = 0.0 if i0 else abs(float(intexp))
+    x = [(ca - cl) / ta, re_ / ta, (pretax + ie) / ta, mcap / liab, rev / ta]
+    z = sum(w * v for w, v in zip(AZ_W, x))
+    return {"z": z, "x": x, "in": {"ta": ta, "ca": ca, "cl": cl, "re": re_, "pretax": pretax, "int": ie, "rev": rev,
+                                   "liab": liab, "mcap": mcap}, "int0": i0}
+
+
+def altman(ta: pd.Series, ca: pd.Series, cl: pd.Series, re_: pd.Series, pretax: pd.Series, intexp: pd.Series, rev: pd.Series,
+           liab: pd.Series, mcap: pd.Series, intnet: pd.DatetimeIndex | None = None) -> list[dict]:
+    """Altman Z-Score je Quartalsende (Bilanz zum Quartalsende, Gewinn/Zinsen/Umsatz der letzten 12 Monate, Boersenwert
+    zum Monatsschluss des Quartalsendes). Der heutige Wert wird in main mit dem heutigen Boersenwert neu gerechnet."""
+    def g(sr, d, tol=15):
+        d2 = _near(sr.index, d, tol) if len(sr) else None
+        if d2 is None:
+            return None
+        v = sr[d2]
+        return float(v) if pd.notna(v) and np.isfinite(float(v)) else None
+    out = []
+    for t in sorted(ta.dropna().index):
+        a = (g(ta, t), g(ca, t), g(cl, t), g(re_, t), g(pretax, t), g(intexp, t), g(rev, t), g(liab, t))
+        mc = g(mcap, t, 40)
+        r = altman_z(*a, mc) if mc else None
+        if r is None and altman_z(*a, 1.0):   # Bilanz vollstaendig, nur kein Boersenwert zum Quartalsende
+            r = {"z": None, "x": None, "in": dict(zip(("ta", "ca", "cl", "re", "pretax", "int", "rev", "liab"),
+                                                     [*a[:5], abs(a[5]) if a[5] is not None else 0.0, *a[6:]])), "int0": a[5] is None}
+        if r:
+            n = _near(intnet, t) if intnet is not None and len(intnet) else None
+            out.append({"d": str(t.date()), **r, "intn": n is not None and not r["int0"]})
+    return out
+
+
+def az_inputs(f: dict, splits: pd.Series, close: pd.Series, ratio: float = 1.0) -> dict:
+    """Reihen fuer altman(): Verbindlichkeiten = Liabilities, sonst Passiva - Eigenkapital inkl. Anteil Dritter (sonst
+    Eigenkapital der Aktionaere + Minderheitsanteil); Boersenwert je Quartal = Monatsschlusskurs x verwaesserte Aktienzahl
+    (split-bereinigt wie im F-Score, Gattungsverhaeltnis ratio)."""
+    val = lambda k: _s(f, k)["val"].astype(float)  # noqa: E731
+    ta = val("q_assets")
+    ix = ta.index
+    le, eqt, eqp, mi = (val(k).reindex(ix) for k in ("q_le", "q_eqt", "q_eqp", "q_mi"))
+    liab = val("q_liab").reindex(ix).fillna(le - eqt).fillna(le - eqp - mi.fillna(0.0))
+    sh = pio_inputs(f, splits)["shares"]
+    c = close.dropna()
+    mc = {}
+    for t in ix:
+        s0 = _near(sh.index, t)
+        if s0 is not None and len(c) and c.index[0] <= t:
+            mc[t] = float(c.asof(t)) * float(sh[s0]) * ratio
+    gross, net = val("t_int"), val("t_intn")
+    net_only = (-net).clip(lower=0.0)[~net.index.isin(gross.index)]   # Zinssaldo nur, wo kein Zinsaufwand gemeldet ist
+    return {"ta": ta, "ca": val("q_ca"), "cl": val("q_cl"), "re_": val("q_re"), "pretax": val("t_pretax"),
+            "intexp": pd.concat([gross, net_only]).sort_index(), "rev": val("t_rev_az"), "liab": liab.dropna(),
+            "mcap": pd.Series(mc, dtype=float), "intnet": net_only.index}
 
 
 # ------------------------------------------------------------------ Fairer Wert (KGV x EPS, Graham)
@@ -1696,8 +1809,20 @@ def main(refresh: bool = True) -> int:
             fs = m.pop("_fs", None)
             if fs and pd.Timestamp(fs["d"]) < pd.Timestamp(today) - pd.Timedelta(days=FS_MAX_AGE):
                 fs = None   # juengstes rechenbares Quartal zu alt: kein heutiger F-Score (Verlauf bleibt im Diagramm)
+            az = m.pop("_az", None)
+            if az and pd.Timestamp(az["d"]) < pd.Timestamp(today) - pd.Timedelta(days=FS_MAX_AGE):
+                az = None   # juengstes Quartal zu alt: kein heutiger Z-Score (Verlauf bleibt im Diagramm)
             px = float(last.get(r.ticker)) if pd.notna(last.get(r.ticker)) else None
             now, meta, mcap = now_values(base, ctx, px, pd.Timestamp(today))
+            if az:   # heute: Bilanz des juengsten Quartals, Boersenwert von heute (wie GuruFocus)
+                ai = az["in"]
+                azt = altman_z(ai["ta"], ai["ca"], ai["cl"], ai["re"], ai["pretax"], None if az["int0"] else ai["int"], ai["rev"],
+                               ai["liab"], mcap) if mcap else None
+                az = {"d": az["d"], "mcd": today if azt else az["d"], "intn": az.get("intn", False), **(azt or az)}
+                az["fin"] = r.sector == "Financials"
+                az["intn"] = bool(az.get("intn")) and not az["int0"]
+                if az["z"] is None:
+                    az = None   # weder heutiger Boersenwert noch Boersenwert zum Quartalsende
             if px and cpi is not None and eps10 is not None and len(eps10) == 10 and eps10.index[-1] == pd.Timestamp(fy):
                 c_now = float(cpi.iloc[-1])
                 avg = float(np.mean([e_ * c_now / cpi.asof(d_.to_period("M").to_timestamp()) for d_, e_ in eps10.items()]))
@@ -1752,12 +1877,15 @@ def main(refresh: bool = True) -> int:
                    "fv": fvm, "fvn": {k: {"v": _sig(x["v"]), "abst": x["abst"], "how": x["how"], "stand": x["stand"]}
                                       for k, x in fvn.items()},
                    "fvi": {k: (_sig(x) if isinstance(x, float) else x) for k, x in fvi.items()},
-                   "fs": {**fs, "x": {k: (_sig(v, 9) if isinstance(v, float) else v) for k, v in fs["x"].items()}} if fs else None}
+                   "fs": {**fs, "x": {k: (_sig(v, 9) if isinstance(v, float) else v) for k, v in fs["x"].items()}} if fs else None,
+                   "az": {"d": az["d"], "mcd": az["mcd"], "z": _sig(az["z"], 9), "x": [_sig(v, 9) for v in az["x"]],
+                          "in": {k: _sig(v, 9) for k, v in az["in"].items()}, "int0": az["int0"], "intn": az["intn"], "fin": az["fin"]} if az else None}
             ch = r.ticker[0].upper()
             chunks.setdefault(ch, []).append(rec)
             index.append({"t": r.ticker, "n": r.name, "s": r.sector, "c": ch, "fy": fy, "mcap": rec["mcap"], "px": rec["px"],
                           "fv": {k: [_sig(x["v"]), x["abst"]] for k, x in fvn.items()}, "zk": _sig(fvi.get("zk")),
-                          "fs": [fs["s"], fs["n"], fs["d"]] if fs else None})
+                          "fs": [fs["s"], fs["n"], fs["d"]] if fs else None,
+                          "az": [_sig(az["z"], 4), az["d"]] if az else None})
         except Exception as e:
             failed.append(f"{r.ticker} ({type(e).__name__})")
             # trotzdem in die Liste (Kurschart ist da); Kennzahlen folgen mit dem ersten Jahresbericht

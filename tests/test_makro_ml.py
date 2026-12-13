@@ -1465,3 +1465,62 @@ def test_analystenschaetzung_tabelle_vor_forward_eps():
     assert firmen._fwd_pick(None, 4.76) == (4.76, "forwardEps")
     assert firmen._fwd_pick(float("nan"), 4.76) == (4.76, "forwardEps")
     assert firmen._fwd_pick(None, None) == (None, None)
+
+
+def test_altman_z_wie_gurufocus_beispiel_nvda():
+    """NVIDIA, Quartal bis 25.10.2026, Zahlen und Boersenwert von GuruFocus (Mio. $, Zinsaufwand negativ gemeldet):
+    X1 0,4504, X2 0,6889, X3 0,7298, X4 29,1264, X5 0,9721, Z = 22,36; Zone sicher."""
+    import firmen
+    r = firmen.altman_z(372188, 221994, 54361, 256394, 270824, -802, 361807, 105522, 3073473)
+    assert [round(v, 4) for v in r["x"]] == [0.4504, 0.6889, 0.7298, 29.1264, 0.9721]
+    assert round(r["z"], 2) == 22.36 and r["z"] >= firmen.AZ_ZONE[1] and not r["int0"]
+    # Zinsaufwand positiv gemeldet (SEC) ergibt dasselbe
+    assert abs(firmen.altman_z(372188, 221994, 54361, 256394, 270824, 802, 361807, 105522, 3073473)["z"] - r["z"]) < 1e-12
+
+
+def test_altman_z_fehlende_posten():
+    """Fehlt ein Posten (z. B. Bank ohne Umlaufvermoegen) oder ist X4/X5 null: kein Wert; fehlender Zinsaufwand = 0
+    mit Vermerk; im Verlauf je Quartal ebenso."""
+    import firmen
+    assert firmen.altman_z(100, None, 10, 5, 3, 1, 50, 40, 80) is None
+    assert firmen.altman_z(100, 20, 10, 5, 3, 1, 0, 40, 80) is None
+    assert firmen.altman_z(100, 20, 10, 5, 3, 1, 50, 40, 0) is None
+    r = firmen.altman_z(100, 20, 10, 5, 3, None, 50, 40, 80)
+    assert r["int0"] and abs(r["z"] - (1.2 * 0.1 + 1.4 * 0.05 + 3.3 * 0.03 + 0.6 * 2 + 0.5)) < 1e-12
+    q = pd.DatetimeIndex(["2024-03-31", "2024-06-30"])
+    S = lambda *v: pd.Series(v, index=q, dtype=float)  # noqa: E731
+    zs = firmen.altman(S(100, 100), S(20, 20), S(10, 10), S(5, 5), S(3, 3), S(1, np.nan), S(50, 50), S(40, 40), S(80, 80))
+    assert len(zs) == 2 and not zs[0]["int0"] and zs[1]["int0"]
+
+
+def test_altman_ohne_boersenwert_zum_quartal_und_zins_unter_zwei_namen():
+    """Fehlt nur der Boersenwert zum Quartalsende, bleibt das Quartal fuer den heutigen Wert erhalten (z = None, kein
+    Verlaufspunkt). Zinsaufwand: Jahresbericht und Quartalsberichte unter verschiedenen Namen ergeben zusammen 12 Monate."""
+    import firmen
+    q = pd.DatetimeIndex(["2024-03-31"])
+    S = lambda v: pd.Series([v], index=q, dtype=float)  # noqa: E731
+    zs = firmen.altman(S(100), S(20), S(10), S(5), S(3), S(1), S(50), S(40), pd.Series(dtype=float))
+    assert len(zs) == 1 and zs[0]["z"] is None and zs[0]["in"]["liab"] == 40 and not zs[0]["int0"]
+    r = lambda c, s, e, v, f: (c, {"start": s, "end": e, "val": v, "filed": f, "form": "10-K" if s[5:7] == "01" and e[5:7] == "12" else "10-Q"})  # noqa: E731
+    rows = [r("InterestExpense", "2023-01-01", "2023-12-31", 40.0, "2024-02-15"),
+            r("InterestExpenseNonoperating", "2024-01-01", "2024-03-31", 12.0, "2024-05-01"),
+            r("InterestExpenseNonoperating", "2023-01-01", "2023-03-31", 10.0, "2024-05-01")]
+    facts = {"us-gaap": {}}
+    for c, x in rows:
+        facts["us-gaap"].setdefault(c, {"units": {"USD": []}})["units"]["USD"].append(x)
+    assert pd.Timestamp("2024-03-31") not in firmen._ttm(facts, firmen.AZ_INT).index   # je Name allein: keine 12 Monate
+    m = firmen._ttm(firmen._merged(facts, firmen.AZ_INT, "_int"), ["_int"])
+    assert float(m.loc[pd.Timestamp("2024-03-31"), "val"]) == 42.0
+
+
+def test_altman_zinssaldo_nur_wenn_kein_zinsaufwand():
+    """Zinsaufwand gemeldet: er gilt. Nur Zinssaldo gemeldet: negativer Saldo = Aufwand (Vermerk intn), positiver = 0."""
+    import firmen
+    q = pd.DatetimeIndex(["2024-03-31", "2024-06-30", "2024-09-30"])
+    S = lambda *v: pd.Series(v, index=q, dtype=float)  # noqa: E731
+    gross = pd.Series([5.0], index=q[:1])
+    net = S(-9, -4, 2)
+    net_only = (-net).clip(lower=0.0)[~net.index.isin(gross.index)]
+    zs = firmen.altman(S(100, 100, 100), S(20, 20, 20), S(10, 10, 10), S(5, 5, 5), S(3, 3, 3), pd.concat([gross, net_only]).sort_index(),
+                       S(50, 50, 50), S(40, 40, 40), S(80, 80, 80), intnet=net_only.index)
+    assert [(z["in"]["int"], z["intn"], z["int0"]) for z in zs] == [(5.0, False, False), (4.0, True, False), (0.0, True, False)]
