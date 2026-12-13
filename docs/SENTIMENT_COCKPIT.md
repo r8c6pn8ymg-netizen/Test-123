@@ -62,3 +62,17 @@ Netzwerk-Freigaben der Umgebung: www.aaii.com, production.dataviz.cnn.io, editio
 2. `cd research && python3 update_data.py` (braucht die Netzwerk-Freigaben oben).
 3. Für ein neues Cockpit: Artifact vom Typ „Data“ anlegen, die drei Dateien aus `research/dashboard/` als Assets hochladen, Datasets `weekly`, `backtest`, `pinecode` anlegen und `index.html` als Seite schreiben.
 4. Das bestehende Cockpit nicht doppelt anlegen, sondern über seine URL aktualisieren.
+
+## Seite „Sentiment Overall“ (Reiter im Cockpit)
+
+- Daten: `research/dashboard/sentiment_overall.csv` (gebaut von `build_overall()` in `research/update_data.py`), Dataset `overall`; Backtest `overall_backtest.csv`, Dataset `overallbt`.
+- Quellen je 0–100: Kurs-Momentum, AAII (4W), CNN, BofA (×10), Stocktwits SPY (`research/data/stocktwits_spy.csv`, über das Stocktwits-Tool `get_sentiment_history`).
+- Zonen: Angst ≤ 30 = Kaufbereich, Gier ≥ 70 = Vorsicht. Konsens: Kaufbereich bei ≥ 2 Quellen in Angst, Vorsicht bei ≥ 2 in Gier (Kontra-Lesart; „gute Stimmung = kaufen“ hat im Backtest beim S&P 500 versagt).
+- Aufbau: Konsens-Chart (S&P eingefärbt) + Ring-Diagramm, Balkendiagramm je Quelle, 5 Einzelcharts mit S&P, Backtest-Tabelle.
+
+## Offen: Google Trends über SerpApi
+
+- Direkter Abruf von trends.google.com wird von Google gesperrt (429).
+- Plan: SerpApi (engine=google_trends, data_type=TIMESERIES, geo=US, date="today 5-y"), Schlüssel aus Umgebungsvariable `SERPAPI_KEY` (als Query-Parameter `api_key`), Host `serpapi.com` freischalten.
+- Begriffe: „stock market crash“, „recession“ (Angst), „buy stocks“ (Gier). Wochenwerte speichern in `research/data/google_trends.csv`, als Quelle in `build_overall()` aufnehmen (Angst-Begriffe invertiert), vorher backtesten.
+- Free-Tarif: 100 Abfragen/Monat → höchstens ein Abruf pro Begriff und Woche.
