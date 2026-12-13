@@ -2740,9 +2740,9 @@ window.renderSentiment = async function () {
 
   // ---------- Erklaerung
   $('#seExplain').innerHTML = `<p><b>Gier-Skala.</b> Jede Quelle wird jeden Freitag mit ihren eigenen Werten der letzten 5 Jahre verglichen (Perzentil, nur Vergangenheit; mindestens 2 Jahre Historie). 50 = so wie meistens, 0 = so viel Angst wie selten, 100 = so viel Gier wie selten. Beim VIX ist die Richtung umgedreht (hoher VIX = Angst). Eine Quelle zählt erst ab dem Tag, an dem ihr Wert veröffentlicht war (Margin Debt 20 Tage nach Monatsende, CFTC ab dem Freitag der Folgewoche, Stocktwits nach Monatsende, Google Trends ab dem Montag nach der Woche).</p>
-    <p><b>Gesamtwert.</b> Einfaches Mittel der Quellen, die an dem Tag einen Wert haben (mindestens 3). Google Trends zählt nicht mit (erst seit 2022, zu wenig Historie). „Angst-Extrem“ / „Gier-Extrem“ zählt, wie viele Quellen unter ${Z.lo} bzw. über ${Z.hi} liegen.</p>
+    <p><b>Gesamtwert.</b> Einfaches Mittel der Quellen, die an dem Tag einen Wert haben (mindestens 3). Google Trends (erst seit 2022) und die BofA-Kassenquote (erst seit 2020) zählen nicht mit: zu wenig Historie für den Test ab 2006. „Angst-Extrem“ / „Gier-Extrem“ zählt, wie viele Quellen unter ${Z.lo} bzw. über ${Z.hi} liegen.</p>
     <p><b>Kontra-Lesart.</b> Viel Angst gilt als Kaufgelegenheit, viel Gier als Grund zur Vorsicht. Das ist eine verbreitete Annahme, kein Naturgesetz: Im Lernzeitraum mit der Finanzkrise 2008 ist die Angst oft noch größer geworden, bevor der Markt drehte.</p>
-    <p><b>Nicht dabei.</b> CNN Fear &amp; Greed: CNN sperrt automatische Abrufe. BofA Fund Manager Survey: keine frei abrufbare Datenreihe; die vorhandenen, von Bildern abgelesenen Werte weichen von veröffentlichten Werten ab.</p>
+    <p><b>Nicht dabei.</b> CNN Fear &amp; Greed: CNN sperrt automatische Abrufe. BofA-Kassenquote: Es gibt keine frei abrufbare Reihe. Die Monatswerte sind deshalb einzeln aus Presseberichten gesammelt, je Monat mit Quelle, und über die „von X %“-Angabe des Folgemonats gegengeprüft. Werte, die von Bildern abgelesen waren, wurden verworfen.</p>
     <p><b>Quellen.</b> ${S.sources.map(s => `${esc(s.label)}: ${esc(s.source)}`).join(' · ')}.</p>`;
 };
 

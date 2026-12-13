@@ -195,13 +195,15 @@ Wöchentlicher Gesamtwert 0–100 (Freitag) aus 6 Quellen, jede als gleitendes P
 Vergangenheit, mindestens 2 Jahre): Kurs-Momentum S&P 500 (`output/stats/GSPC.json`), AAII Bullen − Bären (4 Wochen),
 VIX (FRED `VIXCLS`, umgedreht), Margin Debt zum Vorjahr (FINRA, ab 20 Tage nach Monatsende), Netto-Position der
 Vermögensverwalter im E-Mini S&P 500 (CFTC TFF, ab Freitag der Folgewoche), Stocktwits SPY (Monatswert ab Monatsende).
-Google Trends (SerpApi, nur mit `SERPAPI_KEY`) wird nur angezeigt. Richtung (Kontra) und Zonen (≤ 35 Kaufzone,
+Nur angezeigt (zu wenig Historie für den Test ab 2006): Google Trends (SerpApi, nur mit `SERPAPI_KEY`) und die
+Kassenquote der BofA Global Fund Manager Survey (umgedreht; Monatswerte ab 01/2020 aus Presseberichten, je Monat mit
+Quelle in `daten_sentiment/bofa_cash.csv`, verwendet ab dem 21. des Umfragemonats). Richtung (Kontra) und Zonen (≤ 35 Kaufzone,
 ≥ 65 keine Kaufzone, Einzelquelle ≤ 10 / ≥ 90) sind vorab festgelegt; Backtest Lernzeitraum 2006–2016,
 Testzeitraum ab 2017, Horizonte 4/13/26 Wochen.
 
-Daten ohne freie Schnittstelle: Startbestand in `daten_sentiment/` (aaii.csv, stocktwits_spy.csv, google_trends.csv),
+Daten ohne freie Schnittstelle: Startbestand in `daten_sentiment/` (aaii.csv, stocktwits_spy.csv, google_trends.csv, bofa_cash.csv),
 laufende Ergänzungen der täglichen Automatik in `output/sentiment_daten/` (gleiches Format, wird veröffentlicht und
 zurückgelesen; bei gleichem Datum gilt der laufende Bestand). Nicht enthalten: CNN Fear & Greed (sperrt automatische
-Abrufe), BofA Fund Manager Survey (keine frei abrufbare Reihe). Läuft in `pipeline.py` nach „Marktstimmung“ als
+Abrufe). Läuft in `pipeline.py` nach „Marktstimmung“ als
 weicher Teil (Schlüssel `sentiment`); nach `returns_stats.py` noch einmal `python3 sentiment.py --cache`, damit der
 neueste Wochenschluss drin ist. Tests: `tests/test_sentiment.py`.

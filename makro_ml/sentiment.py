@@ -16,10 +16,15 @@ Quellen im Gesamtwert (alle frei abrufbar, ohne Browser-Tarnung):
     Dienstag, verwendet ab dem Freitag der Folgewoche)
   * Stocktwits SPY: Stimmungswert 0-100 je Monat ab 2018 (ueber das Stocktwits-Werkzeug; erst nach Monatsende
     verwendet, der laufende Monat nur als Anzeige)
-Nur Anzeige (zaehlt nicht mit): Google Trends USA ("stock market crash", "recession", "buy stocks") ueber SerpApi.
+Nur Anzeige (zaehlt nicht mit):
+  * Google Trends USA ("stock market crash", "recession", "buy stocks") ueber SerpApi.
+  * BofA Global Fund Manager Survey, durchschnittliche Kassenquote in %, umgedreht (viel Kasse = Angst). Es gibt keine
+    frei abrufbare Datenreihe: die Monatswerte ab 01/2020 sind einzeln aus Presseberichten gesammelt, je Monat mit
+    Quelle in daten_sentiment/bofa_cash.csv und ueber "von X %"-Angaben des Folgemonats gegengeprueft. Verwendet ab
+    dem 21. des Umfragemonats. Zaehlt nicht mit, weil fuer den Test 2006-2016 keine Werte vorliegen.
+    (Fruehere, von Screenshots abgelesene Werte waren falsch und wurden verworfen.)
 
-BofA Fund Manager Survey ist bewusst NICHT dabei: Es gibt keine frei abrufbare Datenreihe; die vorhandenen, von
-Screenshots abgelesenen Werte weichen von veroeffentlichten Werten ab. CNN Fear & Greed ist nicht dabei, weil CNN
+CNN Fear & Greed ist nicht dabei, weil CNN
 automatische Abrufe sperrt (der VIX ist ein Teil davon und steht hier fuer die Angst-Seite).
 
 Ausgabe: output/sentiment.json.
@@ -77,6 +82,12 @@ SOURCES = [  # id, Beschriftung, Farbe, zaehlt mit, Einheit, Erklaerung, Quelle
      "Stimmung in den Nachrichten zum S&P-500-ETF SPY auf Stocktwits (0 = sehr pessimistisch, 100 = sehr "
      "optimistisch), Monatswert. Der laufende Monat wird erst nach Monatsende verwendet.",
      "Stocktwits, monatlich seit 2018"),
+    ("bofa", "BofA Fondsmanager: Kassenquote (nur Anzeige)", "#ff9e64", False, "% Kasse",
+     "Durchschnittlicher Kassenanteil in den Portfolios der von der Bank of America monatlich befragten "
+     "Fondsmanager. Viel Kasse = Vorsicht/Angst, deshalb auf der Gier-Skala umgedreht. Zählt nicht zum Gesamtwert: "
+     "erst seit 2020 gesammelt, für den Test 2006–2016 nicht vorhanden.",
+     "BofA Global Fund Manager Survey, Monatswerte aus Presseberichten (Quelle je Monat in bofa_cash.csv); "
+     "verwendet ab dem 21. des Umfragemonats"),
     ("gtrends", "Google Trends (nur Anzeige)", "#a9b1d6", False, "Gier-Index 0–100",
      "Suchinteresse in den USA an „stock market crash“ und „recession“ (Angst, umgedreht) sowie „buy stocks“ "
      "(Gier), je Begriff als Perzentil der eigenen Vergangenheit, dann gemittelt. Zählt nicht zum Gesamtwert: "
@@ -86,7 +97,7 @@ SOURCES = [  # id, Beschriftung, Farbe, zaehlt mit, Einheit, Erklaerung, Quelle
 IDS = [s[0] for s in SOURCES]
 # Hoechstes normales Alter des neuesten Werts in Tagen (Erscheinungsrhythmus + Verzoegerung); darueber zeigt die Seite
 # "Alt vom ...", denn dann ist eine Aktualisierung ausgeblieben.
-MAX_ALTER = {"momentum": 10, "aaii": 14, "vix": 10, "margin": 80, "cftc": 17, "stocktwits": 45, "gtrends": 21}
+MAX_ALTER = {"momentum": 10, "aaii": 14, "vix": 10, "margin": 80, "cftc": 17, "stocktwits": 45, "bofa": 50, "gtrends": 21}
 CONS = [s[0] for s in SOURCES if s[3]]
 
 
@@ -229,6 +240,16 @@ def load_sources(refresh: bool, missing: list, extra: dict | None = None) -> tup
                                    "v": float(part["stocktwits_spy"].iloc[-1])}
     except Exception as e:
         missing.append(f"Stocktwits ({str(e)[:60]})")
+
+    try:
+        bo = read_csv_merged("bofa_cash.csv")
+        cash = bo.set_index("date")["bofa_cash"].astype(float).dropna()
+        avail = cash.index + pd.Timedelta(days=20)   # Umfrage erscheint Mitte des Monats (meist 3. Dienstag)
+        pm = 100 - past_pct(cash, WIN_M, MIN_M)       # viel Kasse = Angst -> umgedreht
+        raw["bofa"], pct["bofa"] = asof(cash, avail, weeks), asof(pm, avail, weeks)
+        extra["stand_bofa"] = cash.index[-1] + pd.Timedelta(days=20)
+    except Exception as e:
+        missing.append(f"BofA Kassenquote ({str(e)[:60]})")
 
     try:
         gt = read_csv_merged("google_trends.csv")
