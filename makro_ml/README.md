@@ -117,7 +117,7 @@ Abgleich mit Yahoo (80 Firmen): KGV, KUV, KBV im Median 1–2 % Abweichung. Erwa
 Aufzeichnung stammen aus Yahoos Verlauf der Analystenschätzungen (vor 7/30/60/90 Tagen) mit dem damaligen Kurs.
 Weitere Kennzahlen je Aktie: EBIT, EV/EBITDA (EV wie oben ÷ EBIT + Abschreibungen), Shiller-KGV
 (Kurs ÷ Mittel der 10 letzten Jahres-EPS, inflationsbereinigt mit CPI von FRED, ab 10 Jahren Historie), erwartetes KGV
-(Kurs ÷ Analystenschätzung `forwardEps` von Yahoo; Verlauf wird ab 27.11.2026 täglich in `cache/forward_pe.json`
+(Kurs ÷ Analystenschätzung für das nächste Geschäftsjahr aus Yahoos Schätzungstabelle `earnings_estimate`, Zeile `+1y`; das Feld `forwardEps` nur als Ersatz, weil es teils veraltet ist – TPL nach dem Split 3:1 vom 23.12.2025: 73,12 $ statt 10,71 $; Verlauf wird ab 27.11.2026 täglich in `cache/forward_pe.json`
 aufgezeichnet), Leerverkaufsquote und Tage zum Eindecken (FINRA, zweimal im Monat seit 12/2017, `api.finra.org`; Nenner =
 Aktien der gehandelten Gattung laut jüngstem Deckblatt vor dem Stichtag, höchstens 135 Tage alt, kein Wert bei > 10 %
 Änderung bis zum nächsten Deckblatt).
@@ -128,12 +128,21 @@ Das Börsenkürzel gehört zu der Gattung, deren Name dem Titel des Wertpapiers 
 nicht „Class A“; Nike: „Class B“); das gilt auch für zwischengespeicherte Deckblätter (`fix_symbol_class`).
 **Fairer Wert** (oben im Reiter: Übersicht aller Firmen, sortierbar, und je Firma Kurs gegen fairen Wert mit Zonen
 ±10 % / ±30 %, grün darunter, rot darüber; `fair_value`, `fair_now` in `firmen.py`, Felder `fv`, `fvn`, `fvi` je Firma,
-`px`/`fv` im Index). Vier Methoden: **KGV × erwarteter Gewinn** = Gewinn je Aktie nächstes Geschäftsjahr (Yahoo
-`forwardEps`, ohne Schätzung Gewinn 12 Monate) × Median des eigenen KGV der letzten 10 Jahre (mind. 36 Monatswerte mit
+`px`/`fv` im Index). Vier Methoden: **KGV × erwarteter Gewinn** = Gewinn je Aktie nächstes Geschäftsjahr (Yahoo-Schätzungstabelle
+`+1y`, Ersatz `forwardEps`) × Median des eigenen KGV der letzten 10 Jahre (mind. 36 Monatswerte mit
 positivem KGV, ohne Obergrenze; Ziel-KGV über 60 bekommt einen Hinweis, weil die Firma dann früher oft einen Gewinn nahe null hatte, z. B. Insulet bis 33.690; die Schätzung liegt im Median rund 24 % über dem Gewinn 12 Monate, daher höheres Ziel); **KGV × Gewinn
 12 Monate** = gemeldeter Gewinn 12 Monate × dasselbe Median-KGV; **Graham-Formel** = EPS 12 Monate × (8,5 + 2g) × 4,4 ÷ Y, g = Wachstum des Jahres-EPS über 5 Geschäftsjahre
 (beide positiv, begrenzt 0–15 %), Y = Moody's AAA-Rendite (FRED `AAA`); **Graham-Zahl** = √(22,5 × EPS × Buchwert je Aktie).
 Der Verlauf nutzt je Monat nur damals eingereichte Zahlen (EPS 12 Monate statt Schätzung, da es keine Schätzhistorie gibt).
+**Piotroski F-Score** (`piotroski`, `pio_inputs` in `firmen.py`, Feld `fs` je Firma, im Index `[Punkte, beantwortete
+Fragen, Quartal]`, Reihe `fscore` je Quartal als Diagramm, Kennzahlenfeld im Kopf der Firma und Tabelle der 9 Fragen):
+gerechnet wie GuruFocus – Gewinn, operativer Cashflow, Umsatz, Bruttogewinn der letzten 12 Monate, Bilanz zum
+Quartalsende, Vergleich mit dem gleichen Quartal ein Jahr zuvor: ROA (Gewinn ÷ Bilanzsumme vor einem Jahr) > 0,
+Cashflow > 0, ROA gestiegen, Cashflow > Gewinn, (langfristige Schulden + langfristiges Leasing) ÷ Mittel der Bilanzsumme
+der 5 Quartalsenden nicht gestiegen, Current Ratio gestiegen, verwässerte Aktienzahl des Quartals nicht gestiegen,
+Bruttomarge gestiegen, Umsatz ÷ Bilanzsumme vor einem Jahr gestiegen. Abgleich NVIDIA (Quartal bis 25.10.2026): alle
+Einzelwerte und 6 Punkte wie bei GuruFocus. Nicht gemeldete Posten zählen nicht (Zahl der beantworteten Fragen steht
+dabei); Schuldenposten fehlt -> 0 nur bei schuldenfreien Firmen. SEC-Zwischenspeicher Version 16 (neue Quartalsreihen).
 Ohne geprüfte Aktienzahl (mehrere Gattungen, Gewinn je Aktie nur je Gattung gemeldet: ABNB, KKR, STZ, ARES, ERIE) kein Wert, mit Grund.
 Heutiger Wert nur, wenn Gewinn, Buchwert und Aktienzahl für den aktuellen Kursmonat vollständig vorliegen (sonst `fvi.alt`).
 Abstand = Kurs ÷ fairer Wert − 1 (Farben/Bänder), Kurspotenzial = fairer Wert ÷ Kurs − 1 (Weg bis zum fairen Wert). Der Verlauf im Chart ist über 12 Monate geglättet (nur Vergangenheit).

@@ -1413,3 +1413,55 @@ def test_fair_value_kgv_ohne_obergrenze_mit_hinweis():
     close[:] = 1000.0                                                      # immer KGV 100 -> Hinweis
     val2, _ = firmen.fair_now(firmen.fair_value(base, close, pd.DataFrame(columns=["eps", "filed"]), None), 1000.0, None)
     assert "Achtung: Ziel-KGV über 60" in val2["kgv12"]["how"] and "Achtung" in val2["kgv"]["how"]
+
+
+def test_piotroski_wie_gurufocus_beispiel_nvda():
+    """F-Score mit den SEC-Zahlen von NVIDIA (Mio. $, Quartal bis 25.10.2026): alle Einzelwerte wie bei GuruFocus
+    (ROA 1,4040 / 1,0332, Verschuldung 38.148 / 263.977 gegen 9.482 / 126.951,2, Current Ratio 4,0837 / 4,4676,
+    Aktien 24.186 / 24.483, Bruttomarge 0,7492 / 0,7005, Umschlag 2,2452 / 1,9491) -> Fragen 1,2,3,7,8,9 = 1, 4,5,6 = 0 = 6."""
+    import firmen
+    q = pd.DatetimeIndex(["2024-10-27", "2025-01-26", "2025-04-27", "2025-07-27", "2025-10-26", "2026-01-25", "2026-04-26",
+                          "2026-07-26", "2026-10-25"])
+    S = lambda *v: pd.Series(v, index=q, dtype=float)  # noqa: E731
+    na4 = [np.nan] * 4
+    fs = firmen.piotroski(ni=S(*na4, 99198, np.nan, np.nan, np.nan, 226257), ocf=S(*na4, 83159, np.nan, np.nan, np.nan, 158863),
+                          rev=S(*na4, 187142, np.nan, np.nan, np.nan, 361808), gross=S(*na4, 131093, np.nan, np.nan, np.nan, 271069),
+                          assets=S(96013, 111601, 125254, 140740, 161148, 206803, 259474, 320272, 372188),
+                          ca=S(*na4, 116492, np.nan, np.nan, np.nan, 221994), cl=S(*na4, 26075, np.nan, np.nan, np.nan, 54361),
+                          ltd=S(*na4, 7468 + 2014, np.nan, np.nan, np.nan, 32371 + 5777),
+                          shares=S(*na4, 24483, np.nan, np.nan, np.nan, 24186))
+    r = fs[-1]
+    assert r["d"] == "2026-10-25" and r["d_v"] == "2025-10-26"
+    assert r["q"] == [1, 1, 1, 0, 0, 0, 1, 1, 1] and r["s"] == 6 and r["n"] == 9
+    x = r["x"]
+    assert x["avg_a"] == pytest.approx(263977.0) and x["avg_a_v"] == pytest.approx(126951.2)
+    assert x["lev"] == pytest.approx(0.14451259) and x["lev_v"] == pytest.approx(0.07469012)
+    assert x["roa_v"] == pytest.approx(1.03317259) and x["cr"] == pytest.approx(4.08369971) and x["cr_v"] == pytest.approx(4.4675743)
+    assert x["gm_v"] == pytest.approx(0.70050015) and x["at_v"] == pytest.approx(1.94913189)
+
+
+def test_piotroski_fehlende_posten_zaehlen_nicht():
+    """Bank ohne Umlaufvermoegen und Bruttogewinn: Fragen 6 und 8 leer, n = 7; ohne Vorjahresquartal kein Wert."""
+    import firmen
+    q = pd.DatetimeIndex(["2022-12-31", "2023-03-31", "2023-06-30", "2023-09-30", "2023-12-31", "2024-03-31", "2024-06-30",
+                          "2024-09-30", "2024-12-31"])
+    S = lambda *v: pd.Series(v, index=q, dtype=float)  # noqa: E731
+    e = pd.Series(dtype=float)
+    fs = firmen.piotroski(ni=S(*[np.nan] * 4, 8, np.nan, np.nan, np.nan, -2), ocf=S(*[np.nan] * 8, 1),
+                          rev=S(*[np.nan] * 4, 50, np.nan, np.nan, np.nan, 60), gross=e, assets=S(*[100] * 9), ca=e, cl=e,
+                          ltd=S(*[np.nan] * 4, 10, np.nan, np.nan, np.nan, 9), shares=S(*[np.nan] * 4, 2, np.nan, np.nan, np.nan, 2))
+    r = fs[-1]
+    assert r["n"] == 7 and r["q"][5] is None and r["q"][7] is None
+    assert r["q"][0] == 0 and r["q"][1] == 1 and r["q"][2] == 0 and r["q"][3] == 1 and r["q"][4] == 1 and r["q"][6] == 1 and r["q"][8] == 1
+    one = pd.Series([1.0], index=q[-1:])
+    assert firmen.piotroski(one, one, one, one, one, one, one, one, one) == []
+
+
+def test_analystenschaetzung_tabelle_vor_forward_eps():
+    """Erwarteter Gewinn: Yahoos Schaetzungstabelle (+1y) hat Vorrang vor dem teils veralteten Feld forwardEps (TPL nach
+    dem Split 3:1: 10,71 statt 73,12); forwardEps nur, wenn die Tabelle fehlt."""
+    import firmen
+    assert firmen._fwd_pick(10.71, 73.12) == (10.71, "Schätzungstabelle +1y")
+    assert firmen._fwd_pick(None, 4.76) == (4.76, "forwardEps")
+    assert firmen._fwd_pick(float("nan"), 4.76) == (4.76, "forwardEps")
+    assert firmen._fwd_pick(None, None) == (None, None)

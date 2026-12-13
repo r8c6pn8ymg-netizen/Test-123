@@ -148,6 +148,12 @@ const ROOT = __dirname + path.sep;
         if (fvc[0] !== nFirms) errs.push(`Fairer Wert: ${fvc[0]} von ${nFirms} Firmen in der Übersicht`);
         if (fvc[1] < nFirms / 2) errs.push(`Fairer Wert: nur ${fvc[1]} Einordnungen`);
         if (!fvc[2] || fvc[3] !== 4) errs.push('Fairer Wert: Band-Chart oder Karten fehlen');
+        // Piotroski F-Score: Feld im Kopf der Firma und Tabelle der 9 Fragen (Punkte + nicht gemeldete = 9)
+        const fsc = await p.evaluate(() => [document.querySelectorAll('#fiFs .fs-tab tbody tr').length, document.querySelectorAll('#fiFs .fs-pt').length,
+          document.querySelectorAll('#fiFs .fs-tab td:last-child > span.dim').length, !!document.querySelector('#fiFs .fs-tab'), [...document.querySelectorAll('#fiHead .pill')].some(x => x.textContent.startsWith('F-Score'))]);
+        const nFs = JSON.parse(fs.readFileSync(ROOT + 'output/firmen_index.json', 'utf8')).firms.filter(f => f.fs).length;
+        if (nFs < nFirms * 0.8) errs.push(`F-Score: nur ${nFs} von ${nFirms} Firmen mit Wert`);
+        if (fsc[3] && (fsc[0] !== 12 || fsc[1] + fsc[2] !== 9 || !fsc[4])) errs.push(`F-Score: Fragentabelle oder Feld unvollständig (${fsc[0]} Zeilen, ${fsc[1]}+${fsc[2]} Fragen)`);
         await p.click('#fvMeth button[data-v="gz"]'); await p.waitForTimeout(300);
         if (!(await p.evaluate(() => document.querySelector('#fiFair .fv-card[data-v="gz"]').getAttribute('aria-pressed') === 'true'))) errs.push('Fairer Wert: Methodenwahl wirkt nicht auf die Firma');
         await p.click('#fvMeth button[data-v="kgv"]'); await p.waitForTimeout(300);

@@ -36,7 +36,7 @@ SEC_DIR = ds.CACHE / "sec"
 SEC_UA = "makro-ml-cockpit dominikm2002@icloud.com"
 SP500_URL = "https://en.wikipedia.org/wiki/List_of_S%26P_500_companies"
 SEC_MAX_AGE_DAYS = 6
-CACHE_VERSION = 15  # 12-15 = Gewinn der Muttergesellschaft ohne Minderheiten (ProfitLoss nur mit EPS-Probe derselben Basis und Einreichung); 11 = Bilanzposten je Stichtag, 12-Monats-EPS, Deckblatt-Aktien (Audit 2); 10 = 10 = Bank-Umsatz auch fuer 12 Monate; 9 = letzte 12 Monate aus Quartalsberichten; 8 = Umsatzposten laut GuV des Jahresberichts; 7 = mit Abschreibungen (EBITDA); Zwischenspeicher-Format (2 = Erstveroeffentlichung, 3 = Basis-Aktienzahl, 4/5 = Posten, 6 = Jahresberichte)
+CACHE_VERSION = 16  # 16 = Quartalsreihen fuer den Piotroski F-Score (Bilanzsumme, Umlaufvermoegen, kurzfr. Verbindlichkeiten, Leasing, Bruttogewinn 12 Monate); 12-15 = Gewinn der Muttergesellschaft ohne Minderheiten (ProfitLoss nur mit EPS-Probe derselben Basis und Einreichung); 11 = Bilanzposten je Stichtag, 12-Monats-EPS, Deckblatt-Aktien (Audit 2); 10 = 10 = Bank-Umsatz auch fuer 12 Monate; 9 = letzte 12 Monate aus Quartalsberichten; 8 = Umsatzposten laut GuV des Jahresberichts; 7 = mit Abschreibungen (EBITDA); Zwischenspeicher-Format (2 = Erstveroeffentlichung, 3 = Basis-Aktienzahl, 4/5 = Posten, 6 = Jahresberichte)
 
 # Kennzahl-Bausteine: Name -> XBRL-Konzepte in Reihenfolge der Bevorzugung (je Geschaeftsjahr der erste vorhandene)
 DUR = {  # Zeitraum-Groessen (Geschaeftsjahr)
@@ -65,6 +65,12 @@ INST = {  # Stichtags-Groessen (Bilanz am Geschaeftsjahresende)
     "ltd_c": ["LongTermDebtCurrent", "DebtCurrent"],
     "std": ["ShortTermBorrowings", "CommercialPaper"],
     "cash": ["CashAndCashEquivalentsAtCarryingValue", "CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents"],
+}
+
+PIO_Q = {  # Bilanzposten je Quartalsende fuer den Piotroski F-Score
+    "assets": ["Assets"], "ca": ["AssetsCurrent"], "cl": ["LiabilitiesCurrent"],
+    "ltd_nc2": ["LongTermDebtNoncurrent"], "ltdcl": ["LongTermDebtAndCapitalLeaseObligations"], "ltd2": ["LongTermDebt"],
+    "ltd_c2": ["LongTermDebtCurrent"], "oll": ["OperatingLeaseLiabilityNoncurrent"], "fll": ["FinanceLeaseLiabilityNoncurrent"],
 }
 
 # ------------------------------------------------------------------ Schulden- und EV-Posten (Audit 2, Plan 2.1 und 2.3)
@@ -142,6 +148,15 @@ METRICS = [
     ("cr", "Liquidität (Current Ratio)", "x", "jahr",
      "Ob kurzfristige Schulden durch kurzfristige Mittel gedeckt sind. Berechnung: Umlaufvermögen ÷ kurzfristige "
      "Verbindlichkeiten. Über 1 = gedeckt. Bei Banken nicht ausgewiesen, dann leer."),
+    ("fscore", "Piotroski F-Score", "Punkte", "jahr",
+     "Finanzielle Gesundheit in 9 Ja/Nein-Fragen nach Joseph Piotroski (2000), je Frage 1 Punkt. Rentabilität: 1 Rendite auf "
+     "die Bilanzsumme (ROA) positiv, 2 operativer Cashflow positiv, 3 ROA höher als vor einem Jahr, 4 Cashflow größer als der "
+     "Gewinn (Gewinnqualität). Finanzierung: 5 langfristige Schulden inkl. Leasing im Verhältnis zur mittleren Bilanzsumme "
+     "nicht gestiegen, 6 Current Ratio gestiegen, 7 Aktienzahl nicht gestiegen. Effizienz: 8 Bruttomarge gestiegen, "
+     "9 Kapitalumschlag (Umsatz ÷ Bilanzsumme vor einem Jahr) gestiegen. 7–9 = gut, 4–6 = mittel, 0–3 = schwach. "
+     "Gerechnet wie bei GuruFocus: letzte 12 Monate und Bilanz zum Quartalsende, verglichen mit einem Jahr zuvor (Quartals- "
+     "und Jahresberichte bei der SEC), ein Wert je Quartal. Meldet eine Firma einen Posten nicht (z. B. Banken: "
+     "Umlaufvermögen, Bruttomarge), zählt die Frage nicht mit."),
     ("shares", "Aktienanzahl (verwässert)", "Mrd.", "jahr",
      "Durchschnittliche Zahl der Aktien im Jahr, auf heutige Splits umgerechnet. Sinkt die Zahl, kauft das Unternehmen "
      "eigene Aktien zurück – jeder Aktionär besitzt dann einen größeren Anteil."),
@@ -580,6 +595,11 @@ def fundamentals(cik: int, refresh: bool) -> dict | None:
                               _combine(_qinst(facts, ["StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest"], q_ends),
                                        _qinst(facts, ["MinorityInterest"], q_ends), -1))
     out["q_shares"] = _qshares(facts)
+    # Piotroski F-Score wie GuruFocus (letzte 12 Monate, Bilanz je Quartal): Bruttogewinn 12 Monate, Bilanzposten je Quartal
+    out["t_gross"] = _prefer(_ttm(facts, ["GrossProfit"]), _combine(out["t_rev"], _ttm(facts, DUR["cogs"]), -1))
+    a_ends = q_ends | {e for e in _rows(facts, "Assets")["e"]}
+    for k, cs in PIO_Q.items():
+        out["q_" + k] = _qinst(facts, cs, a_ends)
     # Audit 2: jeder Schulden-/EV-Posten einzeln je Bilanzstichtag (Erstveroeffentlichung) - Kombination erst in
     # debt_from_tags nach festen Regeln, keine pauschale Addition
     b_ends = q_ends | {pd.Timestamp(e) for e in fy_ends}
@@ -1078,10 +1098,115 @@ def compute(f: dict, close: pd.Series, splits: pd.Series, cpi: pd.Series | None 
         if not fyb2.empty:   # Jahres-EPS auf heutige Split-Basis (wie Shiller-KGV)
             fyb2["eps"] = fyb2["eps"] / pd.Series([split_factor(splits, fd) for fd in fyb2["filed"]], index=fyb2.index)
         out["_fv"] = fair_value(base, c, fyb2.sort_values("filed"), ctx.get("aaa"))
+    fs = piotroski(**pio_inputs(f, splits, bool(ctx.get("debt_free"))))
+    if fs:
+        out["fscore"] = {"d": [x["d"] for x in fs], "v": [x["s"] for x in fs]}
+        out["_fs"] = fs[-1]
     out["_base"] = base
     out["_eps_now"] = eps.dropna().iloc[-10:] if eps.notna().any() else None
     out["_fy"] = str(idx[-1].date())
     return out
+
+
+# ------------------------------------------------------------------ Piotroski F-Score
+FS_MAX_AGE = 400   # Tage: aelteres juengstes Quartal ergibt keinen heutigen F-Score
+
+
+def _near(idx: pd.DatetimeIndex, d: pd.Timestamp, tol: int = 15):
+    """Quartalsende in idx, das hoechstens tol Tage von d entfernt ist (sonst None)."""
+    if not len(idx):
+        return None
+    j = int(np.argmin(np.abs((idx - d).days)))
+    return idx[j] if abs((idx[j] - d).days) <= tol else None
+
+
+def piotroski(ni: pd.Series, ocf: pd.Series, rev: pd.Series, gross: pd.Series, assets: pd.Series, ca: pd.Series,
+              cl: pd.Series, ltd: pd.Series, shares: pd.Series) -> list[dict]:
+    """Piotroski F-Score (Piotroski 2000) je Quartalsende, gerechnet wie GuruFocus: Gewinn, Cashflow, Umsatz und
+    Bruttogewinn der letzten 12 Monate (ni, ocf, rev, gross), Bilanzposten am Quartalsende; t = Quartal, t4 = gleiches
+    Quartal ein Jahr frueher, t8 = zwei Jahre frueher. 9 Fragen zu je 0/1 Punkt:
+    1 ROA = Gewinn(t) / Bilanzsumme(t4) > 0; 2 operativer Cashflow(t) > 0; 3 ROA(t) > ROA(t4) = Gewinn(t4) / Bilanzsumme(t8);
+    4 Cashflow(t) > Gewinn(t); 5 Verschuldung = langfristige Schulden inkl. Leasing(t) / Mittel der Bilanzsumme aller
+    Quartalsenden t4..t nicht hoeher als ein Jahr zuvor; 6 Current Ratio(t) > Current Ratio(t4); 7 Aktienzahl (verwaessert,
+    Quartal) t <= t4; 8 Bruttomarge(t) > Bruttomarge(t4); 9 Umsatz(t) / Bilanzsumme(t4) > Umsatz(t4) / Bilanzsumme(t8).
+    Fehlt ein Posten, bleibt die Frage leer (None) und zaehlt nicht; n = Zahl der beantworteten Fragen."""
+    def g(sr, d):
+        if d is None or d not in sr.index:
+            return None
+        v = sr[d]
+        return float(v) if pd.notna(v) and np.isfinite(float(v)) else None
+    A = assets.dropna().sort_index()
+    out = []
+    for t in sorted(ni.dropna().index):
+        t4 = _near(ni.index, t - pd.DateOffset(years=1))
+        if t4 is None:
+            continue
+        t8 = _near(A.index, t4 - pd.DateOffset(years=1))
+        q, x = [None] * 9, {}
+        a4, a8 = g(A, _near(A.index, t4)), g(A, t8)
+        n0, n4, c0 = g(ni, t), g(ni, t4), g(ocf, t)
+        if n0 is not None and a4 and a4 > 0:
+            x["roa"] = n0 / a4
+            q[0] = int(x["roa"] > 0)
+            if n4 is not None and a8 and a8 > 0:
+                x["roa_v"] = n4 / a8
+                q[2] = int(x["roa"] > x["roa_v"])
+        if c0 is not None:
+            x["ocf"] = c0
+            q[1] = int(c0 > 0)
+            if n0 is not None:
+                x["ni"] = n0
+                q[3] = int(c0 > n0)
+        avg = {}
+        for k, end in (("t", t), ("v", t4)):   # Mittel der Bilanzsumme ueber die Quartalsenden des Jahres (wie GuruFocus)
+            w = A[(A.index >= end - pd.DateOffset(years=1) - pd.Timedelta(days=15)) & (A.index <= end + pd.Timedelta(days=15))]
+            if len(w) >= 2 and abs((w.index[0] - (end - pd.DateOffset(years=1))).days) <= 15 and abs((w.index[-1] - end).days) <= 15:
+                avg[k] = float(w.mean())
+        d0, d4 = g(ltd, _near(ltd.index, t)), g(ltd, _near(ltd.index, t4))
+        if d0 is not None and d4 is not None and avg.get("t") and avg.get("v"):
+            x["lev"], x["lev_v"], x["debt"], x["debt_v"], x["avg_a"], x["avg_a_v"] = d0 / avg["t"], d4 / avg["v"], d0, d4, avg["t"], avg["v"]
+            q[4] = int(x["lev"] <= x["lev_v"])
+        ca0, cl0, ca4, cl4 = g(ca, _near(ca.index, t)), g(cl, _near(cl.index, t)), g(ca, _near(ca.index, t4)), g(cl, _near(cl.index, t4))
+        if None not in (ca0, cl0, ca4, cl4) and cl0 > 0 and cl4 > 0:
+            x["cr"], x["cr_v"] = ca0 / cl0, ca4 / cl4
+            q[5] = int(x["cr"] > x["cr_v"])
+        s0, s4 = g(shares, _near(shares.index, t)), g(shares, _near(shares.index, t4))
+        if s0 is not None and s4 is not None:
+            x["sh"], x["sh_v"] = s0, s4
+            q[6] = int(s0 <= s4)
+        r0, r4, g0, g4 = g(rev, t), g(rev, t4), g(gross, t), g(gross, t4)
+        if None not in (r0, r4, g0, g4) and r0 > 0 and r4 > 0:
+            x["gm"], x["gm_v"] = g0 / r0, g4 / r4
+            q[7] = int(x["gm"] > x["gm_v"])
+        if None not in (r0, r4) and a4 and a8 and a4 > 0 and a8 > 0:
+            x["at"], x["at_v"] = r0 / a4, r4 / a8
+            q[8] = int(x["at"] > x["at_v"])
+        n = sum(v is not None for v in q)
+        if n:
+            out.append({"d": str(t.date()), "d_v": str(t4.date()), "s": sum(v for v in q if v is not None), "n": n, "q": q, "x": x})
+    return out
+
+
+def pio_inputs(f: dict, splits: pd.Series, debt_free: bool = False) -> dict:
+    """Reihen fuer piotroski() aus den SEC-Daten einer Firma. Schulden = langfristige Schulden (ohne faelligen Teil, sonst
+    inkl. Finanzierungsleasing, sonst gesamt minus faelliger Teil) + langfristige Leasingverbindlichkeiten (operativ und
+    Finanzierung, soweit gemeldet) - wie GuruFocus 'Long-Term Debt & Capital Lease Obligation'. Fehlt der Schuldenposten,
+    gilt 0 nur bei schuldenfreien Firmen, sonst bleibt die Frage leer. Aktienzahl: verwaesserter Quartalsdurchschnitt
+    (im 4. Quartal der Jahresdurchschnitt), auf heutige Splits umgerechnet."""
+    val = lambda k: _s(f, k)["val"].astype(float)  # noqa: E731
+    ends = sorted(set(_s(f, "q_assets").index) | set(_s(f, "t_ni").index))
+    ix = pd.DatetimeIndex(ends)
+    nc, lcl, lt, lc = (val(k).reindex(ix) for k in ("q_ltd_nc2", "q_ltdcl", "q_ltd2", "q_ltd_c2"))
+    base = nc.fillna(lcl).fillna(lt - lc.fillna(0) if lc.notna().any() else lt)
+    if debt_free:
+        base = base.fillna(0.0)
+    fll = val("q_fll").reindex(ix).where(lcl.isna() | nc.notna(), 0.0)   # in LongTermDebtAndCapitalLease... schon enthalten
+    debt = base + val("q_oll").reindex(ix).fillna(0.0) + fll.fillna(0.0)
+    qs, ys = _s(f, "q_shares"), _s(f, "shares")
+    sh = pd.concat([qs, ys[~ys.index.isin(qs.index)]]).sort_index()
+    sh = sh["val"].astype(float) * pd.Series([split_factor(splits, fd) for fd in sh["filed"]], index=sh.index)
+    return {"ni": val("t_ni"), "ocf": val("t_ocf"), "rev": val("t_rev"), "gross": val("t_gross"), "assets": val("q_assets"),
+            "ca": val("q_ca"), "cl": val("q_cl"), "ltd": debt.dropna(), "shares": sh}
 
 
 # ------------------------------------------------------------------ Fairer Wert (KGV x EPS, Graham)
@@ -1230,19 +1355,45 @@ def pack(m: dict, kinds: dict) -> dict:
     return out
 
 
+FWD_SRC: dict[str, str] = {}   # Quelle der Analystenschaetzung je Firma (Anzeige)
+
+
+def _fwd_pick(est_1y, fwd) -> tuple[float | None, str | None]:
+    """Erwarteter Gewinn je Aktie fuer das naechste Geschaeftsjahr. Vorrang hat Yahoos Schaetzungstabelle
+    (earnings_estimate, Zeile '+1y', Durchschnitt der Analysten) - dieselbe Reihe wie der Verlauf (eps_trend '+1y').
+    Yahoos Feld 'forwardEps' stimmt bei ~88 % der Firmen genau damit ueberein, ist aber teils veraltet (z. B. TPL nach
+    dem Split 3:1 vom 23.12.2025: 73,12 $ statt 10,71 $); es dient nur als Ersatz, wenn die Tabelle fehlt."""
+    for v, src in ((est_1y, "Schätzungstabelle +1y"), (fwd, "forwardEps")):
+        try:
+            if v is not None and np.isfinite(float(v)):
+                return float(v), src
+        except (TypeError, ValueError):
+            pass
+    return None, None
+
+
 def forward_eps(tickers: list[str]) -> dict[str, float]:
-    """Erwarteter Gewinn je Aktie fuer das naechste Geschaeftsjahr (Durchschnitt der Analystenschaetzungen, Yahoo
-    'forwardEps'). Fehlende Werte werden ausgelassen."""
+    """Erwarteter Gewinn je Aktie fuer das naechste Geschaeftsjahr (Durchschnitt der Analystenschaetzungen, Yahoo,
+    siehe _fwd_pick). Fehlende Werte werden ausgelassen."""
     import yfinance as yf
     from concurrent.futures import ThreadPoolExecutor
 
     def one(t):
         for _ in range(2):
             try:
-                info = yf.Ticker(t.replace(".", "-")).info
-                v, sh = info.get("forwardEps"), info.get("sharesOutstanding")
+                tk = yf.Ticker(t.replace(".", "-"))
+                info = tk.info
+                sh = info.get("sharesOutstanding")
                 SHARES_YAHOO[t] = float(sh) if sh else None   # nur Pruefausloeser (Plan 4.3), nie als Wert
-                return t, float(v) if v is not None and np.isfinite(float(v)) else None
+                try:
+                    est = tk.earnings_estimate
+                    e1 = est.loc["+1y", "avg"] if est is not None and "+1y" in est.index else None
+                except Exception:
+                    e1 = None
+                v, src = _fwd_pick(e1, info.get("forwardEps"))
+                if src:
+                    FWD_SRC[t] = src
+                return t, v
             except Exception:
                 time.sleep(2)
         return t, None
@@ -1542,6 +1693,9 @@ def main(refresh: bool = True) -> int:
                 raise ValueError("keine Jahreszahlen")
             base, eps10, fy = m.pop("_base"), m.pop("_eps_now"), m.pop("_fy")
             fv = m.pop("_fv", None)
+            fs = m.pop("_fs", None)
+            if fs and pd.Timestamp(fs["d"]) < pd.Timestamp(today) - pd.Timedelta(days=FS_MAX_AGE):
+                fs = None   # juengstes rechenbares Quartal zu alt: kein heutiger F-Score (Verlauf bleibt im Diagramm)
             px = float(last.get(r.ticker)) if pd.notna(last.get(r.ticker)) else None
             now, meta, mcap = now_values(base, ctx, px, pd.Timestamp(today))
             if px and cpi is not None and eps10 is not None and len(eps10) == 10 and eps10.index[-1] == pd.Timestamp(fy):
@@ -1553,7 +1707,8 @@ def main(refresh: bool = True) -> int:
             fe = fwd.get(r.ticker)
             if px and fe and fe > 0:   # Yahoo-Schaetzung gilt je gehandelter Aktie
                 now["fpe"] = px / fe
-                meta["fpe"] = {"st": "ok", "d": today, "g": "Analystenschätzung (Yahoo) für das nächste Geschäftsjahr"}
+                meta["fpe"] = {"st": "ok", "d": today, "g": "Analystenschätzung (Yahoo) für das nächste Geschäftsjahr" +
+                               (" (Ersatz: Feld forwardEps, Schätzungstabelle fehlt)" if FWD_SRC.get(r.ticker) == "forwardEps" else "")}
                 hist.setdefault(r.ticker, {})[today] = round(now["fpe"], 3)
             if r.ticker in hist:   # aufgezeichneter Verlauf des erwarteten KGV
                 h = sorted(hist[r.ticker].items())
@@ -1596,11 +1751,13 @@ def main(refresh: bool = True) -> int:
                    "m": pack(m, KINDS),
                    "fv": fvm, "fvn": {k: {"v": _sig(x["v"]), "abst": x["abst"], "how": x["how"], "stand": x["stand"]}
                                       for k, x in fvn.items()},
-                   "fvi": {k: (_sig(x) if isinstance(x, float) else x) for k, x in fvi.items()}}
+                   "fvi": {k: (_sig(x) if isinstance(x, float) else x) for k, x in fvi.items()},
+                   "fs": {**fs, "x": {k: (_sig(v, 9) if isinstance(v, float) else v) for k, v in fs["x"].items()}} if fs else None}
             ch = r.ticker[0].upper()
             chunks.setdefault(ch, []).append(rec)
             index.append({"t": r.ticker, "n": r.name, "s": r.sector, "c": ch, "fy": fy, "mcap": rec["mcap"], "px": rec["px"],
-                          "fv": {k: [_sig(x["v"]), x["abst"]] for k, x in fvn.items()}, "zk": _sig(fvi.get("zk"))})
+                          "fv": {k: [_sig(x["v"]), x["abst"]] for k, x in fvn.items()}, "zk": _sig(fvi.get("zk")),
+                          "fs": [fs["s"], fs["n"], fs["d"]] if fs else None})
         except Exception as e:
             failed.append(f"{r.ticker} ({type(e).__name__})")
             # trotzdem in die Liste (Kurschart ist da); Kennzahlen folgen mit dem ersten Jahresbericht
