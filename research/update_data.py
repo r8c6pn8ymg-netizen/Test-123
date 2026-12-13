@@ -130,15 +130,45 @@ def build_overall():
     o["stocktwits"] = st.reindex(o.index.union(st.index)).ffill().reindex(o.index)
     o.loc[o.index < "2022-01-03", "stocktwits"] = np.nan
     src = ["momentum", "aaii", "cnn", "bofa", "stocktwits"]
-    o["fear_n"] = (o[src] <= 30).sum(axis=1)
-    o["greed_n"] = (o[src] >= 70).sum(axis=1)
-    o["avail_n"] = o[src].notna().sum(axis=1)
-    o["consensus"] = np.select([o.fear_n >= 2, o.greed_n >= 2], ["Kaufbereich", "Vorsicht"], "Neutral")
+    # Historisches Perzentil je Quelle: Lage im Vergleich zu den letzten ~5 Jahren (nur Vergangenheit)
+    def pct(s, n=260):
+        s = s.dropna()
+        return s.rolling(n, min_periods=52).apply(lambda a: (a[:-1] <= a[-1]).mean() * 100, raw=True)
+    for k in src:
+        o[k + "_pct"] = pct(o[k]).reindex(o.index)
+        q = o[k + "_pct"]
+        if k == "bofa":   # BofA wirkt im Backtest als Trend-Indikator: hoch = kaufen
+            sig = np.select([q >= 90, q <= 10], [1, -1], 0)
+        else:             # Kontra: historisch sehr tief = kaufen, sehr hoch = verkaufen
+            sig = np.select([q <= 10, q >= 90], [1, -1], 0)
+        o[k + "_sig"] = np.where(q.isna(), np.nan, sig)
+    sigs = o[[k + "_sig" for k in src]]
+    o["buy_n"] = (sigs == 1).sum(axis=1)
+    o["sell_n"] = (sigs == -1).sum(axis=1)
+    o["avail_n"] = sigs.notna().sum(axis=1)
+    o["net"] = o.buy_n - o.sell_n
+    o["consensus"] = np.select([o.net >= 2, o.net >= 1, o.net <= -2, o.net <= -1],
+                               ["Stark kaufen", "Kaufen", "Stark verkaufen", "Verkaufen"], "Neutral")
     o.index.name = "week"
     out = o.reset_index()
     out["week"] = out.week.dt.strftime("%Y-%m-%d")
     out = out[out.week >= "2005-01-01"].round(1)
     out.to_csv(os.path.join(DASH, "sentiment_overall.csv"), index=False)
+    # Backtest-Tabelle der Gesamtentscheidung
+    b = o.copy()
+    for H in (4, 13, 26):
+        b[f"f{H}"] = (b.spx.shift(-H) / b.spx - 1) * 100
+    rows = []
+    for per, (a1, a2) in {"2006–2016": ("2006", "2016"), "2017–2026": ("2017", "2027")}.items():
+        d = b.loc[a1:a2].dropna(subset=["f13"])
+        for z in ["Stark kaufen", "Kaufen", "Neutral", "Verkaufen", "Stark verkaufen", "Alle Wochen"]:
+            e = d if z == "Alle Wochen" else d[d.consensus == z]
+            if not len(e):
+                continue
+            rows.append({"Zeitraum": per, "Signal": z, "Wochen": len(e),
+                         "Ø 4 Wo. %": round(e.f4.mean(), 1), "Ø 13 Wo. %": round(e.f13.mean(), 1),
+                         "Ø 26 Wo. %": round(e.f26.mean(), 1), "Treffer 13 Wo. %": round((e.f13 > 0).mean() * 100)})
+    pd.DataFrame(rows).to_csv(os.path.join(DASH, "overall_backtest.csv"), index=False)
     print("Overall:", out.iloc[-1].to_dict())
 
 

@@ -156,13 +156,13 @@
 
   <section class="sc-page" id="overall" hidden>
     <header>
-      <p class="lead">Konsens der Stimmungsquellen in der Woche vom <b data-draw="ov-week" data-source="ovlatest" data-field="week" data-row="0">—</b>: <b data-draw="ov-cons" data-source="ovlatest" data-field="consensus" data-row="0">—</b>. <span data-draw="ov-fear" data-source="ovlatest" data-field="fear_n" data-row="0">—</span> von <span data-draw="ov-avail" data-source="ovlatest" data-field="avail_n" data-row="0">—</span> Quellen stehen im Kaufbereich (Angst ≤ 30), <span data-draw="ov-greed" data-source="ovlatest" data-field="greed_n" data-row="0">—</span> im Vorsichtsbereich (Gier ≥ 70).</p>
-      <p class="muted">Jede Quelle ist auf 0–100 umgerechnet. Kontra-Lesart: Kaufbereich, sobald mindestens 2 Quellen gleichzeitig Angst zeigen; Vorsicht, sobald mindestens 2 Gier zeigen.</p>
+      <p class="lead">Gesamtsignal in der Woche vom <b data-draw="ov-week" data-source="ovlatest" data-field="week" data-row="0">—</b>: <b data-draw="ov-cons" data-source="ovlatest" data-field="consensus" data-row="0">—</b>. <span data-draw="ov-fear" data-source="ovlatest" data-field="buy_n" data-row="0">—</span> von <span data-draw="ov-avail" data-source="ovlatest" data-field="avail_n" data-row="0">—</span> Indikatoren zeigen Kaufen, <span data-draw="ov-greed" data-source="ovlatest" data-field="sell_n" data-row="0">—</span> zeigen Verkaufen.</p>
+      <p class="muted">Jeder Indikator wird an seiner eigenen Historie gemessen: Wo steht der Wert im Vergleich zu den letzten 5 Jahren (Perzentil)? Im untersten Zehntel gibt er Kaufen, im obersten Verkaufen. Ausnahme BofA: Dort waren hohe Werte im Backtest gut, deshalb gilt es umgekehrt. Gesamtsignal = Kauf- minus Verkaufssignale (1 = Kaufen, 2+ = Stark kaufen, −1 = Verkaufen, −2 = Stark verkaufen).</p>
     </header>
 
     <div class="ovtop" id="konsens">
       <div class="panel">
-        <h3>Konsens: S&amp;P 500 nach Stimmungs-Zone</h3>
+        <h3>Gesamtsignal: S&amp;P 500 eingefärbt</h3>
         <div class="ranges" id="zeitraum-ov" role="group" aria-label="Zeitraum">
           <button type="button" data-range="1">1 J</button>
           <button type="button" data-range="3" class="on">3 J</button>
@@ -170,7 +170,7 @@
           <button type="button" data-range="99">Alle</button>
         </div>
         <div class="chartbox" data-draw="ov-cons-chart" data-source="overall"></div>
-        <div class="legend"><span><i style="background: var(--color-ok)"></i>Kaufbereich</span><span><i style="background: var(--color-fg-muted)"></i>Neutral</span><span><i style="background: var(--color-bad)"></i>Vorsicht</span></div>
+        <div class="legend"><span><i style="background: var(--color-ok)"></i>Kaufen / Stark kaufen</span><span><i style="background: var(--color-fg-muted)"></i>Neutral</span><span><i style="background: var(--color-bad)"></i>Verkaufen / Stark verkaufen</span></div>
       </div>
       <div class="panel" id="verteilung">
         <h3>Verteilung jetzt</h3>
@@ -179,36 +179,36 @@
     </div>
 
     <section class="section" id="balken">
-      <h2>Aktueller Stand je Quelle</h2>
-      <p class="muted">0 = extreme Angst, 100 = extreme Gier. Grüne Zone ≤ 30 = Kaufbereich, rote Zone ≥ 70 = Vorsicht.</p>
+      <h2>Signal je Indikator</h2>
+      <p class="muted">Balken = Perzentil im Vergleich zu den letzten 5 Jahren (0 = tiefster Wert, 100 = höchster). Grün hinterlegt = Kaufzone, rot = Verkaufszone.</p>
       <div class="chartbox small" data-draw="ov-bars" data-source="ovlatest"></div>
     </section>
 
     <section class="section" id="quellen">
       <h2>Die Quellen im Verlauf</h2>
-      <p class="muted">Farbige Linie: Stimmungswert (linke Achse). Helle Linie: S&amp;P 500 (rechte Achse). Hintergrund grün, wenn die Quelle im Kaufbereich war, rot im Vorsichtsbereich.</p>
+      <p class="muted">Farbige Linie: Indikatorwert 0–100 (linke Achse). Helle Linie: S&amp;P 500 (rechte Achse). Hintergrund grün, wenn der Indikator Kaufen zeigte, rot bei Verkaufen.</p>
       <div class="ovgrid">
         <div class="panel"><h3>Kurs-Momentum (RSI, Spanne, Z-Score)</h3><div class="chartbox small" data-draw="ov-panel" data-key="momentum" data-ci="0" data-source="overall"></div></div>
         <div class="panel"><h3>AAII Bullen − Bären (4 Wochen)</h3><div class="chartbox small" data-draw="ov-panel" data-key="aaii" data-ci="1" data-source="overall"></div></div>
         <div class="panel"><h3>CNN Fear &amp; Greed</h3><div class="chartbox small" data-draw="ov-panel" data-key="cnn" data-ci="2" data-source="overall"></div></div>
-        <div class="panel"><h3>BofA Fondsmanager-Sentiment</h3><div class="chartbox small" data-draw="ov-panel" data-key="bofa" data-ci="3" data-source="overall"></div></div>
+        <div class="panel"><h3>BofA Fondsmanager-Sentiment (Trend: hoch = kaufen)</h3><div class="chartbox small" data-draw="ov-panel" data-key="bofa" data-ci="3" data-source="overall"></div></div>
         <div class="panel"><h3>Stocktwits (Social Media, SPY)</h3><div class="chartbox small" data-draw="ov-panel" data-key="stocktwits" data-ci="4" data-source="overall"></div></div>
       </div>
     </section>
 
     <section class="section" id="ov-backtest">
-      <h2>Was brachte der Konsens bisher?</h2>
-      <p class="muted">Durchschnittliche S&amp;P-500-Rendite nach Wochen in der jeweiligen Zone.</p>
+      <h2>Was brachte das Gesamtsignal bisher?</h2>
+      <p class="muted">Durchschnittliche S&amp;P-500-Rendite nach Wochen mit dem jeweiligen Signal.</p>
       <div class="tablewrap">
-        <table data-source="overallbt" data-row-key="Zeitraum,Zone">
+        <table data-source="overallbt" data-row-key="Zeitraum,Signal">
           <thead><tr>
-            <th data-field="Zeitraum">Zeitraum</th><th data-field="Zone">Zone</th><th data-field="Wochen">Wochen</th><th data-field="Anteil">Anteil %</th>
+            <th data-field="Zeitraum">Zeitraum</th><th data-field="Signal">Signal</th><th data-field="Wochen">Wochen</th>
             <th data-field="Ø 4 Wo. %">Ø 4 Wo. %</th><th data-field="Ø 13 Wo. %">Ø 13 Wo. %</th><th data-field="Ø 26 Wo. %">Ø 26 Wo. %</th><th data-field="Treffer 13 Wo. %">Treffer 13 Wo. %</th>
           </tr></thead>
           <tbody data-draw="ov-bt"></tbody>
         </table>
       </div>
-      <p class="muted">Seit 2017 lohnte sich der Kaufbereich deutlich (+5,3 % statt +3,3 % in 13 Wochen). Davor nicht: 2008 blieb die Angst lange hoch, während der Markt weiter fiel. Die Logik „gute Stimmung = kaufen“ aus Krypto-Tools funktionierte beim S&amp;P 500 im Test nicht.</p>
+      <p class="muted">Stark kaufen war in beiden Zeiträumen deutlich besser als der Durchschnitt, Verkaufen und Stark verkaufen deutlich schwächer. Einfaches Kaufen (nur ein Indikator) half vor allem seit 2017. Die Logik „gute Stimmung = kaufen“ aus Krypto-Tools funktionierte beim S&amp;P 500 im Test nicht, außer bei BofA.</p>
     </section>
 
     <details id="ov-quellen-info">
@@ -457,7 +457,7 @@
     const p = d3.utcParse('%Y-%m-%d');
     return d.data.map((r) => {
       const o = { week: r.week, t: p(r.week), spx: scNum(r.spx), consensus: r.consensus };
-      ovSrc.forEach((s) => { o[s.key] = scNum(r[s.key]); });
+      ovSrc.forEach((s) => { o[s.key] = scNum(r[s.key]); o[s.key + '_sig'] = scNum(r[s.key + '_sig']); o[s.key + '_pct'] = scNum(r[s.key + '_pct']); });
       return o;
     });
   };
@@ -477,10 +477,11 @@
   });
   ovText('ov-week', 'week', fmtDate);
   ovText('ov-cons', 'consensus', (v) => v);
-  ovText('ov-fear', 'fear_n', (v) => fmt0(+v));
-  ovText('ov-greed', 'greed_n', (v) => fmt0(+v));
+  ovText('ov-fear', 'buy_n', (v) => fmt0(+v));
+  ovText('ov-greed', 'sell_n', (v) => fmt0(+v));
   ovText('ov-avail', 'avail_n', (v) => fmt0(+v));
-  const consColor = (z) => (z === 'Kaufbereich' ? 'var(--color-ok)' : z === 'Vorsicht' ? 'var(--color-bad)' : 'var(--color-fg-muted)');
+  const consColor = (z) => (/kaufen/i.test(z) && !/verkaufen/i.test(z) ? 'var(--color-ok)' : /verkaufen/i.test(z) ? 'var(--color-bad)' : 'var(--color-fg-muted)');
+  const consOpacity = (z) => (/^Stark/.test(z) ? 0.3 : 0.15);
   const zoneOf = (v) => (v == null ? null : v <= 30 ? 'fear' : v >= 70 ? 'greed' : 'neutral');
 
   document.querySelectorAll('#zeitraum-ov button').forEach((b) => {
@@ -526,7 +527,7 @@
     svg.append('g').selectAll('rect').data(rows.filter((r) => r.consensus !== 'Neutral')).join('rect')
       .attr('x', (r) => x(r.t)).attr('width', (r) => Math.max(1, x(new Date(+r.t + wk)) - x(r.t)))
       .attr('y', m.t).attr('height', H - m.b - m.t)
-      .style('fill', (r) => consColor(r.consensus)).style('fill-opacity', 0.16);
+      .style('fill', (r) => consColor(r.consensus)).style('fill-opacity', (r) => consOpacity(r.consensus));
     svg.append('g').attr('class', 'axis').attr('transform', `translate(${m.l},0)`).call(d3.axisLeft(y).ticks(4).tickFormat(d3.format(',.0f')).tickSizeOuter(0));
     svg.append('g').attr('class', 'axis').attr('transform', `translate(0,${H - m.b})`).call(d3.axisBottom(x).ticks(Math.max(3, Math.floor(W / 110))).tickSizeOuter(0));
     const seg = svg.append('g');
@@ -537,17 +538,18 @@
     addCrosshair(svg, el, rows, x, m, H, W, (r) => `${fmtDate(r.week)} · S&P ${d3.format(',.0f')(r.spx)} · ${r.consensus}`);
   });
 
+  const sigLabel = (v) => (v === 1 ? 'Kaufen' : v === -1 ? 'Verkaufen' : 'Neutral');
   dash.draw('ov-donut', (el) => {
     el.replaceChildren();
     const l = dash.data('ovlatest');
     if (l.status !== 'ok' || !l.data || !l.data.length) { el.textContent = '—'; return; }
     const r = l.data[0];
-    const vals = ovSrc.map((s) => ({ name: s.name, v: scNum(r[s.key]) })).filter((s) => s.v != null);
-    const fear = vals.filter((s) => s.v <= 30).length, greed = vals.filter((s) => s.v >= 70).length, neu = vals.length - fear - greed;
-    const parts = [{ k: 'Kaufbereich', n: fear, c: 'var(--color-ok)' }, { k: 'Neutral', n: neu, c: 'var(--color-fg-muted)' }, { k: 'Vorsicht', n: greed, c: 'var(--color-bad)' }];
+    const vals = ovSrc.map((s) => ({ name: s.name, sig: scNum(r[s.key + '_sig']), pct: scNum(r[s.key + '_pct']) })).filter((s) => s.sig != null);
+    const buy = vals.filter((s) => s.sig === 1).length, sell = vals.filter((s) => s.sig === -1).length, neu = vals.length - buy - sell;
+    const parts = [{ k: 'Kaufen', n: buy, c: 'var(--color-ok)' }, { k: 'Neutral', n: neu, c: 'var(--color-fg-muted)' }, { k: 'Verkaufen', n: sell, c: 'var(--color-bad)' }];
     const S = 180, R = S / 2;
     const svg = d3.select(el).append('svg').attr('width', S).attr('height', S).attr('viewBox', `0 0 ${S} ${S}`).attr('role', 'img')
-      .attr('aria-label', `${fear} Quellen im Kaufbereich, ${neu} neutral, ${greed} im Vorsichtsbereich`);
+      .attr('aria-label', `${buy} Indikatoren Kaufen, ${neu} neutral, ${sell} Verkaufen`);
     const g = svg.append('g').attr('transform', `translate(${R},${R})`);
     const arcs = d3.pie().sort(null).value((d) => d.n)(parts.filter((p) => p.n > 0));
     g.selectAll('path').data(arcs).join('path').attr('d', d3.arc().innerRadius(R * 0.62).outerRadius(R - 4).padAngle(0.02)).style('fill', (d) => d.data.c);
@@ -560,8 +562,8 @@
     vals.forEach((s) => {
       const row = document.createElement('div');
       const a = document.createElement('span'); a.textContent = s.name;
-      const b = document.createElement('span'); b.textContent = fmt0(s.v);
-      b.className = s.v <= 30 ? 'good' : s.v >= 70 ? 'badc' : '';
+      const b = document.createElement('span'); b.textContent = `${sigLabel(s.sig)} · ${s.pct == null ? '–' : fmt0(s.pct) + ' %'}`;
+      b.className = s.sig === 1 ? 'good' : s.sig === -1 ? 'badc' : '';
       row.append(a, b); list.appendChild(row);
     });
     el.append(counts, list);
@@ -572,22 +574,27 @@
     const l = dash.data('ovlatest');
     if (l.status !== 'ok' || !l.data || !l.data.length) { el.textContent = '—'; return; }
     const r = l.data[0];
-    const vals = ovSrc.map((s, i) => ({ name: s.name, v: scNum(r[s.key]), c: dash.colors[i] }));
-    const W = el.clientWidth || 600, rowH = 34, m = { t: 8, r: 40, b: 24, l: 130 }, H = m.t + m.b + rowH * vals.length;
+    const vals = ovSrc.map((s, i) => ({ key: s.key, name: s.name, v: scNum(r[s.key + '_pct']), sig: scNum(r[s.key + '_sig']), c: dash.colors[i] }));
+    const W = el.clientWidth || 600, rowH = 36, m = { t: 8, r: 120, b: 24, l: 130 }, H = m.t + m.b + rowH * vals.length;
     const x = d3.scaleLinear().domain([0, 100]).range([m.l, W - m.r]);
     const y = d3.scaleBand().domain(vals.map((d) => d.name)).range([m.t, H - m.b]).padding(0.28);
     const svg = d3.select(el).append('svg').attr('width', '100%').attr('viewBox', `0 0 ${W} ${H}`).attr('role', 'img')
-      .attr('aria-label', 'Aktueller Stimmungswert je Quelle als Balken von 0 bis 100');
-    svg.append('rect').attr('x', x(0)).attr('width', x(30) - x(0)).attr('y', m.t).attr('height', H - m.t - m.b).style('fill', 'var(--color-ok)').style('fill-opacity', 0.12);
-    svg.append('rect').attr('x', x(70)).attr('width', x(100) - x(70)).attr('y', m.t).attr('height', H - m.t - m.b).style('fill', 'var(--color-bad)').style('fill-opacity', 0.12);
-    svg.append('g').attr('class', 'axis').attr('transform', `translate(0,${H - m.b})`).call(d3.axisBottom(x).tickValues([0, 30, 50, 70, 100]).tickSizeOuter(0));
+      .attr('aria-label', 'Perzentil und Signal je Indikator');
+    vals.forEach((d) => {
+      const lowCol = d.key === 'bofa' ? 'var(--color-bad)' : 'var(--color-ok)';
+      const highCol = d.key === 'bofa' ? 'var(--color-ok)' : 'var(--color-bad)';
+      svg.append('rect').attr('x', x(0)).attr('width', x(10) - x(0)).attr('y', y(d.name) - 3).attr('height', y.bandwidth() + 6).style('fill', lowCol).style('fill-opacity', 0.18);
+      svg.append('rect').attr('x', x(90)).attr('width', x(100) - x(90)).attr('y', y(d.name) - 3).attr('height', y.bandwidth() + 6).style('fill', highCol).style('fill-opacity', 0.18);
+    });
+    svg.append('g').attr('class', 'axis').attr('transform', `translate(0,${H - m.b})`).call(d3.axisBottom(x).tickValues([0, 10, 50, 90, 100]).tickFormat((v) => v + ' %').tickSizeOuter(0));
     svg.append('g').attr('class', 'axis').attr('transform', `translate(${m.l},0)`).call(d3.axisLeft(y).tickSize(0)).call((g) => g.select('.domain').remove());
-    svg.append('g').selectAll('rect').data(vals.filter((d) => d.v != null)).join('rect')
-      .attr('x', x(0)).attr('y', (d) => y(d.name)).attr('height', y.bandwidth()).attr('width', (d) => x(d.v) - x(0)).attr('rx', 3).style('fill', (d) => d.c);
+    svg.append('g').selectAll('rect.bar').data(vals.filter((d) => d.v != null)).join('rect')
+      .attr('x', x(0)).attr('y', (d) => y(d.name)).attr('height', y.bandwidth()).attr('width', (d) => Math.max(2, x(d.v) - x(0))).attr('rx', 3).style('fill', (d) => d.c);
     svg.append('g').selectAll('text').data(vals).join('text')
-      .attr('x', (d) => (d.v == null ? x(0) + 4 : x(d.v) + 6)).attr('y', (d) => y(d.name) + y.bandwidth() / 2).attr('dy', '0.35em')
-      .style('fill', 'var(--color-fg)').style('font-size', '12px').style('font-variant-numeric', 'tabular-nums')
-      .text((d) => (d.v == null ? 'keine Daten' : fmt0(d.v)));
+      .attr('x', W - m.r + 8).attr('y', (d) => y(d.name) + y.bandwidth() / 2).attr('dy', '0.35em')
+      .style('fill', (d) => (d.sig === 1 ? 'var(--color-ok)' : d.sig === -1 ? 'var(--color-bad)' : 'var(--color-fg)'))
+      .style('font-size', '12px').style('font-weight', '600').style('font-variant-numeric', 'tabular-nums')
+      .text((d) => (d.v == null ? 'keine Daten' : `${fmt0(d.v)} % · ${sigLabel(d.sig)}`));
   });
 
   dash.draw('ov-panel', (el) => {
@@ -605,12 +612,11 @@
     const svg = d3.select(el).append('svg').attr('width', '100%').attr('viewBox', `0 0 ${W} ${H}`).attr('role', 'img')
       .attr('aria-label', `Verlauf ${key} von 0 bis 100 mit S&P 500`);
     const wk = 7 * 864e5;
-    svg.append('g').selectAll('rect').data(vr.filter((r) => zoneOf(r[key]) !== 'neutral')).join('rect')
+    svg.append('g').selectAll('rect').data(rows.filter((r) => r[key + '_sig'] === 1 || r[key + '_sig'] === -1)).join('rect')
       .attr('x', (r) => x(r.t)).attr('width', (r) => Math.max(1, x(new Date(+r.t + wk)) - x(r.t)))
       .attr('y', m.t).attr('height', H - m.b - m.t)
-      .style('fill', (r) => (zoneOf(r[key]) === 'fear' ? 'var(--color-ok)' : 'var(--color-bad)')).style('fill-opacity', 0.14);
-    [30, 70].forEach((v) => svg.append('line').attr('x1', m.l).attr('x2', W - m.r).attr('y1', y(v)).attr('y2', y(v)).style('stroke', 'var(--cds-chart-reference)').attr('stroke-dasharray', '3 3'));
-    svg.append('g').attr('class', 'axis').attr('transform', `translate(${m.l},0)`).call(d3.axisLeft(y).tickValues([0, 30, 70, 100]).tickSizeOuter(0));
+      .style('fill', (r) => (r[key + '_sig'] === 1 ? 'var(--color-ok)' : 'var(--color-bad)')).style('fill-opacity', 0.18);
+    svg.append('g').attr('class', 'axis').attr('transform', `translate(${m.l},0)`).call(d3.axisLeft(y).tickValues([0, 50, 100]).tickSizeOuter(0));
     svg.append('g').attr('class', 'axis').attr('transform', `translate(${W - m.r},0)`).call(d3.axisRight(y2).ticks(3).tickFormat(d3.format('~s')).tickSizeOuter(0));
     svg.append('g').attr('class', 'axis').attr('transform', `translate(0,${H - m.b})`).call(d3.axisBottom(x).ticks(Math.max(2, Math.floor(W / 120))).tickSizeOuter(0));
     svg.append('path').datum(sp).attr('fill', 'none').style('stroke', 'var(--color-fg-muted)').attr('stroke-width', 1.2)
@@ -620,21 +626,21 @@
     if (!vr.length) {
       svg.append('text').attr('x', W / 2).attr('y', H / 2).attr('text-anchor', 'middle').style('fill', 'var(--color-fg-muted)').style('font-size', '12px').text('Für diesen Zeitraum keine Daten');
     }
-    addCrosshair(svg, el, rows, x, m, H, W, (r) => `${fmtDate(r.week)} · Wert ${r[key] == null ? '–' : fmt0(r[key])} · S&P ${r.spx == null ? '–' : d3.format(',.0f')(r.spx)}`);
+    addCrosshair(svg, el, rows, x, m, H, W, (r) => `${fmtDate(r.week)} · Wert ${r[key] == null ? '–' : fmt0(r[key])} · ${sigLabel(r[key + '_sig'])} · S&P ${r.spx == null ? '–' : d3.format(',.0f')(r.spx)}`);
   });
 
   dash.draw('ov-bt', (tb) => {
     const d = dash.data('overallbt');
     tb.replaceChildren();
     if (d.status !== 'ok') return;
-    const cols = ['Zeitraum', 'Zone', 'Wochen', 'Anteil', 'Ø 4 Wo. %', 'Ø 13 Wo. %', 'Ø 26 Wo. %', 'Treffer 13 Wo. %'];
+    const cols = ['Zeitraum', 'Signal', 'Wochen', 'Ø 4 Wo. %', 'Ø 13 Wo. %', 'Ø 26 Wo. %', 'Treffer 13 Wo. %'];
     d.data.forEach((r) => {
       const tr = document.createElement('tr');
-      tr.dataset.key = encodeURIComponent(r.Zeitraum) + ',' + encodeURIComponent(r.Zone);
+      tr.dataset.key = encodeURIComponent(r.Zeitraum) + ',' + encodeURIComponent(r.Signal);
       cols.forEach((c) => {
         const td = document.createElement('td');
         td.textContent = r[c] == null || r[c] === '' ? '–' : r[c];
-        if (c === 'Zone') td.className = r.Zone === 'Kaufbereich' ? 'good' : r.Zone === 'Vorsicht' ? 'badc' : '';
+        if (c === 'Signal') td.className = /verkaufen/i.test(r.Signal) ? 'badc' : /kaufen/i.test(r.Signal) ? 'good' : '';
         tr.appendChild(td);
       });
       tb.appendChild(tr);
