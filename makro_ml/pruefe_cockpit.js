@@ -160,6 +160,12 @@ const ROOT = __dirname + path.sep;
         const nAz = JSON.parse(fs.readFileSync(ROOT + 'output/firmen_index.json', 'utf8')).firms.filter(f => f.az).length;
         if (nAz < nFirms * 0.7) errs.push(`Z-Score: nur ${nAz} von ${nFirms} Firmen mit Wert`);
         if (azc[1] && (azc[0] !== 6 || !azc[2])) errs.push(`Z-Score: Tabelle oder Feld unvollständig (${azc[0]} Zeilen)`);
+        // Beneish M-Score: Feld im Kopf der Firma und Tabelle der 8 Kennzahlen + Konstante + Summe
+        const msc = await p.evaluate(() => [document.querySelectorAll('#fiMs .ms-tab tbody tr').length, !!document.querySelector('#fiMs .ms-tab'),
+          [...document.querySelectorAll('#fiHead .pill')].some(x => x.textContent.startsWith('M-Score'))]);
+        const nMs = JSON.parse(fs.readFileSync(ROOT + 'output/firmen_index.json', 'utf8')).firms.filter(f => f.ms).length;
+        if (nMs < nFirms * 0.7) errs.push(`M-Score: nur ${nMs} von ${nFirms} Firmen mit Wert`);
+        if (msc[1] && (msc[0] !== 10 || !msc[2])) errs.push(`M-Score: Tabelle oder Feld unvollständig (${msc[0]} Zeilen)`);
         await p.click('#fvMeth button[data-v="gz"]'); await p.waitForTimeout(300);
         if (!(await p.evaluate(() => document.querySelector('#fiFair .fv-card[data-v="gz"]').getAttribute('aria-pressed') === 'true'))) errs.push('Fairer Wert: Methodenwahl wirkt nicht auf die Firma');
         await p.click('#fvMeth button[data-v="kgv"]'); await p.waitForTimeout(300);

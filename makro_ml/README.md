@@ -152,6 +152,18 @@ Börsenwert, im Verlauf mit Monatsschlusskurs × verwässerter Aktienzahl des Qu
 Gefahr. Zinsaufwand: gemeldeter Aufwand (auch unter mehreren Namen zusammengelegt), sonst negativer Zinssaldo (Vermerk „Zinssaldo“), sonst 0 mit Vermerk. Fehlt ein anderer Posten oder ist X4/X5 null: kein Wert; Finanzfirmen bekommen einen
 Hinweis. Abgleich NVIDIA (25.10.2026): mit GuruFocus' Börsenwert genau 22,36; mit der neueren Aktienzahl (09.12.2026) 22,29.
 SEC-Zwischenspeicher Version 20 (Gewinnrücklagen, Verbindlichkeiten, Gewinn vor Steuern, Zinsaufwand).
+**Beneish M-Score** (`beneish_m`, `beneish`, `ms_inputs` in `firmen.py`, Feld `ms` je Firma, im Index `[M, Quartal]`, Reihe
+`mscore` je Quartal als Diagramm, Abschnitt unter dem Z-Score und Feld im Kopf der Firma): wie GuruFocus
+M = −4,84 + 0,92 DSRI + 0,528 GMI + 0,404 AQI + 0,892 SGI + 0,115 DEPI − 0,172 SGAI + 4,679 TATA − 0,327 LVGI, jüngste 12 Monate bzw.
+Bilanz zum Quartalsende gegen dasselbe Quartal ein Jahr zuvor. Sachanlagen = PropertyPlantAndEquipmentNet + Nutzungsrechte
+aus operativem Leasing, Schulden = langfristige Schulden inkl. Leasing wie im F-Score, TATA = (Gewinn − nicht-operatives
+Ergebnis (NonoperatingIncomeExpense, sonst Gewinn vor Steuern − operatives Ergebnis) − operativer Cashflow) ÷ Bilanzsumme;
+Umsatz wie im Z-Score (auch regulierter Umsatz der Versorger). Über −1,78 = wahrscheinlich Manipulation.
+Pflicht: Umsatz, Bilanzsumme, Umlaufvermögen, kurzfristige Verbindlichkeiten (beide Zeitpunkte), Gewinn und Cashflow;
+fehlt ein anderer Posten, zählt die Kennzahl neutral 1 (nicht-operatives Ergebnis 0) mit Vermerk `neutral`.
+Abgleich NVIDIA (25.10.2026): alle Kennzahlen außer TATA wie GuruFocus; GuruFocus nimmt als nicht-operatives Ergebnis
+24.953 Mio. $, die SEC meldet 31.735 Mio. $ (kein SEC-Posten und keine Kombination ergibt 24.953) – daher −0,69 statt −0,61;
+mit dem GuruFocus-Wert genau −0,61 (Test). SEC-Zwischenspeicher Version 21.
 Ohne geprüfte Aktienzahl (mehrere Gattungen, Gewinn je Aktie nur je Gattung gemeldet: ABNB, KKR, STZ, ARES, ERIE) kein Wert, mit Grund.
 Heutiger Wert nur, wenn Gewinn, Buchwert und Aktienzahl für den aktuellen Kursmonat vollständig vorliegen (sonst `fvi.alt`).
 Abstand = Kurs ÷ fairer Wert − 1 (Farben/Bänder), Kurspotenzial = fairer Wert ÷ Kurs − 1 (Weg bis zum fairen Wert). Der Verlauf im Chart ist über 12 Monate geglättet (nur Vergangenheit).

@@ -1524,3 +1524,36 @@ def test_altman_zinssaldo_nur_wenn_kein_zinsaufwand():
     zs = firmen.altman(S(100, 100, 100), S(20, 20, 20), S(10, 10, 10), S(5, 5, 5), S(3, 3, 3), pd.concat([gross, net_only]).sort_index(),
                        S(50, 50, 50), S(40, 40, 40), S(80, 80, 80), intnet=net_only.index)
     assert [(z["in"]["int"], z["intn"], z["int0"]) for z in zs] == [(5.0, False, False), (4.0, True, False), (0.0, True, False)]
+
+
+def test_beneish_m_wie_gurufocus_beispiel_nvda():
+    """NVIDIA, 12 Monate bis 25.10.2026 gegen 26.10.2025, Posten von GuruFocus (Mio. $): DSRI 1,2552, GMI 0,935,
+    AQI 1,6549, SGI 1,9333, DEPI 1,2511, SGAI 0,6826, LVGI 1,1265, TATA 0,114; M = -0,61 (ueber -1,78)."""
+    import firmen
+    t = {"rev": 361807, "gross": 271068, "rec": 81033, "ca": 221994, "ppe": 25610, "ta": 372188, "da": 4189, "sga": 5638,
+         "debt": 38148, "cl": 54361, "ni": 226256, "noi": 24953, "ocf": 158863}
+    v = {"rev": 187142, "gross": 131093, "rec": 33391, "ca": 116492, "ppe": 12061, "ta": 161148, "da": 2574, "sga": 4272,
+         "debt": 9482, "cl": 26075}
+    r = firmen.beneish_m(t, v)
+    want = {"dsri": 1.2552, "gmi": 0.935, "aqi": 1.6549, "sgi": 1.9333, "depi": 1.2511, "sgai": 0.6826, "lvgi": 1.1265}
+    assert {k: round(r["x"][k], 4) for k in want} == {**want, "gmi": 0.9350}
+    assert round(r["x"]["tata"], 4) == 0.1140 and round(r["m"], 2) == -0.61 and r["m"] > firmen.MS_LIM and not r["neutral"]
+
+
+def test_beneish_m_fehlende_posten():
+    """Pflichtposten fehlt (Umlaufvermoegen): kein Wert. Fehlen Forderungen, Abschreibungen oder nicht-operatives
+    Ergebnis: Kennzahl neutral (1 bzw. 0) mit Vermerk."""
+    import firmen
+    t = {"rev": 120, "gross": 60, "rec": 12, "ca": 50, "ppe": 20, "ta": 100, "da": 5, "sga": 10, "debt": 10, "cl": 20,
+         "ni": 10, "noi": 1, "ocf": 8}
+    v = {"rev": 100, "gross": 50, "rec": 10, "ca": 50, "ppe": 20, "ta": 100, "da": 5, "sga": 10, "debt": 10, "cl": 20}
+    assert firmen.beneish_m({**t, "ca": None}, v) is None
+    r = firmen.beneish_m({**t, "rec": None, "da": None, "noi": None}, v)
+    assert r["neutral"] == ["dsri", "depi", "tata"] and r["x"]["dsri"] == 1.0 and r["x"]["depi"] == 1.0
+    assert abs(r["x"]["tata"] - 0.02) < 1e-12
+    # Verlauf je Quartal: Vergleich mit dem Quartal ein Jahr zuvor
+    q = pd.DatetimeIndex(["2024-03-31", "2025-03-31"])
+    s = {k: pd.Series([v.get(k, t[k]), t[k]], index=q, dtype=float) for k in t}
+    ms = firmen.beneish(s)
+    assert len(ms) == 1 and ms[0]["d"] == "2025-03-31" and ms[0]["d_v"] == "2024-03-31"
+    assert abs(ms[0]["m"] - firmen.beneish_m(t, v)["m"]) < 1e-12

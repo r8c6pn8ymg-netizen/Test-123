@@ -585,6 +585,7 @@ textarea { width: 100%; resize: vertical; }
     <div id="fiFair"></div>
     <div id="fiFs"></div>
     <div id="fiAz"></div>
+    <div id="fiMs"></div>
     <div id="fiPrice"></div>
     <div id="fiCharts" class="fi-grid"></div>
   </div>
@@ -2013,6 +2014,35 @@ window.renderFirmen = async function () {
       <div class="md-explain"><b>Altman Z-Score</b> (Edward Altman, New York University, 1968): schätzt aus 5 Kennzahlen die Gefahr einer Insolvenz in den nächsten zwei Jahren. Ab 2,99 = sicher, 1,81 bis 2,99 = Graubereich, bis 1,81 = Gefahr (Grenzen wie GuruFocus). Gerechnet wie bei GuruFocus: Bilanz zum jüngsten Quartalsende, Gewinn vor Steuern, Zinsaufwand und Umsatz der letzten 12 Monate aus den Quartals- und Jahresberichten bei der SEC, Börsenwert von heute (Kurs × heutige Aktienzahl). Abgleich NVIDIA 25.10.2026: X1, X2, X3 und X5 wie bei GuruFocus; mit derselben Aktienzahl wie GuruFocus (24,1 Mrd.) genau 22,36 – hier zählt die neuere Aktienzahl vom 09.12.2026 (24,0 Mrd.), daher etwas weniger. Ursprünglich für Industriefirmen entwickelt; für Banken und Versicherungen nicht gedacht. Meldet eine Firma nur den Zinssaldo (Zinsaufwand minus Zinserträge), zählt ein negativer Saldo als Zinsaufwand („Zinssaldo“); meldet sie gar keinen, wird mit 0 gerechnet. Ein hoher Wert sagt nichts über die Bewertung der Aktie. Verlauf je Quartal (Börsenwert zum Monatsschluss) unten im Diagramm „Altman Z-Score“.</div>
     </div></section>`;
   }
+  // Beneish M-Score (8 Kennzahlen) - Daten aus firmen.py beneish_m()
+  const msCls = m => m > -1.78 ? 'r2' : 'g2';
+  const msTxt = m => m > -1.78 ? 'wahrscheinlich Manipulation (über −1,78)' : 'unauffällig (bis −1,78)';
+  function renderMs(F) {
+    const box = $('#fiMs'); if (!box) return;
+    const M = F && F.ms; if (!M) { box.innerHTML = F && F.fy ? `<section class="panel"><div class="ph"><span>Beneish M-Score ${esc(F.t)}</span></div><div class="pb"><div class="note">Kein Wert: Für den M-Score braucht es zum jüngsten Quartal (höchstens gut ein Jahr alt) und zum Quartal ein Jahr zuvor Umsatz der letzten 12 Monate, Bilanzsumme, Umlaufvermögen und kurzfristige Verbindlichkeiten sowie Gewinn und operativen Cashflow bei der SEC. Banken und Versicherungen melden meist kein Umlaufvermögen – für sie ist der M-Score ohnehin nicht gedacht. Ein älterer Verlauf steht gegebenenfalls unten im Diagramm „Beneish M-Score“.</div></div></section>` : ''; return; }
+    const I = M.in || {}, x = M.x || {}, mio = v => v == null ? '–' : nf(v / 1e6, 0);
+    const a = k => (I[k] || [])[0], b = k => (I[k] || [])[1];
+    const W = {dsri: 0.92, gmi: 0.528, aqi: 0.404, sgi: 0.892, depi: 0.115, sgai: -0.172, tata: 4.679, lvgi: -0.327};
+    const R = [
+      ['dsri', 'DSRI Forderungen je Umsatz', '(Forderungen ÷ Umsatz) heute ÷ vor einem Jahr', `(${mio(a('rec'))} ÷ ${mio(a('rev'))}) ÷ (${mio(b('rec'))} ÷ ${mio(b('rev'))})`],
+      ['gmi', 'GMI Bruttomarge', 'Bruttomarge vor einem Jahr ÷ heute', `(${mio(b('gross'))} ÷ ${mio(b('rev'))}) ÷ (${mio(a('gross'))} ÷ ${mio(a('rev'))})`],
+      ['aqi', 'AQI Qualität der Vermögenswerte', '(1 − (Umlaufvermögen + Sachanlagen) ÷ Bilanzsumme) heute ÷ vor einem Jahr', `(1 − (${mio(a('ca'))} + ${mio(a('ppe'))}) ÷ ${mio(a('ta'))}) ÷ (1 − (${mio(b('ca'))} + ${mio(b('ppe'))}) ÷ ${mio(b('ta'))})`],
+      ['sgi', 'SGI Umsatzwachstum', 'Umsatz heute ÷ vor einem Jahr', `${mio(a('rev'))} ÷ ${mio(b('rev'))}`],
+      ['depi', 'DEPI Abschreibungsquote', 'Abschreibungsquote vor einem Jahr ÷ heute, Quote = Abschreibungen ÷ (Abschreibungen + Sachanlagen)', `(${mio(b('da'))} ÷ (${mio(b('da'))} + ${mio(b('ppe'))})) ÷ (${mio(a('da'))} ÷ (${mio(a('da'))} + ${mio(a('ppe'))}))`],
+      ['sgai', 'SGAI Vertriebs- und Verwaltungskosten', '(Kosten ÷ Umsatz) heute ÷ vor einem Jahr', `(${mio(a('sga'))} ÷ ${mio(a('rev'))}) ÷ (${mio(b('sga'))} ÷ ${mio(b('rev'))})`],
+      ['tata', 'TATA Periodenabgrenzung', '(Gewinn − nicht-operatives Ergebnis − operativer Cashflow) ÷ Bilanzsumme', `(${mio(a('ni'))} − ${a('noi') == null ? '0 (nicht gemeldet)' : mio(a('noi'))} − ${mio(a('ocf'))}) ÷ ${mio(a('ta'))}`],
+      ['lvgi', 'LVGI Verschuldung', '((langfr. Schulden + kurzfr. Verbindlichkeiten) ÷ Bilanzsumme) heute ÷ vor einem Jahr', `((${mio(a('debt'))} + ${mio(a('cl'))}) ÷ ${mio(a('ta'))}) ÷ ((${mio(b('debt'))} + ${mio(b('cl'))}) ÷ ${mio(b('ta'))})`]];
+    const neu = new Set(M.neutral || []);
+    box.innerHTML = `<section class="panel"><div class="ph"><span>Beneish M-Score ${esc(F.t)}</span><span class="eyebrow">12 Monate bis ${dmyS(M.d)} gegen 12 Monate bis ${dmyS(M.d_v)}</span></div><div class="pb">
+      <div><span class="fs-big">${nf(M.m, 2)}</span> <span class="fv-chip ${msCls(M.m)}">${esc(msTxt(M.m))}</span>${M.fin ? ' <span class="fv-chip n0" title="Beneish M-Score ist für Finanzfirmen nicht gedacht">Finanzfirma – nur eingeschränkt aussagekräftig</span>' : ''}</div>
+      <div class="fs-wrap"><table class="rc fs-tab ms-tab" style="min-width:0"><thead><tr><th style="text-align:left">Kennzahl</th><th style="text-align:left">Berechnung</th><th>Zahlen (Mio. $)</th><th>Wert</th><th>Gewicht</th><th>Beitrag</th></tr></thead><tbody>
+      ${R.map(r => `<tr><td style="text-align:left">${esc(r[1])}</td><td style="text-align:left" class="dim">${esc(r[2])}</td><td>${neu.has(r[0]) && r[0] !== 'tata' ? '<span class="dim">Posten nicht gemeldet – neutral 1</span>' : esc(r[3])}</td><td>${nf(x[r[0]], 4)}</td><td>${nf(W[r[0]], 3)}</td><td>${nf(W[r[0]] * x[r[0]], 2)}</td></tr>`).join('')}
+      <tr><td style="text-align:left">Konstante</td><td></td><td></td><td></td><td></td><td>${nf(-4.84, 2)}</td></tr>
+      <tr><td style="text-align:left"><b>M-Score</b></td><td style="text-align:left" class="dim">Konstante + Summe der Beiträge</td><td></td><td></td><td></td><td><b>${nf(M.m, 2)}</b></td></tr>
+      </tbody></table></div>
+      <div class="md-explain"><b>Beneish M-Score</b> (Messod Beneish, Indiana University, 1999): schätzt aus 8 Kennzahlen, ob ein Unternehmen seine Gewinne möglicherweise schönt. Über −1,78 = wahrscheinlich Manipulation, bis −1,78 = unauffällig (Grenze wie GuruFocus). Gerechnet wie bei GuruFocus: 12 Monate bis zum jüngsten Quartal bzw. Bilanz zum Quartalsende, verglichen mit demselben Quartal ein Jahr zuvor (Quartals- und Jahresberichte bei der SEC); Sachanlagen inklusive Nutzungsrechten aus Leasing, langfristige Schulden inklusive Leasing. Meldet eine Firma einen Posten nicht, zählt die Kennzahl neutral mit 1 (beim nicht-operativen Ergebnis 0). Abgleich NVIDIA 25.10.2026: alle Kennzahlen außer TATA wie bei GuruFocus; beim nicht-operativen Ergebnis nimmt GuruFocus 24.953 Mio. $, die SEC meldet 31.735 Mio. $ (NonoperatingIncomeExpense; fehlt der Posten, hier Gewinn vor Steuern − operatives Ergebnis) – daher hier −0,69 statt −0,61 (mit dem GuruFocus-Wert genau −0,61). Starkes Wachstum hebt den Wert; ein hoher Wert ist kein Beweis, nur ein statistischer Hinweis. Für Banken und Versicherungen nicht gedacht. Verlauf je Quartal unten im Diagramm „Beneish M-Score“.</div>
+    </div></section>`;
+  }
   function renderFair(F) {
     const box = $('#fiFair'); if (!box) return;
     const meth = FVM.some(m => m.id === ST.fvm) ? ST.fvm : 'kgv', N = F.fvn || {}, I = F.fvi || {}, M = FVM.find(m => m.id === meth);
@@ -2143,11 +2173,12 @@ window.renderFirmen = async function () {
       s.v.forEach(x => { if (x != null) { d.push(`${y}-${String(mo).padStart(2, '0')}`); v.push(x); } if (++mo > 12) { mo = 1; y++; } });
       s.d = d; s.v = v;
     }
-    if (!F) { $('#fiHead').innerHTML = '<div class="panel err">Für diese Firma liegen keine Daten vor.</div>'; $('#fiCharts').innerHTML = ''; $('#fiPrice').innerHTML = ''; $('#fiFair').innerHTML = ''; $('#fiFs').innerHTML = ''; $('#fiAz').innerHTML = ''; FV = null; return; }
+    if (!F) { $('#fiHead').innerHTML = '<div class="panel err">Für diese Firma liegen keine Daten vor.</div>'; $('#fiCharts').innerHTML = ''; $('#fiPrice').innerHTML = ''; $('#fiFair').innerHTML = ''; $('#fiFs').innerHTML = ''; $('#fiAz').innerHTML = ''; $('#fiMs').innerHTML = ''; FV = null; return; }
     CUR = F;
     renderFair(F);
     renderFs(F);
     renderAz(F);
+    renderMs(F);
     document.querySelectorAll('#fiFairAll tr.fi-row').forEach(tr => tr.classList.toggle('sel', tr.dataset.t === t));
     renderPrice(F.t, f0.c);
     const pv = (k, lab) => {
@@ -2159,7 +2190,7 @@ window.renderFirmen = async function () {
     $('#fiHead').innerHTML = `<section class="panel"><div class="pb">
       <div class="fi-head"><span class="big">${esc(F.n)} (${esc(F.t)})</span><span class="dim">${esc(F.s)} · ${esc(F.i)}</span></div>
       <div class="fi-kv"><span class="pill">Kurs <b>${F.px != null ? nf(F.px, 2) + ' $' : '–'}</b>${F.pxd ? ' am ' + F.pxd.split('-').reverse().join('.') : ''}</span><span class="pill"${shm && shm.g ? ` title="Aktienzahl: ${esc(shm.g)}"` : ''}>Börsenwert <b>${F.mcap != null ? nf(F.mcap, 0) + ' Mrd. $' : '–'}</b>${shm && shm.st !== 'ok' ? ` <span class="dim">(${esc(shm.st)})</span>` : ''}</span><span class="pill">Letztes Geschäftsjahr bis <b>${F.fy ? F.fy.split('-').reverse().join('.') : '–'}</b></span>
-        ${pv('pe', 'KGV')}${pv('fpe', 'KGV erwartet')}${pv('cape', 'Shiller-KGV')}${pv('ps', 'KUV')}${pv('ev_ebitda', 'EV/EBITDA')}${pv('fcf_y', 'FCF-Rendite')}${pv('pb', 'KBV')}${pv('dy', 'Dividendenrendite')}${pv('short', 'Short-Quote')}${pv('dtc', 'Tage zum Eindecken')}${F.fs ? `<span class="pill" title="Piotroski F-Score, 12 Monate bis ${dmyS(F.fs.d)}; Einzelheiten unten">F-Score <b>${F.fs.s}${F.fs.n !== 9 ? ' von ' + F.fs.n : ' von 9'}</b> <span class="fv-chip ${fsCls(F.fs.s, F.fs.n)}">${esc(fsTxt(F.fs.s, F.fs.n))}</span></span>` : ''}${F.az ? `<span class="pill" title="Altman Z-Score, Bilanz zum ${dmyS(F.az.d)}; Einzelheiten unten">Z-Score <b>${nf(F.az.z, 2)}</b> <span class="fv-chip ${azCls(F.az.z)}">${esc(azTxt(F.az.z))}</span></span>` : ''}</div>
+        ${pv('pe', 'KGV')}${pv('fpe', 'KGV erwartet')}${pv('cape', 'Shiller-KGV')}${pv('ps', 'KUV')}${pv('ev_ebitda', 'EV/EBITDA')}${pv('fcf_y', 'FCF-Rendite')}${pv('pb', 'KBV')}${pv('dy', 'Dividendenrendite')}${pv('short', 'Short-Quote')}${pv('dtc', 'Tage zum Eindecken')}${F.fs ? `<span class="pill" title="Piotroski F-Score, 12 Monate bis ${dmyS(F.fs.d)}; Einzelheiten unten">F-Score <b>${F.fs.s}${F.fs.n !== 9 ? ' von ' + F.fs.n : ' von 9'}</b> <span class="fv-chip ${fsCls(F.fs.s, F.fs.n)}">${esc(fsTxt(F.fs.s, F.fs.n))}</span></span>` : ''}${F.az ? `<span class="pill" title="Altman Z-Score, Bilanz zum ${dmyS(F.az.d)}; Einzelheiten unten">Z-Score <b>${nf(F.az.z, 2)}</b> <span class="fv-chip ${azCls(F.az.z)}">${esc(azTxt(F.az.z))}</span></span>` : ''}${F.ms ? `<span class="pill" title="Beneish M-Score, 12 Monate bis ${dmyS(F.ms.d)}; Einzelheiten unten">M-Score <b>${nf(F.ms.m, 2)}</b> <span class="fv-chip ${msCls(F.ms.m)}">${esc(msTxt(F.ms.m))}</span></span>` : ''}</div>
       ${F.hint ? `<div class="note"><b>Hinweis:</b> ${esc(F.hint)}.</div>` : ''}
       ${shm && shm.st !== 'ok' ? `<div class="note"><b>Aktienzahl ${esc(shm.st)}:</b> ${esc(shm.g || '')}.</div>` : shm && shm.g ? `<div class="note">Aktienzahl: ${esc(shm.g)}.</div>` : ''}
       <div class="note">Heutige Bewertung = heutiger Kurs mit den Zahlen der letzten 12 Monate${F.ttm ? ' bis ' + F.ttm.split('-').reverse().join('.') : ''} (Quartals- und Jahresberichte bei der SEC; Bilanz zum jüngsten Quartal). Die Grafiken zeigen je Kennzahl den Verlauf; die Fläche und die gestrichelten Linien markieren Minimum, Median und Maximum im gewählten Zeitraum.</div>

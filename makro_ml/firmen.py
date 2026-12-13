@@ -36,7 +36,7 @@ SEC_DIR = ds.CACHE / "sec"
 SEC_UA = "makro-ml-cockpit dominikm2002@icloud.com"
 SP500_URL = "https://en.wikipedia.org/wiki/List_of_S%26P_500_companies"
 SEC_MAX_AGE_DAYS = 6
-CACHE_VERSION = 20  # 17-20 = Altman Z-Score (Gewinnruecklagen, Verbindlichkeiten je Quartal, Gewinn vor Steuern und Zinsaufwand 12 Monate, Ersatzposten); 16 = Quartalsreihen fuer den Piotroski F-Score (Bilanzsumme, Umlaufvermoegen, kurzfr. Verbindlichkeiten, Leasing, Bruttogewinn 12 Monate); 12-15 = Gewinn der Muttergesellschaft ohne Minderheiten (ProfitLoss nur mit EPS-Probe derselben Basis und Einreichung); 11 = Bilanzposten je Stichtag, 12-Monats-EPS, Deckblatt-Aktien (Audit 2); 10 = 10 = Bank-Umsatz auch fuer 12 Monate; 9 = letzte 12 Monate aus Quartalsberichten; 8 = Umsatzposten laut GuV des Jahresberichts; 7 = mit Abschreibungen (EBITDA); Zwischenspeicher-Format (2 = Erstveroeffentlichung, 3 = Basis-Aktienzahl, 4/5 = Posten, 6 = Jahresberichte)
+CACHE_VERSION = 21  # 21 = Beneish M-Score (Forderungen, Sachanlagen, Nutzungsrechte je Quartal, Vertriebs- und Verwaltungskosten sowie nicht-operatives Ergebnis 12 Monate); 17-20 = Altman Z-Score (Gewinnruecklagen, Verbindlichkeiten je Quartal, Gewinn vor Steuern und Zinsaufwand 12 Monate, Ersatzposten); 16 = Quartalsreihen fuer den Piotroski F-Score (Bilanzsumme, Umlaufvermoegen, kurzfr. Verbindlichkeiten, Leasing, Bruttogewinn 12 Monate); 12-15 = Gewinn der Muttergesellschaft ohne Minderheiten (ProfitLoss nur mit EPS-Probe derselben Basis und Einreichung); 11 = Bilanzposten je Stichtag, 12-Monats-EPS, Deckblatt-Aktien (Audit 2); 10 = 10 = Bank-Umsatz auch fuer 12 Monate; 9 = letzte 12 Monate aus Quartalsberichten; 8 = Umsatzposten laut GuV des Jahresberichts; 7 = mit Abschreibungen (EBITDA); Zwischenspeicher-Format (2 = Erstveroeffentlichung, 3 = Basis-Aktienzahl, 4/5 = Posten, 6 = Jahresberichte)
 
 # Kennzahl-Bausteine: Name -> XBRL-Konzepte in Reihenfolge der Bevorzugung (je Geschaeftsjahr der erste vorhandene)
 DUR = {  # Zeitraum-Groessen (Geschaeftsjahr)
@@ -75,7 +75,15 @@ PIO_Q = {  # Bilanzposten je Quartalsende fuer den Piotroski F-Score
     "re": ["RetainedEarningsAccumulatedDeficit", "RetainedEarningsUnappropriated"], "liab": ["Liabilities"], "le": ["LiabilitiesAndStockholdersEquity"],
     "eqt": ["StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest"], "eqp": ["StockholdersEquity"],
     "mi": ["MinorityInterest"],
+    # Beneish M-Score: Forderungen, Sachanlagen, Nutzungsrechte aus operativem Leasing
+    "rec": ["AccountsReceivableNetCurrent", "ReceivablesNetCurrent", "AccountsNotesAndLoansReceivableNetCurrent"],
+    "ppe": ["PropertyPlantAndEquipmentNet",
+            "PropertyPlantAndEquipmentAndFinanceLeaseRightOfUseAssetAfterAccumulatedDepreciationAndAmortization"],
+    "rou": ["OperatingLeaseRightOfUseAsset"],
 }
+MS_SGA = ["SellingGeneralAndAdministrativeExpense"]
+MS_SGA_PARTS = (["GeneralAndAdministrativeExpense"], ["SellingAndMarketingExpense", "SellingExpense", "MarketingExpense"])
+MS_NOI = ["NonoperatingIncomeExpense"]
 AZ_PRETAX = ["IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest",
              "IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments"]
 AZ_INT = ["InterestExpenseNonoperating", "InterestExpense", "InterestAndDebtExpense", "InterestExpenseDebt", "InterestExpenseBorrowings"]
@@ -173,6 +181,14 @@ METRICS = [
      "Gerechnet wie bei GuruFocus: Bilanz zum Quartalsende, 12 Monate aus den Quartals- und Jahresberichten bei der SEC, "
      "Börsenwert im Verlauf zum Monatsschluss des Quartals. Für Banken und Versicherungen nicht gedacht (dort fehlt "
      "meist das Umlaufvermögen, dann kein Wert)."),
+    ("mscore", "Beneish M-Score", "Punkte", "jahr",
+     "Hinweis auf geschönte Zahlen nach Messod Beneish (1999) aus 8 Kennzahlen, je jüngste 12 Monate bzw. Bilanz zum "
+     "Quartalsende verglichen mit einem Jahr zuvor: M = −4,84 + 0,92 × DSRI (Forderungen je Umsatz) + 0,528 × GMI "
+     "(Bruttomarge) + 0,404 × AQI (Anteil sonstiger Vermögenswerte) + 0,892 × SGI (Umsatzwachstum) + 0,115 × DEPI "
+     "(Abschreibungsquote) − 0,172 × SGAI (Vertriebs- und Verwaltungskosten je Umsatz) + 4,679 × TATA (Gewinn ohne "
+     "nicht-operatives Ergebnis minus operativer Cashflow, je Bilanzsumme) − 0,327 × LVGI (Verschuldung). Über −1,78 = "
+     "wahrscheinlich Manipulation (Grenze wie GuruFocus), darunter unauffällig. Kein Beweis, nur ein statistischer Hinweis; "
+     "starkes Wachstum hebt den Wert. Für Banken und Versicherungen nicht gedacht."),
     ("shares", "Aktienanzahl (verwässert)", "Mrd.", "jahr",
      "Durchschnittliche Zahl der Aktien im Jahr, auf heutige Splits umgerechnet. Sinkt die Zahl, kauft das Unternehmen "
      "eigene Aktien zurück – jeder Aktionär besitzt dann einen größeren Anteil."),
@@ -639,6 +655,9 @@ def fundamentals(cik: int, refresh: bool) -> dict | None:
                                                                _ttm(facts, ["IncomeTaxExpenseBenefit"])))
     out["t_int"] = _prefer(_ttm(facts, AZ_INT), _ttm(_merged(facts, AZ_INT, "_int"), ["_int"]))
     out["t_intn"] = _prefer(_ttm(facts, AZ_INTN), _ttm(_merged(facts, AZ_INTN, "_intn"), ["_intn"]))
+    # Beneish M-Score: Vertriebs- und Verwaltungskosten (sonst Verwaltung + Vertrieb), nicht-operatives Ergebnis
+    out["t_sga"] = _prefer(_ttm(facts, MS_SGA), _combine(_ttm(facts, MS_SGA_PARTS[0]), _ttm(facts, MS_SGA_PARTS[1])))
+    out["t_noi"] = _ttm(facts, MS_NOI)   # Ersatz (Gewinn vor Steuern - operatives Ergebnis) in ms_inputs
     out["t_rev_az"] = _prefer(out["t_rev"], _ttm(facts, DUR["rev"] + ["RegulatedAndUnregulatedOperatingRevenue"]))
     # Audit 2: jeder Schulden-/EV-Posten einzeln je Bilanzstichtag (Erstveroeffentlichung) - Kombination erst in
     # debt_from_tags nach festen Regeln, keine pauschale Addition
@@ -1147,7 +1166,11 @@ def compute(f: dict, close: pd.Series, splits: pd.Series, cpi: pd.Series | None 
     if zh:
         out["zscore"] = {"d": [x["d"] for x in zh], "v": [round(x["z"], 4) for x in zh]}
     if zs:
-        out["_az"] = zs[-1]   # juengstes Quartal mit vollstaendiger Bilanz; heute mit heutigem Boersenwert (main)
+        out["_az"] = zs[-1]
+    ms = beneish(ms_inputs(f, splits, bool(ctx.get("debt_free"))))
+    if ms:
+        out["mscore"] = {"d": [x["d"] for x in ms], "v": [round(x["m"], 4) for x in ms]}
+        out["_ms"] = ms[-1]   # juengstes Quartal mit vollstaendiger Bilanz; heute mit heutigem Boersenwert (main)
     out["_base"] = base
     out["_eps_now"] = eps.dropna().iloc[-10:] if eps.notna().any() else None
     out["_fy"] = str(idx[-1].date())
@@ -1320,6 +1343,91 @@ def az_inputs(f: dict, splits: pd.Series, close: pd.Series, ratio: float = 1.0) 
     return {"ta": ta, "ca": val("q_ca"), "cl": val("q_cl"), "re_": val("q_re"), "pretax": val("t_pretax"),
             "intexp": pd.concat([gross, net_only]).sort_index(), "rev": val("t_rev_az"), "liab": liab.dropna(),
             "mcap": pd.Series(mc, dtype=float), "intnet": net_only.index}
+
+
+# ------------------------------------------------------------------ Beneish M-Score
+MS_W = {"dsri": 0.92, "gmi": 0.528, "aqi": 0.404, "sgi": 0.892, "depi": 0.115, "sgai": -0.172, "tata": 4.679, "lvgi": -0.327}
+MS_C, MS_LIM = -4.84, -1.78   # Konstante; ueber -1,78 = wahrscheinlich Manipulation (Grenze wie GuruFocus)
+MS_KEYS = tuple(MS_W)
+
+
+def beneish_m(t: dict, v: dict) -> dict | None:
+    """Beneish M-Score (Beneish 1999, 8 Kennzahlen) wie GuruFocus: t = juengstes Quartal (12 Monate bzw. Bilanz),
+    v = gleiches Quartal ein Jahr frueher. Posten je Zeitpunkt: rev, gross, rec, ca, ppe (Sachanlagen + Nutzungsrechte),
+    ta, da, sga, debt (langfristige Schulden inkl. Leasing), cl, ni, noi (nicht-operatives Ergebnis), ocf.
+    Pflicht: Umsatz, Bilanzsumme, Umlaufvermoegen, kurzfristige Verbindlichkeiten (beide Zeitpunkte) sowie Gewinn und
+    operativer Cashflow (t). Fehlt ein anderer Posten, wird die betroffene Kennzahl neutral (1, bei TATA nicht-operatives
+    Ergebnis 0) gesetzt und in "neutral" vermerkt."""
+    def ok(*xs):
+        return all(x is not None and np.isfinite(x) for x in xs)
+    need = [t.get(k) for k in ("rev", "ta", "ca", "cl", "ni", "ocf")] + [v.get(k) for k in ("rev", "ta", "ca", "cl")]
+    if not ok(*need) or t["rev"] <= 0 or v["rev"] <= 0 or t["ta"] <= 0 or v["ta"] <= 0:
+        return None
+    x, neu = {}, []
+    def ratio(key, f):
+        try:
+            r = f()
+        except (TypeError, ZeroDivisionError):
+            r = None
+        if r is None or not np.isfinite(r) or r <= 0:
+            neu.append(key)
+            r = 1.0
+        x[key] = r
+    ratio("dsri", lambda: (t["rec"] / t["rev"]) / (v["rec"] / v["rev"]) if ok(t.get("rec"), v.get("rec")) and v["rec"] > 0 else None)
+    ratio("gmi", lambda: (v["gross"] / v["rev"]) / (t["gross"] / t["rev"]) if ok(t.get("gross"), v.get("gross")) and t["gross"] > 0 else None)
+    ppe_t, ppe_v = t.get("ppe"), v.get("ppe")
+    ratio("aqi", lambda: (1 - (t["ca"] + ppe_t) / t["ta"]) / (1 - (v["ca"] + ppe_v) / v["ta"]) if ok(ppe_t, ppe_v) else None)
+    x["sgi"] = t["rev"] / v["rev"]
+    ratio("depi", lambda: (v["da"] / (v["da"] + ppe_v)) / (t["da"] / (t["da"] + ppe_t)) if ok(t.get("da"), v.get("da"), ppe_t, ppe_v) and t["da"] > 0 else None)
+    ratio("sgai", lambda: (t["sga"] / t["rev"]) / (v["sga"] / v["rev"]) if ok(t.get("sga"), v.get("sga")) and v["sga"] > 0 else None)
+    ratio("lvgi", lambda: ((t["debt"] + t["cl"]) / t["ta"]) / ((v["debt"] + v["cl"]) / v["ta"]) if ok(t.get("debt"), v.get("debt")) else None)
+    noi = t.get("noi")
+    if not ok(noi):
+        neu.append("tata")
+        noi = 0.0
+    x["tata"] = (t["ni"] - noi - t["ocf"]) / t["ta"]
+    m = MS_C + sum(MS_W[k] * x[k] for k in MS_KEYS)
+    return {"m": m, "x": x, "neutral": [k for k in MS_KEYS if k in neu]}
+
+
+def beneish(s: dict) -> list[dict]:
+    """Beneish M-Score je Quartalsende (Reihen aus ms_inputs); Bilanzposten bis 15 Tage vom Quartalsende entfernt."""
+    def g(k, d):
+        sr = s[k]
+        d2 = _near(sr.index, d) if len(sr) else None
+        if d2 is None:
+            return None
+        val = sr[d2]
+        return float(val) if pd.notna(val) and np.isfinite(float(val)) else None
+    rev = s["rev"].dropna()
+    out = []
+    for t in sorted(rev.index):
+        t4 = _near(rev.index, t - pd.DateOffset(years=1))
+        if t4 is None:
+            continue
+        a = {k: g(k, t) for k in s}
+        b = {k: g(k, t4) for k in s}
+        r = beneish_m(a, b)
+        if r:
+            ins = {k: [a.get(k), b.get(k)] for k in s}
+            out.append({"d": str(t.date()), "d_v": str(t4.date()), **r, "in": ins})
+    return out
+
+
+def ms_inputs(f: dict, splits: pd.Series, debt_free: bool = False) -> dict:
+    """Reihen fuer beneish(): Umsatz wie im Altman Z-Score (auch Versorger), nicht-operatives Ergebnis =
+    NonoperatingIncomeExpense, sonst Gewinn vor Steuern - operatives Ergebnis; Sachanlagen = Sachanlagen netto + Nutzungsrechte aus operativem Leasing (wie GuruFocus),
+    Schulden = langfristige Schulden inkl. Leasing wie im F-Score, Abschreibungen 12 Monate."""
+    val = lambda k: _s(f, k)["val"].astype(float)  # noqa: E731
+    p = pio_inputs(f, splits, debt_free)
+    ppe, rou = val("q_ppe"), val("q_rou")
+    ppe_all = (ppe + rou.reindex(ppe.index).fillna(0.0)).dropna()
+    noi = val("t_noi")
+    alt = (val("t_pretax") - val("t_ebit")).dropna()   # gleiche Definition: Ergebnis vor Steuern ausserhalb des operativen Ergebnisses
+    noi = pd.concat([noi, alt[~alt.index.isin(noi.index)]]).sort_index()
+    return {"rev": val("t_rev_az"), "gross": p["gross"], "rec": val("q_rec"), "ca": p["ca"], "ppe": ppe_all, "ta": p["assets"],
+            "da": val("t_da"), "sga": val("t_sga"), "debt": p["ltd"], "cl": p["cl"], "ni": p["ni"], "noi": noi,
+            "ocf": p["ocf"]}
 
 
 # ------------------------------------------------------------------ Fairer Wert (KGV x EPS, Graham)
@@ -1812,6 +1920,9 @@ def main(refresh: bool = True) -> int:
             az = m.pop("_az", None)
             if az and pd.Timestamp(az["d"]) < pd.Timestamp(today) - pd.Timedelta(days=FS_MAX_AGE):
                 az = None   # juengstes Quartal zu alt: kein heutiger Z-Score (Verlauf bleibt im Diagramm)
+            ms = m.pop("_ms", None)
+            if ms and pd.Timestamp(ms["d"]) < pd.Timestamp(today) - pd.Timedelta(days=FS_MAX_AGE):
+                ms = None   # juengstes Quartal zu alt: kein heutiger M-Score (Verlauf bleibt im Diagramm)
             px = float(last.get(r.ticker)) if pd.notna(last.get(r.ticker)) else None
             now, meta, mcap = now_values(base, ctx, px, pd.Timestamp(today))
             if az:   # heute: Bilanz des juengsten Quartals, Boersenwert von heute (wie GuruFocus)
@@ -1879,13 +1990,17 @@ def main(refresh: bool = True) -> int:
                    "fvi": {k: (_sig(x) if isinstance(x, float) else x) for k, x in fvi.items()},
                    "fs": {**fs, "x": {k: (_sig(v, 9) if isinstance(v, float) else v) for k, v in fs["x"].items()}} if fs else None,
                    "az": {"d": az["d"], "mcd": az["mcd"], "z": _sig(az["z"], 9), "x": [_sig(v, 9) for v in az["x"]],
-                          "in": {k: _sig(v, 9) for k, v in az["in"].items()}, "int0": az["int0"], "intn": az["intn"], "fin": az["fin"]} if az else None}
+                          "in": {k: _sig(v, 9) for k, v in az["in"].items()}, "int0": az["int0"], "intn": az["intn"], "fin": az["fin"]} if az else None,
+                   "ms": {"d": ms["d"], "d_v": ms["d_v"], "m": _sig(ms["m"], 9), "x": {k: _sig(v, 9) for k, v in ms["x"].items()},
+                          "neutral": ms["neutral"], "fin": r.sector == "Financials",
+                          "in": {k: [None if v is None else _sig(v, 9) for v in vv] for k, vv in ms["in"].items()}} if ms else None}
             ch = r.ticker[0].upper()
             chunks.setdefault(ch, []).append(rec)
             index.append({"t": r.ticker, "n": r.name, "s": r.sector, "c": ch, "fy": fy, "mcap": rec["mcap"], "px": rec["px"],
                           "fv": {k: [_sig(x["v"]), x["abst"]] for k, x in fvn.items()}, "zk": _sig(fvi.get("zk")),
                           "fs": [fs["s"], fs["n"], fs["d"]] if fs else None,
-                          "az": [_sig(az["z"], 4), az["d"]] if az else None})
+                          "az": [_sig(az["z"], 4), az["d"]] if az else None,
+                          "ms": [_sig(ms["m"], 4), ms["d"]] if ms else None})
         except Exception as e:
             failed.append(f"{r.ticker} ({type(e).__name__})")
             # trotzdem in die Liste (Kurschart ist da); Kennzahlen folgen mit dem ersten Jahresbericht
