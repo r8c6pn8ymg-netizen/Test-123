@@ -682,6 +682,8 @@ def main(refresh: bool = True):
     run_soft("Rohstoffe", "rohstoffe", "rohstoffe.json", lambda: rohstoffe.main(refresh), stale, failed)
     import stimmung    # Makrodaten-Block "Marktstimmung USA": nach "Unternehmen" (nutzt output/firmen fuer Short Interest)
     run_soft("Marktstimmung", "stimmung", "stimmung.json", lambda: stimmung.main(refresh), stale, failed)
+    import sentiment   # Reiter "Sentiment Overall": nach "Marktstimmung" (nutzt FINRA/CFTC-Zwischenspeicher und stats/GSPC.json)
+    run_soft("Sentiment Overall", "sentiment", "sentiment.json", lambda: sentiment.main(refresh), stale, failed)
     run_soft("Andere Modelle", "andere", "data_andere.json", lambda: andere_main(refresh, today, outs["alfred"]),
              stale, failed)
     try:

@@ -281,6 +281,37 @@ textarea { width: 100%; resize: vertical; }
 .st-tabs { margin-top: 10px; }
 .st-tabs > .ph { padding: 8px 10px; }
 .st-tabs > .pb { padding: 12px; }
+.se-hero { display: grid; grid-template-columns: 190px minmax(0, 1fr); gap: 18px; align-items: center; }
+.se-ring svg { width: 190px; height: 190px; display: block; }
+.se-big { font: 700 34px var(--mono); letter-spacing: -.02em; }
+.se-zone { display: inline-block; border-radius: 999px; padding: 3px 12px; font: 600 12.5px var(--sans); margin-left: 8px; vertical-align: middle; }
+.se-zone.kauf { background: var(--bull-bg-2); color: var(--fg); } .se-zone.vorsicht { background: var(--bear-bg-2); color: var(--fg); }
+.se-zone.neutral { background: var(--panel-2); color: var(--fg-2); border: 1px solid var(--line-2); }
+.se-headtxt { display: grid; gap: 8px; min-width: 0; }
+.se-bar { display: grid; grid-template-columns: minmax(120px, 230px) minmax(0, 1fr) minmax(90px, 150px); gap: 10px; align-items: center; padding: 5px 0; border-bottom: 1px solid var(--line); }
+.se-bar .lab { font: 500 12.5px var(--sans); color: var(--fg); display: flex; gap: 7px; align-items: center; min-width: 0; }
+.se-bar .lab i { width: 10px; height: 10px; border-radius: 3px; flex: none; }
+.se-bar .lab small { color: var(--muted); }
+.se-bar .trk { position: relative; height: 18px; border-radius: 5px; background: linear-gradient(90deg, var(--bull-bg) 0 35%, transparent 35% 65%, var(--bear-bg) 65% 100%); border: 1px solid var(--line); }
+.se-bar .fill { position: absolute; left: 0; top: 2px; bottom: 2px; border-radius: 3px; }
+.se-bar .fill.off { opacity: .45; }
+.se-bar .val { font: 600 12px var(--mono); text-align: right; color: var(--fg); white-space: nowrap; }
+.se-bar .val small { display: block; color: var(--muted); font-weight: 500; font-size: 10.5px; }
+.se-bar.na .trk { opacity: .4; }
+.se-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); gap: 12px; }
+.se-card { border: 1px solid var(--line); border-radius: 10px; background: var(--panel-2); padding: 10px 12px; display: grid; gap: 6px; min-width: 0; }
+.se-card h4 { margin: 0; font: 600 12.5px var(--sans); color: var(--fg); display: flex; justify-content: space-between; gap: 8px; }
+.se-card h4 small { color: var(--muted); font-weight: 500; }
+.se-leg { display: flex; flex-wrap: wrap; gap: 14px; font: 500 11.5px var(--sans); color: var(--fg-2); }
+.se-leg i { display: inline-block; width: 12px; height: 8px; border-radius: 2px; margin-right: 5px; vertical-align: middle; }
+#seBt td.pos, #seBtSrc td.pos { color: var(--bull); } #seBt td.neg, #seBtSrc td.neg { color: var(--bear); }
+#seView .pb > * { min-width: 0; }
+@media (max-width: 640px) {
+  .se-hero { grid-template-columns: 1fr; justify-items: center; }
+  .se-bar { grid-template-columns: minmax(0, 1fr) 84px; }
+  .se-bar .trk { grid-column: 1 / -1; grid-row: 2; }
+  .se-big { font-size: 28px; }
+}
 </style>
 
 <div class="wrap" id="app">
@@ -298,6 +329,7 @@ textarea { width: 100%; resize: vertical; }
         <button type="button" data-m="statistik" aria-pressed="false" title="Rendite-Statistik, Walk-Forward und Strategie-Tester für Aktien, Anleihen, Rohstoffe, Währungen, Krypto">Statistik</button>
         <button type="button" data-m="makrodaten" aria-pressed="false" title="Lange Historie: Inflation, Leitzins, Realzins, 10-jährige Renditen, Arbeitslosenquote je Währungsraum">Makrodaten</button>
         <button type="button" data-m="rohstoffe" aria-pressed="false" title="Gold und Silber: Realzins, Dollar, Liquidität, Terminmarkt-Positionierung, ETF-Bestände, Minen – wo stehen wir im historischen Vergleich">Rohstoffe</button>
+        <button type="button" data-m="sentiment" aria-pressed="false" title="Stimmung am US-Aktienmarkt aus 6 Quellen: Gesamtwert, Zonen, Backtest">Sentiment Overall</button>
         <button type="button" data-m="firmen" aria-pressed="false" title="Kennzahlen und Bewertung aller S&amp;P-500-Firmen aus den SEC-Jahresberichten">Unternehmensbewertung (Mikro)</button>
       </div>
       <div class="stamp" id="stamp"><span class="pill">Lade Daten …</span></div>
@@ -618,6 +650,41 @@ textarea { width: 100%; resize: vertical; }
       </div>
     </section>
     <div id="rsCharts" class="view"></div>
+  </div>
+
+  <div id="seView" class="view" hidden>
+    <section class="panel">
+      <div class="ph"><span>Sentiment Overall · Stimmung am US-Aktienmarkt</span><span class="eyebrow" id="seStand"></span></div>
+      <div class="pb">
+        <div class="se-hero">
+          <div class="se-ring" id="seRing"></div>
+          <div class="se-headtxt"><div id="seHead"></div><div class="note" id="seHeadNote"></div></div>
+        </div>
+        <div class="warnbox" id="seHinweis"></div>
+      </div>
+    </section>
+    <section class="panel">
+      <div class="ph"><span>Die Quellen heute · Gier-Skala 0–100</span><span class="eyebrow">0 = Angst wie selten · 100 = Gier wie selten</span></div>
+      <div class="pb"><div id="seBars"></div>
+        <div class="note">Jeder Balken zeigt, wo der heutige Wert einer Quelle unter ihren eigenen Werten der letzten 5 Jahre liegt (Perzentil, nur Vergangenheit). Grün = Angst (Kontra-Lesart: eher Kaufgelegenheit), Rot = Gier (Vorsicht). Rechts der Rohwert mit Datum.</div></div>
+    </section>
+    <section class="panel">
+      <div class="ph"><span>Gesamtwert und S&amp;P 500</span><span class="seg" id="sePer"></span></div>
+      <div class="pb"><div class="chartbox" id="seMain"></div><div class="se-leg" id="seMainLeg"></div></div>
+    </section>
+    <section class="panel">
+      <div class="ph"><span>Einzelquellen mit S&amp;P 500</span><span class="eyebrow">Linie = Gier-Perzentil · grau = S&amp;P 500 (log)</span></div>
+      <div class="pb"><div class="se-grid" id="seSmall"></div></div>
+    </section>
+    <section class="panel">
+      <div class="ph"><span>Backtest · was kam danach beim S&amp;P 500?</span><span class="seg" id="seH"></span></div>
+      <div class="pb"><div class="note" id="seBtNote" style="max-width:none"></div><div class="st-tbl" id="seBt"></div>
+        <details><summary class="note">Einzelquellen im Backtest</summary><div class="st-tbl" id="seBtSrc" style="margin-top:8px"></div></details></div>
+    </section>
+    <section class="panel">
+      <div class="ph"><span>So entsteht der Wert · und was er nicht kann</span></div>
+      <div class="pb"><div class="note" id="seExplain" style="max-width:none"></div></div>
+    </section>
   </div>
 
   <div id="statView" class="view" hidden>
@@ -2470,6 +2537,215 @@ window.mdChartsView = async function (cfg) {
 };
 
 // Reiter "Rohstoffe": Gold und Silber (rohstoffe.json) mit derselben Grafik-Ansicht wie die Makrodaten
+window.renderSentiment = async function () {
+  const $ = s => document.querySelector(s);
+  const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const S = await (await fetch('sentiment.json', { cache: 'no-store' })).json();
+  const store = { get: (k, d) => { try { return localStorage.getItem('mlc_se1_' + k) || d; } catch (e) { return d; } }, set: (k, v) => { try { localStorage.setItem('mlc_se1_' + k, v); } catch (e) {} } };
+  const de = s => s ? `${s.slice(8, 10)}.${s.slice(5, 7)}.${s.slice(0, 4)}` : '–';
+  const f = (v, n = 1) => v == null || !isFinite(v) ? '–' : Number(v).toLocaleString('de-DE', { minimumFractionDigits: n, maximumFractionDigits: n });
+  const sg = (v, n = 1) => v == null ? '–' : (v > 0 ? '+' : '') + f(v, n);
+  const Z = S.zones;
+  const zoneOf = p => p <= 20 ? ['Extreme Angst', 'kauf'] : p <= Z.kauf_max ? ['Angst', 'kauf'] : p < Z.vorsicht_min ? ['Neutral', 'neutral'] : p < 80 ? ['Gier', 'vorsicht'] : ['Extreme Gier', 'vorsicht'];
+  const ZC = { kauf: '#34d399', neutral: '#8a929c', vorsicht: '#f2626b' };
+  const T = S.d.map(x => Date.parse(x)), N = T.length;
+  const n = S.now;
+  const cons = S.sources.filter(s => s.in_consensus && s.now);
+
+  // ---------- Kopf: Ring + Satz
+  const cnt = { kauf: 0, neutral: 0, vorsicht: 0 };
+  cons.forEach(s => { cnt[zoneOf(s.now.pct)[1]]++; });
+  const ring = () => {
+    const R = 74, r = 52, cx = 95, cy = 95, tot = cons.length || 1;
+    let a0 = -Math.PI / 2, segs = '';
+    for (const k of ['kauf', 'neutral', 'vorsicht']) {
+      if (!cnt[k]) continue;
+      const a1 = a0 + 2 * Math.PI * cnt[k] / tot - (cnt[k] === tot ? 1e-4 : 0), la = a1 - a0 > Math.PI ? 1 : 0;
+      const P = (rad, a) => `${cx + rad * Math.cos(a)},${cy + rad * Math.sin(a)}`;
+      segs += `<path d="M${P(R, a0)} A${R},${R} 0 ${la} 1 ${P(R, a1)} L${P(r, a1)} A${r},${r} 0 ${la} 0 ${P(r, a0)} Z" fill="${ZC[k]}" stroke="#0f1216" stroke-width="2"><title>${k === 'kauf' ? 'Angst' : k === 'vorsicht' ? 'Gier' : 'Neutral'}: ${cnt[k]}</title></path>`;
+      a0 = a1;
+    }
+    return `<svg viewBox="0 0 190 190" role="img" aria-label="Quellen nach Zone: ${cnt.kauf} Angst, ${cnt.neutral} neutral, ${cnt.vorsicht} Gier">${segs}
+      <text x="95" y="90" text-anchor="middle" fill="#e7eaee" style="font:700 30px var(--mono)">${f(n.score, 0)}</text>
+      <text x="95" y="112" text-anchor="middle" fill="#6c7682" style="font:600 10.5px var(--sans);letter-spacing:.08em">VON 100</text></svg>`;
+  };
+  $('#seRing').innerHTML = ring();
+  $('#seStand').textContent = `Stand ${de(n.d)} · Wochenschluss`;
+  $('#stamp').innerHTML = `${window.freshPill ? window.freshPill(S.generated) : ''}<span class="pill">Wochenschluss ${de(n.d)}</span>`;
+  $('#seHead').innerHTML = `<div><span class="se-big">${f(n.score, 0)}</span><span class="se-zone ${n.kind}">${esc(n.zone)}</span></div>
+    <div class="se-leg"><span><i style="background:${ZC.kauf}"></i>Angst: ${cnt.kauf}</span><span><i style="background:${ZC.neutral}"></i>Neutral: ${cnt.neutral}</span><span><i style="background:${ZC.vorsicht}"></i>Gier: ${cnt.vorsicht}</span><span>· Extremwerte: ${n.buy_n} × Angst (≤ ${Z.lo}), ${n.sell_n} × Gier (≥ ${Z.hi})</span></div>`;
+  $('#seHeadNote').innerHTML = `Gesamtwert = Mittel der Gier-Perzentile von <b>${n.avail_n} Quellen</b> (0 = Angst wie selten, 100 = Gier wie selten). Zonen: <b>≤ ${Z.kauf_max} Kaufzone</b> (Angst, Kontra-Lesart), ${Z.kauf_max}–${Z.vorsicht_min} neutral, <b>≥ ${Z.vorsicht_min} keine Kaufzone</b> (Gier). Die Grenzen sind vorab festgelegt und nicht nach dem Backtest gewählt.`;
+
+  // ---------- Backtest-Urteil (fuer den Hinweis)
+  const rows = S.backtest.rows, P = S.backtest.periods;
+  const get = (h, per, g) => rows.find(r => r.h === h && r.period === per && r.group.startsWith(g));
+  const verdict = h => ['IS', 'OOS'].map(per => {
+    const a = get(h, per, 'Alle Wochen'), k = get(h, per, 'Kaufzone'), v = get(h, per, 'Keine Kaufzone');
+    return { per, a, k, v, ok: k && a && v && k.mean > a.mean && v.mean < a.mean };
+  });
+  const v13 = verdict(13);
+  const okBoth = v13.every(x => x.ok);
+  let STALE = {};
+  try { const r = await fetch('status.json', { cache: 'no-store' }); if (r.ok) STALE = ((await r.json()).stale || {}).sentiment || {}; } catch (e) { STALE = {}; }
+  $('#seHinweis').innerHTML = (STALE.seit ? `<b>Alt vom ${esc(STALE.seit.slice(0, 10).split('-').reverse().join('.'))}:</b> Die heutige Berechnung ist fehlgeschlagen, gezeigt wird der letzte Stand; sie wird automatisch nachgeholt. ` : '') + `<b>${okBoth ? 'Schwaches Signal.' : 'Kein belastbares Signal.'}</b> ` +
+    v13.map(x => `${x.per === 'IS' ? 'Lernzeitraum' : 'Testzeitraum'} ${P[x.per][0].slice(0, 4)}–${P[x.per][1].slice(0, 4)}: nach Kaufzone ${sg(x.k?.mean)} % in 13 Wochen, nach „keine Kaufzone“ ${sg(x.v?.mean)} %, alle Wochen ${sg(x.a?.mean)} %`).join('; ') +
+    `. ${okBoth ? '' : 'Die Kontra-Lesart hat nur in einem der beiden Zeiträume funktioniert. '}${esc(S.hinweis)}` +
+    (S.missing.length ? ` <b>Heute nicht neu geladen:</b> ${esc(S.missing.join(', '))}.` : '');
+
+  // ---------- Balken je Quelle
+  const rawTxt = s => {
+    const r = s.raw_now; if (!r) return '–';
+    const u = s.id === 'aaii' ? ' Pkt.' : s.id === 'margin' ? ' %' : s.id === 'cftc' ? ' %' : s.id === 'vix' ? '' : '';
+    const alt = s.stand && (Date.now() - Date.parse(s.stand)) / 864e5 > s.max_alter;
+    return `${s.id === 'margin' || s.id === 'aaii' ? sg(r.v, 1) : f(r.v, 1)}${u}<small${alt ? ' style="color:var(--warn)"' : ''}>${alt ? 'Alt vom ' : 'Stand '}${de(s.stand || r.d)}</small>`;
+  };
+  $('#seBars').innerHTML = S.sources.map(s => {
+    const p = s.now ? s.now.pct : null, z = p == null ? null : zoneOf(p);
+    const lauf = s.laufend ? ` · laufender Monat ${f(s.laufend.v, 0)} (zählt ab Monatsende)` : '';
+    return `<div class="se-bar${p == null ? ' na' : ''}" data-src="${s.id}"><div class="lab"><i style="background:${s.color}"></i><span>${esc(s.label)}${s.in_consensus ? '' : ' <small>(zählt nicht mit)</small>'}<br><small>${p == null ? 'noch zu wenig Historie' : `${f(p, 0)} · ${z[0]}`}${esc(lauf)}</small></span></div>
+      <div class="trk" title="${esc(s.label)}: ${p == null ? '–' : f(p, 0)} von 100">${p == null ? '' : `<div class="fill${s.in_consensus ? '' : ' off'}" style="width:${Math.max(1.5, p)}%;background:${ZC[z[1]]}"></div>`}</div>
+      <div class="val">${rawTxt(s)}</div></div>`;
+  }).join('');
+
+  // ---------- Zeitraum
+  const PERS = [['3', '3 J'], ['5', '5 J'], ['10', '10 J'], ['20', '20 J'], ['max', 'Alle']];
+  let per = store.get('per', '10');
+  const range = () => {
+    if (per === 'max') return [0, N - 1];
+    const lim = T[N - 1] - (+per) * 365.25 * 864e5;
+    let i = 0; while (i < N - 1 && T[i] < lim) i++;
+    return [i, N - 1];
+  };
+  const CH = new Map();   // chart id -> Geometrie fuer den Tooltip
+  const yr = t => new Date(t).getUTCFullYear();
+  const xAxis = (x, i0, i1, y, W) => {
+    const y0 = yr(T[i0]), y1 = yr(T[i1]), step = Math.max(1, Math.ceil((y1 - y0) / (W > 700 ? 10 : 5)));
+    let s = '';
+    for (let Y = Math.ceil(y0 / step) * step; Y <= y1; Y += step) {
+      const t = Date.UTC(Y, 0, 1); if (t < T[i0]) continue;
+      const xx = x(t); s += `<line x1="${xx}" x2="${xx}" y1="10" y2="${y}" stroke="#1e242b"/><text x="${xx}" y="${y + 14}" text-anchor="middle" fill="#6c7682" style="font:500 10.5px var(--mono)">${Y}</text>`;
+    }
+    return s;
+  };
+  const path = (idx, xf, yf, vals) => {
+    let d = '', pen = false;
+    for (const i of idx) { const v = vals[i]; if (v == null) { pen = false; continue; } d += `${pen ? 'L' : 'M'}${xf(T[i]).toFixed(1)},${yf(v).toFixed(1)}`; pen = true; }
+    return d;
+  };
+  const logRange = (vals, i0, i1) => { let lo = Infinity, hi = -Infinity; for (let i = i0; i <= i1; i++) { const v = vals[i]; if (v != null && v > 0) { lo = Math.min(lo, v); hi = Math.max(hi, v); } } return [Math.log(lo), Math.log(hi)]; };
+
+  const mainChart = () => {
+    const [i0, i1] = range(), W = 1000, L = 52, R = 14, H1 = 250, top = 10, gap = 26, H2 = 120, H = top + H1 + gap + H2 + 22;
+    const x = t => L + (t - T[i0]) / (T[i1] - T[i0] || 1) * (W - L - R);
+    const [lo, hi] = logRange(S.spx, i0, i1), ys = v => top + H1 - (Math.log(v) - lo) / (hi - lo || 1) * H1;
+    const y2 = v => top + H1 + gap + H2 - v / 100 * H2, b2 = top + H1 + gap;
+    const idx = []; for (let i = i0; i <= i1; i++) idx.push(i);
+    let segs = '';   // S&P in Zonenfarbe
+    for (let i = i0 + 1; i <= i1; i++) {
+      const a = S.spx[i - 1], b = S.spx[i]; if (a == null || b == null) continue;
+      const sc = S.score[i], k = sc == null ? 'neutral' : zoneOf(sc)[1];
+      segs += `<line x1="${x(T[i - 1]).toFixed(1)}" y1="${ys(a).toFixed(1)}" x2="${x(T[i]).toFixed(1)}" y2="${ys(b).toFixed(1)}" stroke="${sc == null ? '#3a414b' : ZC[k]}" stroke-width="1.6"/>`;
+    }
+    const ticks = []; { const e0 = Math.exp(lo), e1 = Math.exp(hi), m = Math.pow(10, Math.floor(Math.log10(e0))); for (const b of [1, 2, 5]) for (let p = m; p <= e1 * 10; p *= 10) { const v = b * p; if (v >= e0 && v <= e1) ticks.push(v); } }
+    const yt = ticks.map(v => `<line x1="${L}" x2="${W - R}" y1="${ys(v)}" y2="${ys(v)}" stroke="#1e242b"/><text x="${L - 6}" y="${ys(v) + 3.5}" text-anchor="end" fill="#6c7682" style="font:500 10.5px var(--mono)">${f(v, 0)}</text>`).join('');
+    const bands = `<rect x="${L}" y="${y2(Z.kauf_max)}" width="${W - L - R}" height="${y2(0) - y2(Z.kauf_max)}" fill="rgba(52,211,153,.10)"/><rect x="${L}" y="${y2(100)}" width="${W - L - R}" height="${y2(Z.vorsicht_min) - y2(100)}" fill="rgba(242,98,107,.10)"/>`
+      + [0, Z.kauf_max, 50, Z.vorsicht_min, 100].map(v => `<text x="${L - 6}" y="${y2(v) + 3.5}" text-anchor="end" fill="#6c7682" style="font:500 10.5px var(--mono)">${v}</text>`).join('');
+    CH.set('seMain', { i0, i1, L, R, W, x, lines: i => [['S&P 500', f(S.spx[i], 0)], ['Gesamtwert', S.score[i] == null ? '–' : `${f(S.score[i], 0)} · ${zoneOf(S.score[i])[0]}`], ['Angst- / Gier-Extrem', `${S.buy_n[i]} / ${S.sell_n[i]} von ${S.avail_n[i]}`]] });
+    $('#seMain').innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="S&amp;P 500, eingefärbt nach Stimmungszone, und Gesamtwert">
+      ${xAxis(x, i0, i1, H - 22, W)}${yt}${segs}
+      <text x="${L + 4}" y="${top + 12}" fill="#a3acb7" style="font:600 11px var(--sans)">S&amp;P 500 (log), eingefärbt nach Zone des Gesamtwerts</text>
+      ${bands}<path d="${path(idx, x, y2, S.score)}" fill="none" stroke="#8b8ff8" stroke-width="1.5"/>
+      <text x="${L + 4}" y="${b2 + 12}" fill="#a3acb7" style="font:600 11px var(--sans)">Gesamtwert 0–100</text>
+      <line class="se-x" x1="-10" x2="-10" y1="${top}" y2="${H - 22}" stroke="#6c7682" stroke-dasharray="3 3"/></svg><div class="tip" hidden></div>`;
+    $('#seMainLeg').innerHTML = `<span><i style="background:${ZC.kauf}"></i>Kaufzone (≤ ${Z.kauf_max})</span><span><i style="background:${ZC.neutral}"></i>Neutral</span><span><i style="background:${ZC.vorsicht}"></i>Keine Kaufzone (≥ ${Z.vorsicht_min})</span><span><i style="background:#3a414b"></i>noch kein Gesamtwert</span><span><i style="background:#8b8ff8"></i>Gesamtwert</span>`;
+  };
+
+  const smallCharts = () => {
+    const [i0, i1] = range(), W = 520, L = 30, R = 8, top = 8, H1 = 150, H = top + H1 + 22;
+    const x = t => L + (t - T[i0]) / (T[i1] - T[i0] || 1) * (W - L - R);
+    const [lo, hi] = logRange(S.spx, i0, i1), ys = v => top + H1 - (Math.log(v) - lo) / (hi - lo || 1) * H1;
+    const y = v => top + H1 - v / 100 * H1;
+    const idx = []; for (let i = i0; i <= i1; i++) idx.push(i);
+    $('#seSmall').innerHTML = S.sources.map(s => {
+      const id = 'seS_' + s.id;
+      CH.set(id, { i0, i1, L, R, W, x, lines: i => [[s.label, s.pct[i] == null ? '–' : `${f(s.pct[i], 0)} · ${zoneOf(s.pct[i])[0]}`], ['Rohwert', f(s.raw[i], 1)], ['S&P 500', f(S.spx[i], 0)]] });
+      const p = s.now ? s.now.pct : null;
+      return `<div class="se-card"><h4><span><i style="display:inline-block;width:10px;height:10px;border-radius:3px;background:${s.color};margin-right:6px"></i>${esc(s.label)}</span><small>${p == null ? '–' : `${f(p, 0)} · ${zoneOf(p)[0]}`}</small></h4>
+        <div class="chartbox" id="${id}"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(s.label)}: Gier-Perzentil und S&amp;P 500">
+        <rect x="${L}" y="${y(Z.lo)}" width="${W - L - R}" height="${y(0) - y(Z.lo)}" fill="rgba(52,211,153,.16)"/><rect x="${L}" y="${y(100)}" width="${W - L - R}" height="${y(Z.hi) - y(100)}" fill="rgba(242,98,107,.16)"/>
+        <line x1="${L}" x2="${W - R}" y1="${y(50)}" y2="${y(50)}" stroke="#2a313a" stroke-dasharray="4 4"/>
+        ${[0, Z.lo, 50, Z.hi, 100].map(v => `<text x="${L - 4}" y="${y(v) + 3.5}" text-anchor="end" fill="#6c7682" style="font:500 9.5px var(--mono)">${v}</text>`).join('')}
+        ${xAxis(x, i0, i1, H - 22, W)}
+        <path d="${path(idx, x, ys, S.spx)}" fill="none" stroke="#4a525d" stroke-width="1.2"/>
+        <path d="${path(idx, x, y, s.pct)}" fill="none" stroke="${s.color}" stroke-width="1.5"/>
+        <line class="se-x" x1="-10" x2="-10" y1="${top}" y2="${H - 22}" stroke="#6c7682" stroke-dasharray="3 3"/></svg><div class="tip" hidden></div></div>
+        <div class="note" style="max-width:none">${esc(s.explain)} <b>Quelle:</b> ${esc(s.source)}.</div></div>`;
+    }).join('');
+  };
+
+  const draw = () => { CH.clear(); mainChart(); smallCharts(); };
+  $('#sePer').innerHTML = PERS.map(([k, l]) => `<button type="button" data-v="${k}" aria-pressed="${k === per}">${l}</button>`).join('');
+  $('#sePer').querySelectorAll('button').forEach(b => b.addEventListener('click', () => {
+    per = b.dataset.v; store.set('per', per);
+    $('#sePer').querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x === b)); draw();
+  }));
+  draw();
+
+  // ---------- Fadenkreuz + Tooltip (Maus und Finger)
+  const hover = ev => {
+    const box = ev.target.closest && ev.target.closest('#seView .chartbox'); if (!box) return;
+    const c = CH.get(box.id), svg = box.querySelector('svg'); if (!c || !svg) return;
+    const rc = svg.getBoundingClientRect(), sx = (ev.clientX - rc.left) / rc.width * c.W;
+    const t = T[c.i0] + (sx - c.L) / (c.W - c.L - c.R) * (T[c.i1] - T[c.i0]);
+    let i = c.i0; while (i < c.i1 && T[i + 1] <= t) i++;
+    if (i < c.i1 && Math.abs(T[i + 1] - t) < Math.abs(T[i] - t)) i++;
+    const ln = svg.querySelector('.se-x'), xx = c.x(T[i]); ln.setAttribute('x1', xx); ln.setAttribute('x2', xx);
+    const tip = box.querySelector('.tip');
+    tip.innerHTML = `<div class="t">${de(S.d[i])}</div>` + c.lines(i).map(([a, b]) => `<div class="r"><span>${esc(a)}</span><b>${esc(b)}</b></div>`).join('');
+    tip.hidden = false;
+    const bx = box.getBoundingClientRect(), px = xx / c.W * rc.width + (rc.left - bx.left);
+    tip.style.left = Math.max(0, Math.min(bx.width - tip.offsetWidth, px + (px > bx.width / 2 ? -tip.offsetWidth - 12 : 12))) + 'px';
+    tip.style.top = '8px';
+  };
+  const hide = box => { const tip = box.querySelector('.tip'), ln = box.querySelector('.se-x'); if (tip) tip.hidden = true; if (ln) { ln.setAttribute('x1', -10); ln.setAttribute('x2', -10); } };
+  $('#seView').addEventListener('pointermove', hover);
+  $('#seView').addEventListener('pointerdown', hover);
+  $('#seView').addEventListener('pointerout', ev => { if (ev.pointerType === 'touch') return; const box = ev.target.closest && ev.target.closest('#seView .chartbox'); if (box && !(ev.relatedTarget && box.contains(ev.relatedTarget))) hide(box); });
+  document.addEventListener('pointerdown', ev => { const own = ev.target.closest && ev.target.closest('#seView .chartbox'); document.querySelectorAll('#seView .chartbox').forEach(b => { if (b !== own) hide(b); }); });
+
+  // ---------- Backtest-Tabellen
+  let H = +store.get('h', '13');
+  const cell = v => `<td class="${v == null ? '' : v > 0 ? 'pos' : v < 0 ? 'neg' : ''}">${v == null ? '–' : sg(v, 1) + ' %'}</td>`;
+  const head = `<thead><tr><th>Gruppe</th><th>Lern Ø</th><th>Lern Treffer</th><th>Lern Wochen</th><th>Lern Phasen</th><th>Test Ø</th><th>Test Treffer</th><th>Test Wochen</th><th>Test Phasen</th></tr></thead>`;
+  const tr = (g, label) => {
+    const a = rows.find(r => r.h === H && r.period === 'IS' && r.group === g), b = rows.find(r => r.h === H && r.period === 'OOS' && r.group === g);
+    const part = r => !r || !r.n ? '<td>–</td><td>–</td><td>0</td><td>–</td>' : `${cell(r.mean)}<td>${f(r.hit, 0)} %</td><td>${r.n}</td><td>${r.episoden ?? '–'}</td>`;
+    return `<tr><td>${esc(label || g)}</td>${part(a)}${part(b)}</tr>`;
+  };
+  const drawBt = () => {
+    const groups = [...new Set(rows.filter(r => r.h === H && !r.group.includes(':') && !r.group.startsWith('Spearman')).map(r => r.group))];
+    const rho = per => rows.find(r => r.h === H && r.period === per && r.group.startsWith('Spearman'));
+    $('#seBt').innerHTML = `<table>${head}<tbody>${groups.map(g => tr(g)).join('')}<tr><td>Rangkorrelation Gesamtwert ↔ Rendite</td><td colspan="4">${f(rho('IS')?.rho, 2)}</td><td colspan="4">${f(rho('OOS')?.rho, 2)}</td></tr></tbody></table>`;
+    const sg2 = [...new Set(rows.filter(r => r.h === H && r.group.includes(':')).map(r => r.group))];
+    const lab = g => { const [id, rest] = g.split(': '); const s = S.sources.find(x => x.id === id); return `${s ? s.label : id}: ${rest}`; };
+    $('#seBtSrc').innerHTML = `<table>${head}<tbody>${sg2.map(g => tr(g, lab(g))).join('')}</tbody></table>`;
+    const a = get(H, 'IS', 'Alle Wochen'), b = get(H, 'OOS', 'Alle Wochen');
+    $('#seBtNote').innerHTML = `S&amp;P-500-Kursrendite (ohne Dividenden) in den <b>${H} Wochen</b> nach jedem Freitag, getrennt nach der Zone des Gesamtwerts an diesem Freitag. <b>Lernzeitraum</b> ${de(P.IS[0])}–${de(P.IS[1])}, <b>Testzeitraum</b> ${de(P.OOS[0])}–${de(P.OOS[1])}. Treffer = Anteil der Wochen mit positiver Rendite; Phasen = zusammenhängende Abschnitte. Die Renditen überlappen sich (jede Woche zählt, der Zeitraum ist länger als eine Woche); unabhängige Beobachtungen gibt es nur etwa ${a?.n_unabh ?? '–'} bzw. ${b?.n_unabh ?? '–'}. Kosten fallen nicht an, weil nichts gehandelt wird; das ist eine Einordnung, keine Handelsstrategie.`;
+  };
+  $('#seH').innerHTML = [4, 13, 26].map(h => `<button type="button" data-v="${h}" aria-pressed="${h === H}">${h} Wochen</button>`).join('');
+  $('#seH').querySelectorAll('button').forEach(b => b.addEventListener('click', () => {
+    H = +b.dataset.v; store.set('h', H); $('#seH').querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x === b)); drawBt();
+  }));
+  drawBt();
+
+  // ---------- Erklaerung
+  $('#seExplain').innerHTML = `<p><b>Gier-Skala.</b> Jede Quelle wird jeden Freitag mit ihren eigenen Werten der letzten 5 Jahre verglichen (Perzentil, nur Vergangenheit; mindestens 2 Jahre Historie). 50 = so wie meistens, 0 = so viel Angst wie selten, 100 = so viel Gier wie selten. Beim VIX ist die Richtung umgedreht (hoher VIX = Angst). Eine Quelle zählt erst ab dem Tag, an dem ihr Wert veröffentlicht war (Margin Debt 20 Tage nach Monatsende, CFTC ab dem Freitag der Folgewoche, Stocktwits nach Monatsende, Google Trends ab dem Montag nach der Woche).</p>
+    <p><b>Gesamtwert.</b> Einfaches Mittel der Quellen, die an dem Tag einen Wert haben (mindestens 3). Google Trends zählt nicht mit (erst seit 2022, zu wenig Historie). „Angst-Extrem“ / „Gier-Extrem“ zählt, wie viele Quellen unter ${Z.lo} bzw. über ${Z.hi} liegen.</p>
+    <p><b>Kontra-Lesart.</b> Viel Angst gilt als Kaufgelegenheit, viel Gier als Grund zur Vorsicht. Das ist eine verbreitete Annahme, kein Naturgesetz: Im Lernzeitraum mit der Finanzkrise 2008 ist die Angst oft noch größer geworden, bevor der Markt drehte.</p>
+    <p><b>Nicht dabei.</b> CNN Fear &amp; Greed: CNN sperrt automatische Abrufe. BofA Fund Manager Survey: keine frei abrufbare Datenreihe; die vorhandenen, von Bildern abgelesenen Werte weichen von veröffentlichten Werten ab.</p>
+    <p><b>Quellen.</b> ${S.sources.map(s => `${esc(s.label)}: ${esc(s.source)}`).join(' · ')}.</p>`;
+};
+
 window.renderRohstoffe = async function () {
   const $ = s => document.querySelector(s);
   const V = await window.mdChartsView({ file: 'rohstoffe.json', view: '#rsView', box: '#rsCharts', prefix: 'rs', store: 'mlc_rs1_', pers: ['max', '20', '10', '5', '2', '1'] });
@@ -2505,12 +2781,12 @@ window.renderRohstoffe = async function () {
   let D;
   let MODE = 'alfred';  // Standard: strengere Echtzeit-Variante
   try { MODE = localStorage.getItem('mlc_mode') || 'alfred'; } catch (e) {}
-  if (['#alfred', '#fred', '#faktoren', '#termine', '#statistik', '#makrodaten', '#rohstoffe', '#firmen'].includes(location.hash)) MODE = location.hash.slice(1);
+  if (['#alfred', '#fred', '#faktoren', '#termine', '#statistik', '#makrodaten', '#rohstoffe', '#firmen', '#sentiment'].includes(location.hash)) MODE = location.hash.slice(1);
   document.querySelectorAll('#modeSeg button').forEach(b => {
     b.setAttribute('aria-pressed', b.dataset.m === MODE);
     b.addEventListener('click', () => { if (b.dataset.m === MODE) return; try { localStorage.setItem('mlc_mode', b.dataset.m); } catch (e) {} location.hash = b.dataset.m; location.reload(); });
   });
-  if (['alfred', 'fred', 'faktoren', 'termine', 'makrodaten', 'rohstoffe'].includes(MODE)) window.staleHint();
+  if (['alfred', 'fred', 'faktoren', 'termine', 'makrodaten', 'rohstoffe', 'sentiment'].includes(MODE)) window.staleHint();
   if (MODE === 'termine') {
     $('#macroView').hidden = true; $('#termView').hidden = false;
     document.querySelector('.brand .sub').textContent = 'US-Datentermine · Zinsentscheide der 8 Notenbanken';
@@ -2523,6 +2799,13 @@ window.renderRohstoffe = async function () {
     document.querySelector('.brand .sub').textContent = 'Unternehmensbewertung · S&P 500 · SEC-Jahresberichte';
     try { await window.renderFirmen(); }
     catch (e) { $('#fiView').innerHTML = '<div class="panel err">Die Unternehmensdaten (firmen_index.json) konnten nicht geladen werden. Bitte die Seite neu laden.</div>'; console.error(e); }
+    return;
+  }
+  if (MODE === 'sentiment') {
+    $('#macroView').hidden = true; $('#seView').hidden = false;
+    document.querySelector('.brand .sub').textContent = 'Sentiment Overall · 6 Quellen · Zonen · Backtest';
+    try { await window.renderSentiment(); }
+    catch (e) { $('#seView').innerHTML = '<div class="panel err">Die Stimmungsdaten (sentiment.json) konnten nicht geladen werden. Bitte die Seite neu laden.</div>'; console.error(e); }
     return;
   }
   if (MODE === 'makrodaten') {

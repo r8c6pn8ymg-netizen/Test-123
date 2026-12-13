@@ -188,3 +188,20 @@ Nur Einordnung, kein Signal. Grafiken mit „höher als X % aller Werte seit …
 - Short Interest der S&P-500-Aktien: Median je FINRA-Stichtag aus `output/firmen` (ab 12/2017, mindestens 300 Firmen).
 - CFTC Traders in Financial Futures (E-Mini S&P 500, E-Mini Nasdaq-100): Long-Short-Verhältnis und Netto-Position der Hedgefonds (Leveraged Funds), Netto-Position der Vermögensverwalter.
 Läuft in `pipeline.py` nach „Unternehmen“ als weicher Teil (Schlüssel `stimmung`).
+
+## Reiter Sentiment Overall (`sentiment.py` → `output/sentiment.json`)
+
+Wöchentlicher Gesamtwert 0–100 (Freitag) aus 6 Quellen, jede als gleitendes Perzentil ihrer letzten 5 Jahre (nur
+Vergangenheit, mindestens 2 Jahre): Kurs-Momentum S&P 500 (`output/stats/GSPC.json`), AAII Bullen − Bären (4 Wochen),
+VIX (FRED `VIXCLS`, umgedreht), Margin Debt zum Vorjahr (FINRA, ab 20 Tage nach Monatsende), Netto-Position der
+Vermögensverwalter im E-Mini S&P 500 (CFTC TFF, ab Freitag der Folgewoche), Stocktwits SPY (Monatswert ab Monatsende).
+Google Trends (SerpApi, nur mit `SERPAPI_KEY`) wird nur angezeigt. Richtung (Kontra) und Zonen (≤ 35 Kaufzone,
+≥ 65 keine Kaufzone, Einzelquelle ≤ 10 / ≥ 90) sind vorab festgelegt; Backtest Lernzeitraum 2006–2016,
+Testzeitraum ab 2017, Horizonte 4/13/26 Wochen.
+
+Daten ohne freie Schnittstelle: Startbestand in `daten_sentiment/` (aaii.csv, stocktwits_spy.csv, google_trends.csv),
+laufende Ergänzungen der täglichen Automatik in `output/sentiment_daten/` (gleiches Format, wird veröffentlicht und
+zurückgelesen; bei gleichem Datum gilt der laufende Bestand). Nicht enthalten: CNN Fear & Greed (sperrt automatische
+Abrufe), BofA Fund Manager Survey (keine frei abrufbare Reihe). Läuft in `pipeline.py` nach „Marktstimmung“ als
+weicher Teil (Schlüssel `sentiment`); nach `returns_stats.py` noch einmal `python3 sentiment.py --cache`, damit der
+neueste Wochenschluss drin ist. Tests: `tests/test_sentiment.py`.

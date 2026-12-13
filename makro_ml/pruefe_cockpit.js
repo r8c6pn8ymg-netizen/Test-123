@@ -10,7 +10,7 @@ const ROOT = __dirname + path.sep;
   let bad = 0;
   const ANDERE_DA = fs.existsSync(ROOT + 'output/data_andere.json');   // Reiter "Andere Modelle" (Familie 2)
   for (const tab0 of ['alfred', 'fred', 'alfred-top50', 'fred-top50', 'alfred-alle', 'fred-alle',
-    ...(ANDERE_DA ? ['alfred-andere', 'fred-andere'] : []), 'faktoren', 'termine', 'statistik', 'makrodaten', 'rohstoffe', 'firmen']) {
+    ...(ANDERE_DA ? ['alfred-andere', 'fred-andere'] : []), 'faktoren', 'termine', 'statistik', 'makrodaten', 'rohstoffe', 'firmen', 'sentiment']) {
     // FX: ohne Zusatz = offizielle Auswahl (Standard beim Laden), -top50 = Top 50 je Waehrung (fruehere Regel), -alle = alle Kandidaten
     const tab = tab0.split('-')[0], VIEW = tab0.split('-')[1] || 'offiziell', ALLE = VIEW !== 'offiziell', FX = tab === 'alfred' || tab === 'fred';
     for (const [name, vp] of [['Desktop', { width: 1300, height: 900 }], ['Handy', { width: 390, height: 900 }]]) {
@@ -187,6 +187,22 @@ const ROOT = __dirname + path.sep;
             }
           }
         }
+      }
+      if (tab === 'sentiment') {
+        // Sentiment Overall: Ring, je Quelle ein Balken, Gesamtchart, Einzelcharts, Backtest-Tabelle; Werte wie in der Datei
+        const S = JSON.parse(fs.readFileSync(ROOT + 'output/sentiment.json', 'utf8'));
+        const sc = await p.evaluate(() => ({ ring: document.querySelectorAll('#seRing path').length, bars: document.querySelectorAll('#seBars .se-bar').length,
+          small: document.querySelectorAll('#seSmall .se-card svg').length, main: !!document.querySelector('#seMain svg'),
+          bt: document.querySelectorAll('#seBt tbody tr').length, big: (document.querySelector('#seHead .se-big') || {}).textContent }));
+        if (!sc.ring) errs.push('Sentiment: Ring-Diagramm fehlt');
+        if (sc.bars !== S.sources.length || sc.small !== S.sources.length) errs.push(`Sentiment: ${sc.bars} Balken / ${sc.small} Einzelcharts für ${S.sources.length} Quellen`);
+        if (!sc.main) errs.push('Sentiment: Gesamtchart fehlt');
+        if (sc.bt < 6) errs.push(`Sentiment: Backtest-Tabelle mit nur ${sc.bt} Zeilen`);
+        if (sc.big !== String(Math.round(S.now.score))) errs.push(`Sentiment: Kopfwert ${sc.big} statt ${Math.round(S.now.score)}`);
+        if (S.sources.filter(s => s.in_consensus).length < 4) errs.push('Sentiment: weniger als 4 Quellen im Gesamtwert');
+        await p.click('#sePer button[data-v="max"]'); await p.waitForTimeout(200);
+        await p.click('#seH button[data-v="26"]'); await p.waitForTimeout(200);
+        if (!(await p.evaluate(() => /26 Wochen/.test(document.querySelector('#seBtNote').textContent)))) errs.push('Sentiment: Horizont-Wahl wirkt nicht');
       }
       const ok = !errs.length && w <= vp.width;
       if (!ok) bad++;
