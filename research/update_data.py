@@ -115,6 +115,40 @@ def build_dashboard():
     print("Dashboard-Daten:", len(out), "Wochen bis", out.week.iloc[-1], "Score", out.score.iloc[-1])
 
 
+GTRENDS_TERMS = {"stock_market_crash": -1, "recession": -1, "buy_stocks": 1}   # -1 = Angst-Begriff, invertiert
+# Backtest (nur 2022-12 bis 2026, IS 2022-12–2023 / OOS 2024–2026): Richtung in beiden Teilen kontra (Spearman -0,30),
+# aber nur ~5-7 Kaufwochen je Teil und kaum unabhängige Episoden -> nicht belastbar. Deshalb nur Anzeige, nicht im Konsens.
+GTRENDS_IN_CONSENSUS = False
+
+
+def rolling_pct(s, n=260, min_periods=52):
+    """Perzentil des aktuellen Werts unter den vorherigen n Werten (nur Vergangenheit)."""
+    s = s.dropna()
+    return s.rolling(n, min_periods=min_periods).apply(lambda a: (a[:-1] <= a[-1]).mean() * 100, raw=True)
+
+
+def load_gtrends(path=None):
+    """Google-Trends-Wochenwerte (SerpApi, USA) -> Gier-Index 0-100 je Montag, ohne Look-ahead.
+
+    Google skaliert jede Reihe auf ihr Maximum im Abruffenster (Zukunftswissen). Rangbasierte Perzentile
+    sind gegen diese Skalierung unempfindlich. Die Google-Woche (So-Sa) gilt erst ab dem folgenden Sonntag
+    als bekannt (Signal ab dem Montag danach, Einstieg zum Freitagsschluss dieser Woche); unvollständige Wochen werden verworfen.
+    """
+    path = path or os.path.join(DATA, "google_trends.csv")
+    if not os.path.exists(path):
+        return pd.Series(dtype=float, name="gtrends")
+    g = pd.read_csv(path, parse_dates=["date"])
+    if "partial" in g:
+        g = g[g.partial == 0]
+    g = g.set_index(g.date + pd.Timedelta(days=8))   # So-Sa-Woche -> erst ab Montag danach nutzbar
+    parts = []
+    for term, sign in GTRENDS_TERMS.items():
+        p = rolling_pct(g[term].astype(float), min_periods=26)
+        parts.append(p if sign > 0 else 100 - p)
+    comp = pd.concat(parts, axis=1).mean(axis=1, skipna=False)
+    return weekly_start(comp).rename("gtrends")
+
+
 def build_overall():
     """Seite 'Sentiment Overall': alle Quellen auf 0-100, Zonen 30/70, Konsens = Anzahl Quellen in Angst/Gier."""
     w = pd.read_csv(os.path.join(DASH, "sentiment_weekly.csv"), parse_dates=["week"]).set_index("week")
@@ -129,13 +163,15 @@ def build_overall():
     o["bofa"] = w.bofa * 10
     o["stocktwits"] = st.reindex(o.index.union(st.index)).ffill().reindex(o.index)
     o.loc[o.index < "2022-01-03", "stocktwits"] = np.nan
+    gt = load_gtrends()
+    o["gtrends"] = gt.reindex(o.index)
     src = ["momentum", "aaii", "cnn", "bofa", "stocktwits"]
+    shown = src + ["gtrends"]
+    if GTRENDS_IN_CONSENSUS:
+        src = shown
     # Historisches Perzentil je Quelle: Lage im Vergleich zu den letzten ~5 Jahren (nur Vergangenheit)
-    def pct(s, n=260):
-        s = s.dropna()
-        return s.rolling(n, min_periods=52).apply(lambda a: (a[:-1] <= a[-1]).mean() * 100, raw=True)
-    for k in src:
-        o[k + "_pct"] = pct(o[k]).reindex(o.index)
+    for k in shown:
+        o[k + "_pct"] = rolling_pct(o[k], min_periods=26 if k == "gtrends" else 52).reindex(o.index)
         q = o[k + "_pct"]
         if k == "bofa":   # BofA wirkt im Backtest als Trend-Indikator: hoch = kaufen
             sig = np.select([q >= 90, q <= 10], [1, -1], 0)
@@ -166,6 +202,18 @@ def build_overall():
             if not len(e):
                 continue
             rows.append({"Zeitraum": per, "Signal": z, "Wochen": len(e),
+                         "Ø 4 Wo. %": round(e.f4.mean(), 1), "Ø 13 Wo. %": round(e.f13.mean(), 1),
+                         "Ø 26 Wo. %": round(e.f26.mean(), 1), "Treffer 13 Wo. %": round((e.f13 > 0).mean() * 100)})
+    # Google Trends allein (eigene Zeiträume, da Daten erst ab Ende 2022 Signale liefern)
+    lab = {1: "Kaufen", 0: "Neutral", -1: "Verkaufen"}
+    for per, (a1, a2) in {"Google Trends IS 2022–2023": ("2022", "2023"),
+                          "Google Trends OOS 2024–2026": ("2024", "2027")}.items():
+        d = b.loc[a1:a2].dropna(subset=["f13", "gtrends_sig"])
+        for sgn in (1, 0, -1, None):
+            e = d if sgn is None else d[d.gtrends_sig == sgn]
+            if not len(e):
+                continue
+            rows.append({"Zeitraum": per, "Signal": "Alle Wochen" if sgn is None else lab[sgn], "Wochen": len(e),
                          "Ø 4 Wo. %": round(e.f4.mean(), 1), "Ø 13 Wo. %": round(e.f13.mean(), 1),
                          "Ø 26 Wo. %": round(e.f26.mean(), 1), "Treffer 13 Wo. %": round((e.f13 > 0).mean() * 100)})
     pd.DataFrame(rows).to_csv(os.path.join(DASH, "overall_backtest.csv"), index=False)

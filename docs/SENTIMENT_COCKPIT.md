@@ -70,9 +70,11 @@ Netzwerk-Freigaben der Umgebung: www.aaii.com, production.dataviz.cnn.io, editio
 - Zonen: Angst ≤ 30 = Kaufbereich, Gier ≥ 70 = Vorsicht. Konsens: Kaufbereich bei ≥ 2 Quellen in Angst, Vorsicht bei ≥ 2 in Gier (Kontra-Lesart; „gute Stimmung = kaufen“ hat im Backtest beim S&P 500 versagt).
 - Aufbau: Konsens-Chart (S&P eingefärbt) + Ring-Diagramm, Balkendiagramm je Quelle, 5 Einzelcharts mit S&P, Backtest-Tabelle.
 
-## Offen: Google Trends über SerpApi
+## Google Trends über SerpApi (nur Anzeige)
 
-- Direkter Abruf von trends.google.com wird von Google gesperrt (429).
-- Plan: SerpApi (engine=google_trends, data_type=TIMESERIES, geo=US, date="today 5-y"), Schlüssel aus Umgebungsvariable `SERPAPI_KEY` (als Query-Parameter `api_key`), Host `serpapi.com` freischalten.
-- Begriffe: „stock market crash“, „recession“ (Angst), „buy stocks“ (Gier). Wochenwerte speichern in `research/data/google_trends.csv`, als Quelle in `build_overall()` aufnehmen (Angst-Begriffe invertiert), vorher backtesten.
-- Free-Tarif: 100 Abfragen/Monat → höchstens ein Abruf pro Begriff und Woche.
+- Abruf: SerpApi `engine=google_trends`, `data_type=TIMESERIES`, `geo=US`, `date="today 5-y"`, Schlüssel aus `SERPAPI_KEY` als Query-Parameter `api_key` (nie in Dateien oder Commits). Je Begriff ein Abruf, also 3 Abfragen pro Aktualisierung. Direkter Abruf bei trends.google.com wird gesperrt (429).
+- Begriffe: „stock market crash“, „recession“ (Angst, invertiert), „buy stocks“ (Gier). Wochenwerte in `research/data/google_trends.csv` (Spalte `partial` = unvollständige laufende Woche, wird verworfen).
+- Aufbereitung (`load_gtrends()` in `research/update_data.py`): je Begriff gleitendes Perzentil nur aus der Vergangenheit (mind. 26 Wochen; rangbasiert, daher unempfindlich gegen Googles Skalierung auf das Fenster-Maximum), Angst-Begriffe 100 − Perzentil, Mittel = Gier-Index 0–100. Die Google-Woche So–Sa gilt erst ab dem Montag danach (+8 Tage), Einstieg zum Freitagsschluss dieser Woche.
+- In `build_overall()` als Spalten `gtrends`, `gtrends_pct`, `gtrends_sig`; Signal wie die anderen Kontra-Quellen (Perzentil ≤ 10 Kaufen, ≥ 90 Verkaufen).
+- Backtest (`overall_backtest.csv`, Zeilen „Google Trends IS 2022–2023“ / „OOS 2024–2026“): Verkaufen in beiden Zeiträumen unter dem Schnitt (13 Wo.: −0,9 % vs. 5,7 %; 1,8 % vs. 3,9 %), Kaufen darüber, aber nur 7 bzw. 5 Kaufwochen; Spearman(Perzentil, 13-Wochen-Rendite) −0,31 / −0,25 bei stark überlappenden Renditen. Im Gesamtsignal 2023–2026 kein klarer Zusatznutzen. → `GTRENDS_IN_CONSENSUS = False`: nur Anzeige im Cockpit (Panel „Google Trends (USA) · nur Anzeige“ mit Hinweis).
+- Free-Tarif SerpApi (Stand 13.12.2026: 250 Abfragen/Monat laut account.json). Neu bewerten, wenn mehr Historie vorliegt.
