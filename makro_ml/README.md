@@ -236,4 +236,7 @@ MS-AR (Markov-Switching-AR(1) mit Regime-Varianz, gemittelt mit ATR Flux). Konse
 Kein Blick in die Zukunft: Perzentile über 365 Tage, Trends erst nach Ablauf der Woche bzw. des Monats, unfertige
 Tageskerze verworfen, Backtest ab dem Folgetag mit 0,1 % je Wechsel (Tests `tests/test_krypto.py`). Fällt eine Quelle
 aus, bleibt ihr letzter Stand (`stale`, auf der Seite „Alt vom …“). Zwischenspeicher `cache/krypto/`, Laufzeit ca. 2 Min.
+Unten im Reiter nur zur Anzeige (nicht im Konsens): Google-Suche „bitcoin“ (Wochenwerte), CFTC-Positionierung in den
+CME-Bitcoin-Futures (Hedgefonds und Vermögensverwalter netto, Code 133741), MVRV und aktive Adressen (Coin Metrics
+Community-API). ETF-Zuflüsse fehlen: Farside sperrt automatische Abrufe (Cloudflare), eine freie Quelle mit Historie gibt es nicht.
 Befund 14.12.2026: 2016–2021 signifikant (p = 0,004, aber nicht echt außerhalb der Stichprobe), ab 2022 nicht (p = 0,20).

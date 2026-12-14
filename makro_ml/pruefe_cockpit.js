@@ -225,6 +225,8 @@ const ROOT = __dirname + path.sep;
           h: (document.querySelector('.kr-h') || {}).textContent || '' }));
         const nb = K.n[K.n.length - 1];
         if (!kc.kons) errs.push('Krypto: Konsens-Chart fehlt');
+        const nz = await p.evaluate(() => document.querySelectorAll('.kr-g3 .kr-fig svg path').length);
+        if (nz < (K.zusatz || []).length) errs.push(`Krypto: ${nz} Zusatzgrafen für ${(K.zusatz || []).length} Reihen`);
         if (!kc.ring) errs.push('Krypto: Ring fehlt');
         if (kc.six !== 6) errs.push(`Krypto: ${kc.six} statt 6 Einzelgrafen`);
         if (kc.bt !== 8) errs.push(`Krypto: Backtest-Tabelle mit ${kc.bt} statt 8 Zeilen`);
