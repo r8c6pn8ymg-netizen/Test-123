@@ -1,9 +1,14 @@
 import pickle,numpy as np,pandas as pd,itertools,time,sys
-D=pickle.load(open('prep.pkl','rb'))
+import os
+D=pickle.load(open(os.environ.get('PREP','prep.pkl'),'rb'))
 CFG={'D':dict(H=[1,2,3,5,10,20],split=('2013-12-31','2019-12-31'),minn=40),
      'W':dict(H=[1,2,4,8,13,26],split=('2007-12-31','2016-12-31'),minn=25),
-     'M':dict(H=[1,2,3,6,12],split=('1999-12-31','2012-12-31'),minn=15)}
-COST={'gold':0.0005,'silver':0.001}
+     'M':dict(H=[1,2,3,6,12],split=('1999-12-31','2012-12-31'),minn=15),
+     '4H':dict(H=[1,2,3,6,12,30],split=('2025-07-31','2026-03-31'),minn=30)}
+CFG['1H']=dict(H=[1,2,4,8,24,48],split=('2025-07-31','2026-03-31'),minn=30)
+CFG['30M']=dict(H=[1,2,4,8,16,48],split=('2026-11-05','2026-11-27'),minn=20)
+if os.environ.get('PREP')=='prep_sp.pkl': CFG['D']['split']=('2007-12-31','2016-12-31'); CFG['W']['split']=('2007-12-31','2016-12-31')
+COST={'gold':0.0005,'silver':0.001,'spx':0.0003}
 def run(tf,asset):
     px,A=D[(tf,asset)]; cfg=CFG[tf]; c=px.close.values; T=len(c); lc=np.log(c)
     names=np.array(A.columns); X=A.values.astype(np.float32); K=X.shape[1]

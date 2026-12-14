@@ -42,3 +42,10 @@ Aktueller Stand: 10J 4,88 % vs. 4,49 % vor 26 Wochen → Regime AUS (kein Long).
 - Zinslaufzeit für die Regime-Regel: 10J am stabilsten; 5J ähnlich, 2J/1J/3M schwankender; Spread 10J-2J wertlos.
 - Short wenn nicht grün: Gold schlechter (Sharpe sinkt, MaxDD −52 %); Silber CAGR 11,6 % statt 10,3 %, aber MaxDD −76 % → kein Mehrwert.
 - Filter (MACD, BB-Mitte, EMA) mit UND/ODER verknüpft: keine Verbesserung.
+
+## S&P 500 (Tag ab 1990, Woche, 4H/1H ab 07/2024, 30M nur 60 Tage)
+- ~0,8 Mio. gültige Kombinationen (Long & Short) über D/W/4H/1H/30M.
+- Short: nach Kosten in OOS ≈ 0 oder Verlust → kein Short-System.
+- Tag Long, robust: „3 rote Tage in Folge → am Schluss kaufen, nächster Schluss raus“: Sharpe 0,70/0,43/0,85 (B&H 0,57/0,34/0,72), nur 9 % Zeit im Markt, kostenrobust; RSI2<10 & >200-SMA ähnlich, zuletzt schwächer.
+- 4H/1H/30M: mit realistischen Kosten (≥0,02 %) alles negativ. 1H IBS<0.2 hat Brutto-Kante, die ab ~1 ES-Punkt Kosten verschwindet.
+- VIX/16-Regel: überschätzt Tagesbewegung (~0,5x), kein Handelssignal.
