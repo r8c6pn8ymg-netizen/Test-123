@@ -1,16 +1,21 @@
-"""Krypto-Konsens Bitcoin: sechs Indikatoren (Sentiment, Momentum, Crash-Warnung, HMM, ATR Flux, MS-AR), Konsens und
-Ring wie im Video-Vorbild. Eigene Nachbildung nach dem Transkript (die Original-Formeln sind nicht veroeffentlicht).
+"""Krypto-Konsens: sechs Indikatoren (Sentiment, Momentum, Crash-Warnung, HMM, ATR Flux, MS-AR), Konsens und Ring wie
+im Video-Vorbild, fuer Bitcoin und weitere Kryptos (Liste ASSETS). Eigene Nachbildung nach dem Transkript (die
+Original-Formeln sind nicht veroeffentlicht); fuer alle Kryptos dieselben Formeln, nichts je Krypto angepasst.
 
 Regeln:
 - Jeder Wert am Tag t nutzt nur Daten bis Tag t; Google-Trends-Werte erst nach Ablauf ihrer Woche bzw. ihres Monats.
   Gehandelt wird im Backtest ab t+1. Die laufende (unfertige) UTC-Tageskerze wird verworfen.
 - Skala 0-100, Schwelle 50. Crash-Warnung: ueber 50 = baerisch; alle anderen: ueber 50 = bullisch.
 - Konsens: 4-6 bullisch = gruen, 0-2 = rot, 3 = gelb.
-- Faellt eine Quelle aus, bleibt ihr letzter gespeicherter Stand (Vermerk in "stale"); nichts wird geschaetzt.
+- Fehlt eine Quelle fuer eine Krypto (z. B. Funding vor dem Start des Perpetuals), rechnet der Indikator mit den
+  uebrigen Bestandteilen. Faellt eine Quelle aus, bleibt ihr letzter gespeicherter Stand ("stale"); nichts wird geschaetzt.
+- Crypto Fear & Greed gilt fuer den ganzen Kryptomarkt und wird fuer alle Kryptos genutzt.
 
-Aufruf: python3 -W ignore krypto.py  -> output/krypto/bitcoin.json (Seite krypto.html liest sie)."""
+Aufruf: python3 -W ignore krypto.py -> output/krypto/index.json und output/krypto/<id>.json (bitcoin.json = btc).
+Google Trends (SerpApi) wird je Krypto hoechstens woechentlich (Wochenreihe) bzw. monatlich (Monatsreihe) neu geladen."""
 from __future__ import annotations
 
+import io
 import json
 import os
 import sys
@@ -31,6 +36,20 @@ WIN = 365            # Fenster der Perzentile (Tage)
 START = "2016-01-01"  # Anzeige und Backtest
 KOSTEN_BP = 10        # Kosten je Positionswechsel im Backtest
 IND = ("sent", "mom", "crash", "hmm", "atrf", "msar")
+# id, Name, Yahoo, Deribit-Perpetual (Funding), Google-Suchwort, Coin-Metrics-Kuerzel (On-Chain), CFTC-Code (CME)
+ASSETS = [
+    {"id": "btc", "name": "Bitcoin", "yahoo": "BTC-USD", "deribit": "BTC-PERPETUAL", "trend": "bitcoin", "cm": "btc", "cftc": "133741"},
+    {"id": "eth", "name": "Ethereum", "yahoo": "ETH-USD", "deribit": "ETH-PERPETUAL", "trend": "ethereum", "cm": "eth", "cftc": "146021"},
+    {"id": "sol", "name": "Solana", "yahoo": "SOL-USD", "deribit": "SOL_USDC-PERPETUAL", "trend": "solana", "cm": None, "cftc": "177741"},
+    {"id": "xrp", "name": "XRP", "yahoo": "XRP-USD", "deribit": "XRP_USDC-PERPETUAL", "trend": "xrp", "cm": "xrp", "cftc": "176740"},
+    {"id": "bnb", "name": "BNB", "yahoo": "BNB-USD", "deribit": "BNB_USDC-PERPETUAL", "trend": "bnb", "cm": "bnb", "cftc": None},
+    {"id": "doge", "name": "Dogecoin", "yahoo": "DOGE-USD", "deribit": "DOGE_USDC-PERPETUAL", "trend": "dogecoin", "cm": "doge", "cftc": None},
+    {"id": "ada", "name": "Cardano", "yahoo": "ADA-USD", "deribit": "ADA_USDC-PERPETUAL", "trend": "cardano", "cm": "ada", "cftc": None},
+    {"id": "link", "name": "Chainlink", "yahoo": "LINK-USD", "deribit": "LINK_USDC-PERPETUAL", "trend": "chainlink", "cm": "link", "cftc": None},
+    {"id": "ltc", "name": "Litecoin", "yahoo": "LTC-USD", "deribit": "LTC_USDC-PERPETUAL", "trend": "litecoin", "cm": "ltc", "cftc": None},
+    {"id": "avax", "name": "Avalanche", "yahoo": "AVAX-USD", "deribit": "AVAX_USDC-PERPETUAL", "trend": "avax", "cm": None, "cftc": None},
+]
+GT_TAGE = {"woche": 6, "monat": 27}   # Google Trends hoechstens so oft neu laden (SerpApi-Kontingent)
 
 
 # ---------------------------------------------------------------- Daten
@@ -38,13 +57,13 @@ def _json(url: str) -> dict | list:
     return json.loads(ds._download(url, headers={"User-Agent": "makro-ml-cockpit"}))
 
 
-def lade_kurs() -> pd.DataFrame:
+def lade_kurs(sym: str) -> pd.DataFrame:
     import yfinance as yf
-    px = yf.download("BTC-USD", start="2014-09-01", progress=False, auto_adjust=False)
+    px = yf.download(sym, start="2014-09-01", progress=False, auto_adjust=False)
     px.columns = [c[0] if isinstance(c, tuple) else c for c in px.columns]
     px = px[["Open", "High", "Low", "Close", "Volume"]].dropna(subset=["Close"])
-    if len(px) < 3000:
-        raise ValueError(f"nur {len(px)} Kurstage")
+    if len(px) < 1500:
+        raise ValueError(f"{sym}: nur {len(px)} Kurstage")
     return px
 
 
@@ -56,19 +75,21 @@ def lade_fng() -> pd.DataFrame:
     return df.drop_duplicates("date").sort_values("date").set_index("date")
 
 
-def lade_funding(alt: pd.Series | None) -> pd.Series:
-    """Deribit BTC-PERPETUAL, stuendlicher 8h-Satz -> Tagesmittel. Laedt nur ab dem letzten gespeicherten Tag nach."""
+def lade_funding(inst: str, alt: pd.Series | None) -> pd.Series:
+    """Deribit-Perpetual, stuendlicher 8h-Satz -> Tagesmittel. Laedt nur ab dem letzten gespeicherten Tag nach."""
     t0 = pd.Timestamp("2019-05-01") if alt is None or alt.empty else alt.index[-1] - pd.Timedelta(days=2)
     end = pd.Timestamp.now("UTC").tz_localize(None)
     rows = []
     while t0 < end:
         t1 = min(t0 + pd.Timedelta(days=30), end)
-        q = urllib.parse.urlencode({"instrument_name": "BTC-PERPETUAL", "start_timestamp": int(t0.timestamp() * 1000),
+        q = urllib.parse.urlencode({"instrument_name": inst, "start_timestamp": int(t0.timestamp() * 1000),
                                     "end_timestamp": int(t1.timestamp() * 1000)})
         rows += [{"ts": x["timestamp"], "f8": x["interest_8h"]}
                  for x in _json("https://www.deribit.com/api/v2/public/get_funding_rate_history?" + q)["result"]]
         t0 = t1
         time.sleep(0.15)
+    if not rows:
+        raise ValueError(f"{inst}: keine Funding-Daten")
     f = pd.DataFrame(rows).drop_duplicates("ts")
     f["date"] = pd.to_datetime(f["ts"], unit="ms").dt.normalize()
     neu = f.groupby("date")["f8"].mean()
@@ -77,60 +98,67 @@ def lade_funding(alt: pd.Series | None) -> pd.Series:
     return neu.sort_index()
 
 
-def lade_trends() -> dict[str, pd.DataFrame]:
+def lade_trend(wort: str, date: str) -> pd.DataFrame:
     key = os.environ.get("SERPAPI_KEY")
     if not key:
         raise ValueError("SERPAPI_KEY nicht gesetzt")
-    out = {}
-    for date, nm in (("all", "monat"), ("today 5-y", "woche")):
-        q = urllib.parse.urlencode({"engine": "google_trends", "data_type": "TIMESERIES", "date": date, "q": "bitcoin", "api_key": key})
-        tl = _json("https://serpapi.com/search.json?" + q)["interest_over_time"]["timeline_data"]
-        df = pd.DataFrame([{"date": pd.to_datetime(int(t["timestamp"]), unit="s").normalize(), "gt": t["values"][0].get("extracted_value"),
-                            "partial": int(bool(t.get("partial_data")))} for t in tl])
-        if len(df) < 200:
-            raise ValueError(f"Google Trends {nm}: nur {len(df)} Werte")
-        out[nm] = df
-    return out
+    q = urllib.parse.urlencode({"engine": "google_trends", "data_type": "TIMESERIES", "date": date, "q": wort, "api_key": key})
+    tl = _json("https://serpapi.com/search.json?" + q)["interest_over_time"]["timeline_data"]
+    df = pd.DataFrame([{"date": pd.to_datetime(int(t["timestamp"]), unit="s").normalize(), "gt": t["values"][0].get("extracted_value"),
+                        "partial": int(bool(t.get("partial_data")))} for t in tl])
+    if len(df) < 200:
+        raise ValueError(f"Google Trends {wort} {date}: nur {len(df)} Werte")
+    return df.set_index("date")
 
 
-def daten(refresh: bool = True) -> tuple[dict, list[str], dict]:
-    """Laedt alle Quellen; bei Ausfall gilt der gespeicherte Stand (stale). Gibt Rohdaten, stale-Liste, Abrufstand."""
-    CACHE.mkdir(parents=True, exist_ok=True)
-    stale, stand = [], {}
-    files = {"kurs": "btc.csv", "fng": "fng.csv", "funding": "funding.csv", "gt_monat": "gt_monat.csv", "gt_woche": "gt_woche.csv"}
+def _alter_tage(p: Path) -> float:
+    return (time.time() - p.stat().st_mtime) / 86400 if p.exists() else 1e9
 
-    def alt(nm):
-        p = CACHE / files[nm]
-        return pd.read_csv(p, index_col=0, parse_dates=True) if p.exists() else None
 
-    def neu(nm, fn):
+def _datum(p: Path) -> str:
+    return time.strftime("%Y-%m-%d", time.gmtime(p.stat().st_mtime))
+
+
+def daten(a: dict, refresh: bool, fng_status: tuple) -> tuple[dict, list[str], dict]:
+    """Laedt alle Quellen einer Krypto; bei Ausfall gilt der gespeicherte Stand (stale)."""
+    d = CACHE / a["id"]
+    d.mkdir(parents=True, exist_ok=True)
+    stale, stand = list(fng_status[0]), {"fng": fng_status[1]}
+
+    def lade(nm, fn, pflicht=True):
+        p = d / f"{nm}.csv"
         if refresh:
             try:
-                fn().to_csv(CACHE / files[nm])
+                fn().to_csv(p)
                 stand[nm] = "heute"
                 return
             except Exception as e:  # Quelle nicht erreichbar -> letzter Stand
                 stale.append(f"{nm}: {type(e).__name__} {str(e)[:80]}")
-        if not (CACHE / files[nm]).exists():
-            raise RuntimeError(f"{nm}: weder heute geladen noch gespeichert")
-        stand[nm] = time.strftime("%Y-%m-%d", time.gmtime((CACHE / files[nm]).stat().st_mtime))
+        if p.exists():
+            stand[nm] = _datum(p)
+        elif pflicht:
+            raise RuntimeError(f"{a['id']} {nm}: weder heute geladen noch gespeichert")
 
-    neu("kurs", lade_kurs)
-    neu("fng", lade_fng)
-    fa = alt("funding")
-    neu("funding", lambda: lade_funding(None if fa is None else fa["f8"]).to_frame("f8"))
-    if refresh:
-        try:
-            t = lade_trends()
-            for nm in ("monat", "woche"):
-                t[nm].set_index("date").to_csv(CACHE / files["gt_" + nm])
-            stand["trends"] = "heute"
-        except Exception as e:
-            stale.append(f"trends: {type(e).__name__} {str(e)[:80]}")
-    if not (CACHE / files["gt_woche"]).exists():
-        raise RuntimeError("Google Trends: weder heute geladen noch gespeichert")
-    stand.setdefault("trends", time.strftime("%Y-%m-%d", time.gmtime((CACHE / files["gt_woche"]).stat().st_mtime)))
-    raw = {nm: alt(nm) for nm in files}
+    lade("kurs", lambda: lade_kurs(a["yahoo"]))
+    fp = d / "funding.csv"
+    fa = pd.read_csv(fp, index_col=0, parse_dates=True)["f8"] if fp.exists() else None
+    lade("funding", lambda: lade_funding(a["deribit"], fa).to_frame("f8"), pflicht=False)
+    for nm, date in (("gt_woche", "today 5-y"), ("gt_monat", "all")):
+        p = d / f"{nm}.csv"
+        if refresh and _alter_tage(p) >= GT_TAGE[nm.split("_")[1]]:
+            lade(nm, lambda date=date: lade_trend(a["trend"], date), pflicht=False)
+        elif p.exists():
+            stand[nm] = _datum(p)
+    if refresh and a["cftc"]:
+        lade("cftc", lambda: lade_cftc(a["cftc"]), pflicht=False)
+    if refresh and a["cm"]:
+        lade("onchain", lambda: lade_onchain(a["cm"]), pflicht=False)
+    raw = {}
+    for nm in ("kurs", "funding", "gt_woche", "gt_monat", "cftc", "onchain"):
+        p = d / f"{nm}.csv"
+        if p.exists():
+            raw[nm] = pd.read_csv(p, index_col=0, parse_dates=True)
+            stand.setdefault(nm, _datum(p))
     return raw, stale, stand
 
 
@@ -260,7 +288,9 @@ def berechne(px: pd.DataFrame, fg: pd.Series, fu: pd.Series, gt: pd.Series) -> p
     return out
 
 
-def _kz(x: pd.Series) -> dict:
+def _kz(x: pd.Series) -> dict | None:
+    if len(x) < 250:
+        return None
     eq = (1 + x).cumprod()
     return {"cagr": round(float(eq.iloc[-1] ** (365 / len(x)) - 1) * 100, 1),
             "sharpe": round(float(x.mean() / x.std() * np.sqrt(365)), 2),
@@ -269,7 +299,7 @@ def _kz(x: pd.Series) -> dict:
 
 def backtest(o: pd.DataFrame, shifts: int = 1000) -> dict:
     """Nur long, wenn bullisch; Signal am Schluss t, Position ab t+1, Kosten je Wechsel. Zufallstest per zirkulaerer
-    Verschiebung des Konsens-Signals (erhaelt Laenge und Dauer der Phasen)."""
+    Verschiebung des Konsens-Signals (erhaelt Laenge und Dauer der Phasen). Zeitraeume unter 250 Tagen: None."""
     r = o["close"].pct_change()
     rows, perioden = [], (("is", "2016", "2021"), ("oos", "2022", "2100"))
     for k in list(IND) + ["konsens"]:
@@ -286,6 +316,9 @@ def backtest(o: pd.DataFrame, shifts: int = 1000) -> dict:
     pv = {}
     for nm, a, z in perioden:
         pp = p[a:z].dropna(); rr = r[pp.index]
+        if len(pp) < 250 or pp.std() == 0:
+            pv[nm] = None
+            continue
         sh = lambda q: q.mean() / q.std()  # noqa: E731
         s0 = sh(pp * rr)
         sims = [sh(pd.Series(np.roll(pp.values, rng.integers(60, len(pp) - 60)), index=pp.index) * rr) for _ in range(shifts)]
@@ -293,29 +326,24 @@ def backtest(o: pd.DataFrame, shifts: int = 1000) -> dict:
     return {"rows": rows, "p": pv}
 
 
-
 # ---------------------------------------------------------------- Zusatzdaten (nur Anzeige, nicht im Konsens)
-CFTC_BTC = "133741"   # BITCOIN - CHICAGO MERCANTILE EXCHANGE (Traders in Financial Futures, Futures only)
-
-
-def lade_cftc() -> pd.DataFrame:
+def lade_cftc(code: str) -> pd.DataFrame:
     cols = ["open_interest_all", "lev_money_positions_long", "lev_money_positions_short",
             "asset_mgr_positions_long", "asset_mgr_positions_short"]
-    q = ("$select=report_date_as_yyyy_mm_dd," + ",".join(cols) + f"&$where=cftc_contract_market_code=%27{CFTC_BTC}%27"
+    q = ("$select=report_date_as_yyyy_mm_dd," + ",".join(cols) + f"&$where=cftc_contract_market_code=%27{code}%27"
          "&$order=report_date_as_yyyy_mm_dd&$limit=50000")
-    import io
     df = pd.read_csv(io.BytesIO(ds._download("https://publicreporting.cftc.gov/resource/gpe5-46if.csv?" + q)))
     df.columns = ["date", "oi", "lev_l", "lev_s", "am_l", "am_s"]
     df["date"] = pd.to_datetime(df["date"]).dt.normalize()
     df = df.set_index("date").sort_index().apply(pd.to_numeric, errors="coerce").dropna()
-    if len(df) < 300:
-        raise ValueError(f"nur {len(df)} CFTC-Wochen")
+    if len(df) < 20:
+        raise ValueError(f"CFTC {code}: nur {len(df)} Wochen")
     return df[~df.index.duplicated(keep="last")]
 
 
-def lade_onchain() -> pd.DataFrame:
+def lade_onchain(cm: str) -> pd.DataFrame:
     """Coin Metrics Community-API: MVRV (Marktwert / realisierter Wert) und aktive Adressen, taeglich."""
-    url = ("https://community-api.coinmetrics.io/v4/timeseries/asset-metrics?assets=btc&metrics=CapMVRVCur,AdrActCnt"
+    url = (f"https://community-api.coinmetrics.io/v4/timeseries/asset-metrics?assets={cm}&metrics=CapMVRVCur,AdrActCnt"
            "&frequency=1d&start_time=2014-01-01&page_size=10000")
     rows = []
     while url:
@@ -323,91 +351,127 @@ def lade_onchain() -> pd.DataFrame:
         rows += j.get("data", [])
         url = j.get("next_page_url")
     df = pd.DataFrame(rows)
+    if df.empty:
+        raise ValueError(f"Coin Metrics {cm}: keine Daten")
     df["date"] = pd.to_datetime(df["time"]).dt.tz_localize(None).dt.normalize()
-    df = df.set_index("date")[["CapMVRVCur", "AdrActCnt"]].apply(pd.to_numeric, errors="coerce")
-    if len(df) < 3000:
-        raise ValueError(f"nur {len(df)} Tage On-Chain")
+    df = df.set_index("date").reindex(columns=["CapMVRVCur", "AdrActCnt"]).apply(pd.to_numeric, errors="coerce")
+    if df.dropna(how="all").shape[0] < 500:
+        raise ValueError(f"Coin Metrics {cm}: nur {len(df)} Tage")
     return df
 
 
-def _reihe(rid, name, unit, expl, src, s: pd.Series, nd=2, ab="2016-01-01") -> dict:
+def _reihe(rid, name, unit, expl, src, s: pd.Series, nd=2, ab="2016-01-01") -> dict | None:
     s = s.dropna()
     s = s[s.index >= ab]
+    if len(s) < 10:
+        return None
     last = float(s.iloc[-1])
     return {"id": rid, "name": name, "unit": unit, "expl": expl, "src": src, "t": [x.strftime("%Y-%m-%d") for x in s.index],
             "v": [round(float(x), nd) for x in s.values], "last": round(last, nd), "last_d": str(s.index[-1].date()),
             "pct": round(float((s < last).mean() * 100))}
 
 
-def zusatz(refresh: bool, stale: list, stand: dict, raw: dict) -> list[dict]:
-    files = {"cftc": "cftc_btc.csv", "onchain": "onchain.csv"}
-    for nm, fn in (("cftc", lade_cftc), ("onchain", lade_onchain)):
-        if refresh:
-            try:
-                fn().to_csv(CACHE / files[nm])
-                stand[nm] = "heute"
-            except Exception as e:
-                stale.append(f"{nm}: {type(e).__name__} {str(e)[:80]}")
-        if (CACHE / files[nm]).exists():
-            stand.setdefault(nm, time.strftime("%Y-%m-%d", time.gmtime((CACHE / files[nm]).stat().st_mtime)))
+def zusatz(a: dict, raw: dict) -> list[dict]:
     out = []
-    w = raw["gt_woche"]
-    w = w[w["partial"] == 0]["gt"].astype(float)
-    out.append(_reihe("gt", "Google-Suche „bitcoin“ (weltweit)", "Index 0–100",
-                      "Suchinteresse je Woche, 100 = Höchstwert der letzten 5 Jahre. Hoch = viel Aufmerksamkeit, oft nahe Hochs.",
-                      "Google Trends über SerpApi", w, 0, ab="2000-01-01"))
-    if (CACHE / files["cftc"]).exists():
-        c = pd.read_csv(CACHE / files["cftc"], index_col=0, parse_dates=True)
-        out.append(_reihe("cftc_lev", "CFTC Hedgefonds netto (CME-Bitcoin-Futures)", "% des offenen Interesses",
-                          "Leveraged Funds long minus short. Hedgefonds sind hier meist netto short (Basis-Handel gegen Spot/ETF).",
+    if "gt_woche" in raw:
+        w = raw["gt_woche"]
+        out.append(_reihe("gt", f"Google-Suche „{a['trend']}“ (weltweit)", "Index 0–100",
+                          "Suchinteresse je Woche, 100 = Höchstwert der letzten 5 Jahre. Hoch = viel Aufmerksamkeit, oft nahe Hochs.",
+                          "Google Trends über SerpApi", w[w["partial"] == 0]["gt"].astype(float), 0, ab="2000-01-01"))
+    if "gt_monat" in raw:
+        m = raw["gt_monat"]
+        out.append(_reihe("gt_m", f"Google-Suche „{a['trend']}“ seit 2004 (monatlich)", "Index 0–100",
+                          "Lange Historie je Monat, 100 = Höchstwert seit 2004 (eigene Skala, nicht mit der Wochenreihe vergleichbar).",
+                          "Google Trends über SerpApi", m[m["partial"] == 0]["gt"].astype(float), 0, ab="2000-01-01"))
+    if "cftc" in raw:
+        c = raw["cftc"]
+        out.append(_reihe("cftc_lev", f"CFTC Hedgefonds netto (CME-{a['name']}-Futures)", "% des offenen Interesses",
+                          "Leveraged Funds long minus short. Hedgefonds sind hier oft netto short (Basis-Handel gegen Spot/ETF).",
                           "CFTC Traders in Financial Futures, wöchentlich (Stichtag Dienstag)", 100 * (c["lev_l"] - c["lev_s"]) / c["oi"], 1))
-        out.append(_reihe("cftc_am", "CFTC Vermögensverwalter netto (CME-Bitcoin-Futures)", "% des offenen Interesses",
+        out.append(_reihe("cftc_am", f"CFTC Vermögensverwalter netto (CME-{a['name']}-Futures)", "% des offenen Interesses",
                           "Asset Manager long minus short: Positionierung institutioneller Anleger.",
                           "CFTC Traders in Financial Futures, wöchentlich (Stichtag Dienstag)", 100 * (c["am_l"] - c["am_s"]) / c["oi"], 1))
-    if (CACHE / files["onchain"]).exists():
-        o = pd.read_csv(CACHE / files["onchain"], index_col=0, parse_dates=True)
+    if "onchain" in raw:
+        o = raw["onchain"]
         out.append(_reihe("mvrv", "MVRV (Marktwert ÷ realisierter Wert)", "Verhältnis",
                           "Unter 1: der durchschnittliche Halter liegt im Verlust (historisch oft Bodenbereiche); über 3: starke Gewinne (oft Hochs).",
                           "Coin Metrics Community-API, täglich", o["CapMVRVCur"], 2))
         out.append(_reihe("adr", "Aktive Adressen (7-Tage-Schnitt)", "Tsd.",
                           "Zahl der Adressen mit Transaktionen je Tag: Nutzung des Netzwerks.",
                           "Coin Metrics Community-API, täglich", o["AdrActCnt"].rolling(7).mean() / 1000, 0))
-    return out
+    return [z for z in out if z]
 
 
 def _ser(s: pd.Series, nd: int = 1) -> list:
     return [None if pd.isna(v) else round(float(v), nd) for v in s.values]
 
 
-def main(refresh: bool = True) -> int:
-    raw, stale, stand = daten(refresh)
+def rechne_asset(a: dict, refresh: bool, fg: pd.Series, fng_status: tuple) -> dict:
+    raw, stale, stand = daten(a, refresh, fng_status)
     px = raw["kurs"]
     heute = pd.Timestamp.now("UTC").tz_localize(None).normalize()
     px = px[px.index < heute]                                 # laufende UTC-Tageskerze verwerfen
-    fg, fu = raw["fng"]["fng"], raw["funding"]["f8"]
-    gt = trends_pct(px.index, raw["gt_monat"], raw["gt_woche"])
+    fu = raw["funding"]["f8"] if "funding" in raw else pd.Series(dtype=float)
+    leer = pd.DataFrame({"gt": [], "partial": []}, index=pd.DatetimeIndex([]))
+    gt = trends_pct(px.index, raw.get("gt_monat", leer), raw.get("gt_woche", leer))
     o = berechne(px, fg, fu, gt)
     o = o[o.index >= START]
+    first = o["regime"].first_valid_index()
+    o = o[o.index >= (first - pd.Timedelta(days=365) if first is not None else o.index[0])]
     bt = backtest(o)
-    extra = zusatz(refresh, stale, stand, raw)
-    d = {"stand": str(o.index[-1].date()), "erzeugt": time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime()),
-         "t": [x.strftime("%Y-%m-%d") for x in o.index], "close": _ser(o["close"], 0),
+    fehlt = [q for q, ok in (("Funding", "funding" in raw), ("Google Trends", "gt_woche" in raw),
+                             ("On-Chain", "onchain" in raw), ("CFTC", "cftc" in raw)) if not ok]
+    d = {"id": a["id"], "name": a["name"], "trend": a["trend"], "stand": str(o.index[-1].date()), "erzeugt": time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime()),
+         "t": [x.strftime("%Y-%m-%d") for x in o.index], "close": _ser(o["close"], 6 if o["close"].iloc[-1] < 1 else 2 if o["close"].iloc[-1] < 100 else 0),
          **{k: _ser(o[k]) for k in IND}, "n": _ser(o["n_bull"], 0),
          "heute": {"fng": int(fg.dropna().iloc[-1]), "fng_d": str(fg.dropna().index[-1].date()),
-                   "funding8h_pct": round(float(fu.dropna().iloc[-1]) * 100, 4), "funding_d": str(fu.dropna().index[-1].date())},
-         "quellen_stand": stand, "stale": stale, "bt": bt["rows"], "p": bt["p"], "zusatz": extra}
+                   "funding8h_pct": round(float(fu.dropna().iloc[-1]) * 100, 4) if fu.notna().any() else None,
+                   "funding_d": str(fu.dropna().index[-1].date()) if fu.notna().any() else None},
+         "quellen_stand": stand, "stale": stale, "fehlt": fehlt, "bt": bt["rows"], "p": bt["p"], "zusatz": zusatz(a, raw)}
     OUT.mkdir(parents=True, exist_ok=True)
-    tmp = OUT / "bitcoin.json.tmp"
+    tmp = OUT / f"{a['id']}.json.tmp"
     tmp.write_text(json.dumps(d, separators=(",", ":"), ensure_ascii=False))
-    tmp.replace(OUT / "bitcoin.json")
-    last = o.iloc[-1]
-    print(f"Bitcoin {d['stand']}: {last['close']:,.0f} $ · {int(last['n_bull'])} von 6 bullisch · Konsens {last['regime']}")
-    print("  " + " · ".join(f"{k} {last[k]:.0f}" for k in IND))
-    print(f"  Zufallstest Konsens: 2016-21 p={bt['p']['is']}, 2022- p={bt['p']['oos']}")
-    print("  Zusatz: " + " · ".join(f"{z['id']} {z['last']} ({z['last_d']}, höher als {z['pct']} %)" for z in extra))
-    if stale:
-        print("  Alter Stand:", "; ".join(stale))
-    return 0
+    tmp.replace(OUT / f"{a['id']}.json")
+    return d
+
+
+def main(refresh: bool = True) -> int:
+    CACHE.mkdir(parents=True, exist_ok=True)
+    fp = CACHE / "fng.csv"
+    fst = ([], "heute")
+    if refresh:
+        try:
+            lade_fng().to_csv(fp)
+        except Exception as e:
+            fst = ([f"fng: {type(e).__name__} {str(e)[:80]}"], None)
+    if not fp.exists():
+        print("Crypto Fear & Greed weder heute geladen noch gespeichert")
+        return 1
+    if fst[1] is None or not refresh:
+        fst = (fst[0], _datum(fp))
+    fg = pd.read_csv(fp, index_col=0, parse_dates=True)["fng"]
+    idx, fehler = [], []
+    for a in ASSETS:
+        t0 = time.time()
+        try:
+            d = rechne_asset(a, refresh, fg, fst)
+        except Exception as e:
+            fehler.append(f"{a['id']}: {type(e).__name__} {str(e)[:100]}")
+            print(f"{a['name']}: FEHLER {type(e).__name__} {str(e)[:100]}")
+            if (OUT / f"{a['id']}.json").exists():   # alter Stand bleibt in der Liste
+                old = json.loads((OUT / f"{a['id']}.json").read_text())
+                idx.append({"id": a["id"], "name": a["name"], "stand": old["stand"], "n": old["n"][-1], "alt": True})
+            continue
+        n = None if d["n"][-1] is None else int(d["n"][-1])
+        idx.append({"id": a["id"], "name": a["name"], "stand": d["stand"], "n": n})
+        reg = "gruen" if n is not None and n >= 4 else "rot" if n is not None and n <= 2 else "gelb"
+        print(f"{a['name']:9} {d['stand']}: {d['close'][-1]:,} $ · {n} von 6 bullisch · {reg} · p {d['p']} · "
+              f"fehlt {', '.join(d['fehlt']) or '–'}{' · alter Stand: ' + '; '.join(d['stale']) if d['stale'] else ''} · {time.time() - t0:.0f} s")
+        if a["id"] == "btc":                                   # eigene Seite krypto.html liest bitcoin.json
+            (OUT / "bitcoin.json").write_text((OUT / "btc.json").read_text())
+    (OUT / "index.json").write_text(json.dumps({"erzeugt": time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime()), "assets": idx,
+                                                "fehler": fehler}, ensure_ascii=False))
+    return 1 if not any(not x.get("alt") for x in idx) else 0
 
 
 if __name__ == "__main__":

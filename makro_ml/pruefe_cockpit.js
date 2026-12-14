@@ -219,20 +219,33 @@ const ROOT = __dirname + path.sep;
       }
       if (tab === 'krypto') {
         // Krypto: Konsens-Chart, Ring, sechs Grafen, Backtest; Kopfzahl wie in der Datei
-        const K = JSON.parse(fs.readFileSync(ROOT + 'output/krypto/bitcoin.json', 'utf8'));
+        const KI = fs.existsSync(ROOT + 'output/krypto/index.json') ? JSON.parse(fs.readFileSync(ROOT + 'output/krypto/index.json', 'utf8')).assets : [{ id: 'btc' }];
+        // jede Krypto der Liste einmal waehlen (Desktop), auf dem Handy nur die erste
+        for (const [ai, A] of KI.entries()) {
+        if (ai > 0 && name !== 'Desktop') break;
+        if (ai > 0) { await p.selectOption('#krAsset', A.id); await p.waitForFunction(id => document.querySelector('#krAsset') && document.querySelector('#krAsset').value === id && document.querySelector('#krC_kons svg'), A.id, { timeout: 10000 }).catch(() => errs.push(`Krypto ${A.id}: Auswahl laedt nicht`)); await p.waitForTimeout(300); }
+        const K = JSON.parse(fs.readFileSync(ROOT + `output/krypto/${fs.existsSync(ROOT + 'output/krypto/index.json') ? A.id : 'bitcoin'}.json`, 'utf8'));
         const kc = await p.evaluate(() => ({ kons: document.querySelectorAll('#krC_kons svg path').length, ring: document.querySelectorAll('#krDonut circle').length,
           six: [...document.querySelectorAll('.kr-g2 .kr-fig svg')].length, bt: document.querySelectorAll('.kr-bt tbody tr').length,
           h: (document.querySelector('.kr-h') || {}).textContent || '' }));
         const nb = K.n[K.n.length - 1];
-        if (!kc.kons) errs.push('Krypto: Konsens-Chart fehlt');
+        if (!kc.kons) errs.push(`Krypto ${A.id}: Konsens-Chart fehlt`);
         const nz = await p.evaluate(() => document.querySelectorAll('.kr-g3 .kr-fig svg path').length);
-        if (nz < (K.zusatz || []).length) errs.push(`Krypto: ${nz} Zusatzgrafen für ${(K.zusatz || []).length} Reihen`);
-        if (!kc.ring) errs.push('Krypto: Ring fehlt');
-        if (kc.six !== 6) errs.push(`Krypto: ${kc.six} statt 6 Einzelgrafen`);
-        if (kc.bt !== 8) errs.push(`Krypto: Backtest-Tabelle mit ${kc.bt} statt 8 Zeilen`);
-        if (!kc.h.includes(`${nb} von 6`)) errs.push(`Krypto: Kopfzeile "${kc.h}" passt nicht zu ${nb} von 6`);
+        if (nz < (K.zusatz || []).length) errs.push(`Krypto ${A.id}: ${nz} Zusatzgrafen für ${(K.zusatz || []).length} Reihen`);
+        if (!kc.ring) errs.push(`Krypto ${A.id}: Ring fehlt`);
+        if (kc.six !== 6) errs.push(`Krypto ${A.id}: ${kc.six} statt 6 Einzelgrafen`);
+        if (kc.bt !== 8) errs.push(`Krypto ${A.id}: Backtest-Tabelle mit ${kc.bt} statt 8 Zeilen`);
+        if (!kc.h.includes(`${nb} von 6`)) errs.push(`Krypto ${A.id}: Kopfzeile "${kc.h}" passt nicht zu ${nb} von 6`);
         await p.click('#krRange button[data-v="0"]'); await p.waitForTimeout(200);
-        if (!(await p.evaluate(() => document.querySelector('#krRange button[data-v="0"]').getAttribute('aria-pressed') === 'true'))) errs.push('Krypto: Zeitraum-Wahl wirkt nicht');
+        if (!(await p.evaluate(() => document.querySelector('#krRange button[data-v="0"]').getAttribute('aria-pressed') === 'true'))) errs.push(`Krypto ${A.id}: Zeitraum-Wahl wirkt nicht`);
+        if ((K.zusatz || []).length) {
+          await p.click('#krZRange button[data-v="1"]'); await p.waitForTimeout(200);
+          if (!(await p.evaluate(() => document.querySelector('#krZRange button[data-v="1"]').getAttribute('aria-pressed') === 'true'))) errs.push(`Krypto ${A.id}: Zeitraum Zusatzdaten wirkt nicht`);
+          const nz1 = await p.evaluate(() => document.querySelectorAll('.kr-g3 .kr-fig svg path').length);
+          if (nz1 < K.zusatz.length) errs.push(`Krypto ${A.id}: Zusatzgrafen bei 1 Monat leer`);
+          await p.click('#krZRange button[data-v="0"]'); await p.waitForTimeout(150);
+        }
+                }
       }
       const ok = !errs.length && w <= vp.width;
       if (!ok) bad++;

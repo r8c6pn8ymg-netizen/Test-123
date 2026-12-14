@@ -84,3 +84,32 @@ def test_backtest_handelt_erst_am_folgetag(monkeypatch):
     # Signal kennt die Rendite desselben Tages; ab t+1 gehandelt (ohne Kosten) darf daraus kein Vorteil entstehen.
     # Am selben Tag gehandelt laege die Sharpe Ratio ueber 10.
     assert abs(kons["oos"]["sharpe"]) < 1.0 and abs(kons["is"]["sharpe"]) < 1.0
+
+
+def test_backtest_kurze_historie_ohne_absturz():
+    """Krypto mit kurzer Historie (z. B. Solana): Zeitraeume unter 250 Tagen liefern None statt Kennzahlen."""
+    idx = pd.date_range("2022-06-01", "2023-06-30", freq="D")
+    rng = np.random.default_rng(1)
+    o = pd.DataFrame({"close": 100 * np.exp(np.cumsum(rng.normal(0, .03, len(idx))))}, index=idx)
+    for k in krypto.IND:
+        o[k] = rng.uniform(0, 100, len(idx))
+    o["regime"] = np.where(rng.uniform(size=len(idx)) > .5, "gruen", "rot")
+    bt = krypto.backtest(o, shifts=20)
+    assert all(r["is"] is None for r in bt["rows"]) and bt["p"]["is"] is None
+    assert all(r["oos"] is not None for r in bt["rows"]) and bt["p"]["oos"] is not None
+
+
+def test_ohne_funding_und_trends(full):
+    """Fehlt Funding bzw. Google Trends (z. B. vor Start des Perpetuals), rechnen die Indikatoren mit dem Rest."""
+    (px, fg, _, _), _ = full
+    o = krypto.berechne(px, fg, pd.Series(dtype=float), pd.Series(np.nan, index=px.index))
+    v = o.dropna(subset=list(krypto.IND))
+    assert len(v) > 100
+    for k in krypto.IND:
+        assert v[k].between(0, 100).all(), k
+
+
+def test_assets_eindeutig():
+    ids = [a["id"] for a in krypto.ASSETS]
+    assert len(ids) == len(set(ids)) and ids[0] == "btc"
+    assert all(a["yahoo"].endswith("-USD") and a["deribit"].endswith("PERPETUAL") for a in krypto.ASSETS)

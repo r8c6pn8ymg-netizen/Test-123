@@ -225,9 +225,16 @@ Abrufe). Läuft in `pipeline.py` nach „Marktstimmung“ als
 weicher Teil (Schlüssel `sentiment`); nach `returns_stats.py` noch einmal `python3 sentiment.py --cache`, damit der
 neueste Wochenschluss drin ist. Tests: `tests/test_sentiment.py`.
 
-## Krypto-Konsens Bitcoin (eigene Seite)
+## Krypto-Konsens (Bitcoin und 9 weitere Kryptos)
 
-`krypto.py` schreibt `output/krypto/bitcoin.json`; angezeigt im Cockpit-Reiter **Krypto** und zusätzlich als eigene Seite `krypto.html`.
+`krypto.py` rechnet Bitcoin, Ethereum, Solana, XRP, BNB, Dogecoin, Cardano, Chainlink, Litecoin und Avalanche (Liste
+`ASSETS`) mit denselben Formeln und schreibt `output/krypto/<id>.json` plus `index.json`; Auswahl im Cockpit-Reiter
+**Krypto** (Feld „Krypto“), eigene Seite `krypto.html` liest `bitcoin.json` (= `btc.json`). Je Krypto: Kurs Yahoo,
+Funding des Deribit-Perpetuals (BTC/ETH seit 2019, übrige `_USDC-PERPETUAL` seit 2022, BNB seit 2025), Google-Suchwort,
+On-Chain von Coin Metrics (nicht für Solana und Avalanche), CFTC nur für Bitcoin, Ether, Solana und XRP (CME).
+Crypto Fear & Greed gilt für den ganzen Markt. Fehlt eine Quelle, rechnet der Indikator mit den übrigen Teilen;
+Backtest-Zeiträume unter 250 Tagen bleiben leer (Solana und Avalanche erst ab 2023). Google Trends wird je Krypto
+höchstens wöchentlich (Wochenreihe) bzw. monatlich (Monatsreihe seit 2004) neu geladen.
 Eigene Nachbildung der sechs Indikatoren eines Video-Vorbilds (Formeln dort nicht veröffentlicht), Skala 0–100, Schwelle 50:
 Sentiment (Crypto Fear & Greed von alternative.me, Google-Suche „bitcoin“ über SerpApi, Volumen), Momentum (Kursmomentum
 zur Hälfte, Sentiment zur Hälfte), Crash-Warnung (Volatilität, Spitzen, schwaches Momentum, Funding-Raten von Deribit,
@@ -235,8 +242,9 @@ Angst; über 50 = bärisch), HMM (2 Zustände, jährlich nur mit Vergangenheit g
 MS-AR (Markov-Switching-AR(1) mit Regime-Varianz, gemittelt mit ATR Flux). Konsens: 4–6 bullisch grün, 0–2 rot, 3 gelb.
 Kein Blick in die Zukunft: Perzentile über 365 Tage, Trends erst nach Ablauf der Woche bzw. des Monats, unfertige
 Tageskerze verworfen, Backtest ab dem Folgetag mit 0,1 % je Wechsel (Tests `tests/test_krypto.py`). Fällt eine Quelle
-aus, bleibt ihr letzter Stand (`stale`, auf der Seite „Alt vom …“). Zwischenspeicher `cache/krypto/`, Laufzeit ca. 2 Min.
-Unten im Reiter nur zur Anzeige (nicht im Konsens): Google-Suche „bitcoin“ (Wochenwerte), CFTC-Positionierung in den
+aus, bleibt ihr letzter Stand (`stale`, auf der Seite „Alt vom …“). Zwischenspeicher `cache/krypto/`, Laufzeit ca. 3–5 Min. (erster Lauf 15 Min., Funding-Historie).
+Unten im Reiter nur zur Anzeige (nicht im Konsens, eigener Zeitraum 1 M bis Max): Google-Suche (Wochenwerte 5 Jahre und Monatswerte seit 2004), CFTC-Positionierung in den
 CME-Bitcoin-Futures (Hedgefonds und Vermögensverwalter netto, Code 133741), MVRV und aktive Adressen (Coin Metrics
 Community-API). ETF-Zuflüsse fehlen: Farside sperrt automatische Abrufe (Cloudflare), eine freie Quelle mit Historie gibt es nicht.
-Befund 14.12.2026: 2016–2021 signifikant (p = 0,004, aber nicht echt außerhalb der Stichprobe), ab 2022 nicht (p = 0,20).
+Befund 14.12.2026 Bitcoin: 2016–2021 signifikant (p = 0,004, aber nicht echt außerhalb der Stichprobe), ab 2022 nicht (p = 0,20).
+Andere Kryptos ab 2022: nur BNB p = 0,03 (bei 10 getesteten Kryptos Zufall zu erwarten), alle übrigen nicht signifikant.
