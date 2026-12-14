@@ -35,3 +35,10 @@ Aktueller Stand: 10J 4,88 % vs. 4,49 % vor 26 Wochen → Regime AUS (kein Long).
 ## Pine v6
 - `zins_regime_woche.pine` – Langfrist-Indikator/Strategie (Wochenchart)
 - `zins_impuls_tag.pine` – Kurzfrist (Tageschart), schwach, nur zur Beobachtung
+
+## Nachtest: Bollinger, MACD, Stochastik, 1J/2J/5J-Zinsen, Spread 10J-2J, Short-Seite
+- 1J/2J-Zinsen aus 3M- und 5J-Rendite interpoliert (FRED nicht erreichbar).
+- Bollinger, MACD, Stochastik (Woche/Monat): kein robustes Einzelsignal bei Gold; Silber Monat: nur Momentum-Spur (Stoch14>80 → 2–3 Monate halten).
+- Zinslaufzeit für die Regime-Regel: 10J am stabilsten; 5J ähnlich, 2J/1J/3M schwankender; Spread 10J-2J wertlos.
+- Short wenn nicht grün: Gold schlechter (Sharpe sinkt, MaxDD −52 %); Silber CAGR 11,6 % statt 10,3 %, aber MaxDD −76 % → kein Mehrwert.
+- Filter (MACD, BB-Mitte, EMA) mit UND/ODER verknüpft: keine Verbesserung.
