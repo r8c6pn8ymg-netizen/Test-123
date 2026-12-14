@@ -330,7 +330,7 @@ textarea { width: 100%; resize: vertical; }
         <button type="button" data-m="makrodaten" aria-pressed="false" title="Lange Historie: Inflation, Leitzins, Realzins, 10-jährige Renditen, Arbeitslosenquote je Währungsraum">Makrodaten</button>
         <button type="button" data-m="rohstoffe" aria-pressed="false" title="Gold und Silber: Realzins, Dollar, Liquidität, Terminmarkt-Positionierung, ETF-Bestände, Minen – wo stehen wir im historischen Vergleich">Rohstoffe</button>
         <button type="button" data-m="sentiment" aria-pressed="false" title="Stimmung am US-Aktienmarkt aus 6 Quellen: Gesamtwert, Zonen, Backtest">Sentiment Overall</button>
-        <button type="button" data-m="firmen" aria-pressed="false" title="Kennzahlen und Bewertung aller S&amp;P-500-Firmen aus den SEC-Jahresberichten">Unternehmensbewertung (Mikro)</button>
+        <button type="button" data-m="firmen" aria-pressed="false" title="Kennzahlen und Bewertung der Firmen aus S&amp;P 500, Nasdaq 100 und Dow Jones aus den SEC-Jahresberichten">Unternehmensbewertung (Mikro)</button>
       </div>
       <div class="stamp" id="stamp"><span class="pill">Lade Daten …</span></div>
     </div>
@@ -605,8 +605,9 @@ textarea { width: 100%; resize: vertical; }
 
   <div id="fiView" class="view" hidden>
     <section class="panel">
-      <div class="ph"><span>Firmen des S&amp;P 500</span><span class="eyebrow" id="fiStamp"></span></div>
+      <div class="ph"><span id="fiTitle">Firmen des S&amp;P 500</span><span class="eyebrow" id="fiStamp"></span></div>
       <div class="pb">
+        <div class="fld"><label for="fiIdx">Index</label><select id="fiIdx" class="fi-search"></select></div>
         <div class="fld"><label for="fiSearch">Ticker oder Name eingeben</label><input id="fiSearch" class="fi-search" list="fiList" autocomplete="off" placeholder="z. B. AAPL oder Apple"><datalist id="fiList"></datalist></div>
         <div id="fiStale"></div>
         <details class="fi-all" id="fiAll"><summary>Alle Firmen anzeigen und auswählen</summary><div class="fi-list" id="fiTable"></div></details>
@@ -1721,13 +1722,26 @@ window.renderFirmen = async function () {
   const dec = u => u === '%' ? 1 : u === '$' ? 2 : u === 'x' ? 1 : 2;
   const fmtU = (v, u) => v == null || !isFinite(v) ? '–' : nf(v, u === 'Mrd. $' && Math.abs(v) >= 100 ? 0 : dec(u)) + (u === '%' ? ' %' : u === 'x' ? 'x' : u === '$' ? ' $' : ' ' + u);
   $('#stamp').innerHTML = window.freshPill ? window.freshPill(IDX.generated) : '';
-  $('#fiStamp').textContent = `${IDX.firms.length} Firmen · Stand ${IDX.generated.slice(0, 10).split('-').reverse().join('.')}`;
+  // Index-Auswahl (S&P 500, Nasdaq 100, Dow Jones): filtert Liste, Tabelle und Fairer-Wert-Uebersicht; Feld x = Indizes der Firma
+  const INDS = IDX.indices && IDX.indices.length ? IDX.indices : [{ id: 'SPX', n: 'S&P 500', count: IDX.firms.length }];
+  const inIdx = (f, k) => (f.x || ['SPX']).includes(k);
+  let SELI = store.get('idx', 'SPX'); if (!INDS.some(i => i.id === SELI)) SELI = INDS[0].id;
+  let FIRMS = [], sorted = [];
+  $('#fiIdx').innerHTML = INDS.map(i => `<option value="${esc(i.id)}"${i.id === SELI ? ' selected' : ''}>${esc(i.n)} (${i.count})</option>`).join('');
   if (STALE.firmen) $('#fiStale').innerHTML = `<div class="fi-stale"><b>Alt vom ${dmy(STALE.firmen.seit || IDX.generated)}</b> – heute keine aktuellen Daten (Quelle nicht erreichbar). Kennzahlen und Kurse zeigen den letzten Stand; morgen früh wird automatisch neu geladen.</div>`;
-  // Auswahl: Eingabe mit Vorschlaegen und aufklappbare Liste aller Firmen
-  const sorted = [...IDX.firms].sort((a, b) => a.t.localeCompare(b.t));
+  // Auswahl: Eingabe mit Vorschlaegen und aufklappbare Liste aller Firmen des gewaehlten Index
+  function fillIdx() {
+  FIRMS = IDX.firms.filter(f => inIdx(f, SELI));
+  sorted = [...FIRMS].sort((a, b) => a.t.localeCompare(b.t));
+  const IN = INDS.find(i => i.id === SELI);
+  $('#fiTitle').textContent = `Firmen des ${IN.n}`;
+  $('#fiStamp').textContent = `${FIRMS.length} Firmen · Stand ${IDX.generated.slice(0, 10).split('-').reverse().join('.')}`;
   $('#fiList').innerHTML = sorted.map(f => `<option value="${esc(f.t)}">${esc(f.n)}</option>`).join('');
   $('#fiTable').innerHTML = `<table class="rc" style="min-width:0"><thead><tr><th>Ticker</th><th style="text-align:left">Name</th><th style="text-align:left">Branche</th><th>Börsenwert</th></tr></thead><tbody>
     ${sorted.map(f => `<tr class="fi-row" data-t="${esc(f.t)}"><td><b>${esc(f.t)}</b></td><td style="text-align:left">${esc(f.n)}</td><td style="text-align:left" class="dim">${esc(f.s)}</td><td>${f.mcap ? nf(f.mcap, 0) + ' Mrd. $' : '–'}</td></tr>`).join('')}</tbody></table>`;
+  }
+  fillIdx();
+  $('#fiIdx').addEventListener('change', e => { SELI = e.target.value; store.set('idx', SELI); fillIdx(); renderFairAll(); if (CUR && CUR.t) document.querySelectorAll('#fiFairAll tr.fi-row').forEach(tr => tr.classList.toggle('sel', tr.dataset.t === CUR.t)); });
   const cache = new Map();
   const chunk = c => { if (!cache.has(c)) cache.set(c, fetch(`firmen/${c}.json`, { cache: 'no-store' }).then(r => { if (!r.ok) throw new Error(c); return r.json(); })); return cache.get(c); };
   const ST = store.get('state', { t: byT.AAPL ? 'AAPL' : sorted[0].t, per: {} });
@@ -1880,6 +1894,7 @@ window.renderFirmen = async function () {
   // ---- Kurschart (Yahoo, Tagesaktualisierung): Zeiteinheiten 1 Min bis 12 Monate, x-Achse nach Kerzen (ohne Nacht/Wochenende)
   let KIDX = null, PX = null;
   const kChunks = new Map();
+  let PXCUR = '$';   // Waehrung des Kurscharts (Euro bei Heimatboerse DE/PA ...)
   const kChunk = c => { if (!kChunks.has(c)) kChunks.set(c, fetch(`kurse/${c}.json`, { cache: 'no-store' }).then(r => r.ok ? r.json() : {}).catch(() => ({}))); return kChunks.get(c); };
   async function renderPrice(t, c) {
     const box = $('#fiPrice');
@@ -1889,7 +1904,7 @@ window.renderFirmen = async function () {
     if (CUR.t !== t) return;                               // inzwischen andere Firma gewaehlt
     if (!rec) { box.innerHTML = '<section class="panel"><div class="pb note">Für diese Aktie liegen keine Kursdaten vor.</div></section>'; PX = null; return; }
     if (!ST.iv || !rec[ST.iv]) ST.iv = rec['1D'] ? '1D' : Object.keys(rec)[0];
-    box.innerHTML = `<section class="panel"><div class="ph"><span>Kurschart ${esc(t)}</span><span class="eyebrow">Stand ${KIDX.generated.slice(0, 10).split('-').reverse().join('.')} · Yahoo</span></div><div class="pb">
+    box.innerHTML = `<section class="panel"><div class="ph"><span>Kurschart ${esc(t)}</span><span class="eyebrow">Stand ${KIDX.generated.slice(0, 10).split('-').reverse().join('.')} · Yahoo${(PXCUR = /\.(DE|PA|AS|MI|MC)$/.test(t) ? '€' : '$') === '€' ? ' · Kurse in Euro (Heimatbörse), Kennzahlen unten in Dollar' : ''}</span></div><div class="pb">
       ${STALE.kurse ? `<div class="fi-stale"><b>Alt vom ${dmy(STALE.kurse.seit || KIDX.generated)}</b> – heute keine aktuellen Kurse (Yahoo nicht erreichbar). Der Chart zeigt den letzten Stand.</div>` : ''}
       <div class="seg fi-iv" id="fiIv">${KIDX.intervals.filter(iv => rec[iv.id]).map(iv => `<button type="button" data-v="${iv.id}" aria-pressed="${iv.id === ST.iv}">${esc(iv.label)}</button>`).join('')}</div>
       <div class="seg fi-iv" id="fiSc"><button type="button" data-v="lin" aria-pressed="${!ST.lg}">Linear</button><button type="button" data-v="log" aria-pressed="${!!ST.lg}" title="Gleiche prozentuale Bewegung = gleiche Höhe (sinnvoll für lange Zeiträume)">Logarithmisch</button></div>
@@ -1981,7 +1996,7 @@ window.renderFirmen = async function () {
       + `<circle cx="${lx}" cy="${c.Y(c.v[i]).toFixed(1)}" r="4" fill="${C('accent')}" stroke="${C('bg')}" stroke-width="1.4"/>`;
     const chg = (c.v[i] / c.v[0] - 1) * 100, chl = (c.v[c.n - 1] / c.v[i] - 1) * 100;
     const tip = box.querySelector('.fi-tip');
-    tip.innerHTML = `<div class="t">${esc(fmtFull(c.ts[i], c.iv.daily, c.iv.id))}</div><div class="r"><span>Schlusskurs</span><b>${nf(c.v[i], c.v[i] < 1 ? 4 : 2)} $</b></div><div class="r"><span>seit Beginn des Zeitraums</span><b>${chg >= 0 ? '+' : ''}${nf(chg, 2)} %</b></div><div class="r"><span>von hier bis zum letzten Kurs</span><b>${chl >= 0 ? '+' : ''}${nf(chl, 2)} %</b></div>`;
+    tip.innerHTML = `<div class="t">${esc(fmtFull(c.ts[i], c.iv.daily, c.iv.id))}</div><div class="r"><span>Schlusskurs</span><b>${nf(c.v[i], c.v[i] < 1 ? 4 : 2)} ${PXCUR}</b></div><div class="r"><span>seit Beginn des Zeitraums</span><b>${chg >= 0 ? '+' : ''}${nf(chg, 2)} %</b></div><div class="r"><span>von hier bis zum letzten Kurs</span><b>${chl >= 0 ? '+' : ''}${nf(chl, 2)} %</b></div>`;
     tip.hidden = false;
     placeTip(box, tip, lx / k);
   }
@@ -2014,14 +2029,14 @@ window.renderFirmen = async function () {
   function renderFairAll() {
     const box = $('#fiFairAll'); if (!box) return;
     const meth = FVM.some(m => m.id === ST.fvm) ? ST.fvm : 'kgv', srt = ST.fvs || { k: 'a', dir: 1 }, M = FVM.find(m => m.id === meth);
-    const rows = IDX.firms.map(f => { const x = f.fv && f.fv[meth]; return { f, v: x ? x[0] : null, a: x ? x[1] : null, p: x ? fvPot(x[0], f.px) : null }; });
+    const rows = FIRMS.map(f => { const x = f.fv && f.fv[meth]; return { f, v: x ? x[0] : null, a: x ? x[1] : null, p: x ? fvPot(x[0], f.px) : null }; });
     const cls = ['g2', 'g1', 'n0', 'r1', 'r2'], cnt = [0, 0, 0, 0, 0];
     rows.forEach(r => { if (r.a != null) cnt[cls.indexOf(fvCls(r.a))]++; });
     const key = r => ({ t: r.f.t, n: r.f.n, px: r.f.px, v: r.v, a: r.a, p: r.p })[srt.k];
     rows.sort((x, y) => { const a = key(x), b = key(y); if (a == null && b == null) return 0; if (a == null) return 1; if (b == null) return -1; return (typeof a === 'string' ? a.localeCompare(b) : a - b) * srt.dir; });
     const th = (k, lab, left) => `<th data-s="${k}"${left ? ' style="text-align:left"' : ''}>${lab}${srt.k === k ? (srt.dir > 0 ? ' ▲' : ' ▼') : ''}</th>`;
     const n = cnt.reduce((a, b) => a + b, 0);
-    box.innerHTML = `<section class="panel"><div class="ph"><span>Fairer Wert · alle Firmen</span><span class="eyebrow">${n} von ${IDX.firms.length} Firmen mit Wert</span></div><div class="pb">
+    box.innerHTML = `<section class="panel"><div class="ph"><span>Fairer Wert · alle Firmen</span><span class="eyebrow">${n} von ${FIRMS.length} Firmen mit Wert</span></div><div class="pb">
       <div class="seg" id="fvMeth">${FVM.map(m => `<button type="button" data-v="${m.id}" aria-pressed="${m.id === meth}">${esc(m.lab)}</button>`).join('')}</div>
       <div class="fv-sum">${[['deutlich darunter (≤ −30 %)'], ['darunter (−30 bis −10 %)'], ['fair (±10 %)'], ['darüber (+10 bis +30 %)'], ['deutlich darüber (≥ +30 %)']].map(([l], i) => `<span><span class="fv-chip ${cls[i]}">${cnt[i]}</span> <span class="dim">${l}</span></span>`).join('')}</div>
       <div class="fv-list"><table class="rc" style="min-width:0"><thead><tr>${th('t', 'Ticker')}${th('n', 'Name', 1)}${th('px', 'Kurs')}${th('v', 'Fairer Wert<br><span class="fv-sub">' + esc(M.lab) + '</span>')}${th('a', 'Abstand<br><span class="fv-sub">Kurs zu fairem Wert</span>')}${th('p', 'Kurspotenzial<br><span class="fv-sub">bis fairer Wert</span>')}<th style="text-align:left">Einordnung</th></tr></thead><tbody>
@@ -2259,6 +2274,7 @@ window.renderFirmen = async function () {
       <div class="fi-kv"><span class="pill">Kurs <b>${F.px != null ? nf(F.px, 2) + ' $' : '–'}</b>${F.pxd ? ' am ' + F.pxd.split('-').reverse().join('.') : ''}</span><span class="pill"${shm && shm.g ? ` title="Aktienzahl: ${esc(shm.g)}"` : ''}>Börsenwert <b>${F.mcap != null ? nf(F.mcap, 0) + ' Mrd. $' : '–'}</b>${shm && shm.st !== 'ok' ? ` <span class="dim">(${esc(shm.st)})</span>` : ''}</span><span class="pill">Letztes Geschäftsjahr bis <b>${F.fy ? F.fy.split('-').reverse().join('.') : '–'}</b></span>
         ${pv('pe', 'KGV')}${pv('fpe', 'KGV erwartet')}${pv('cape', 'Shiller-KGV')}${pv('ps', 'KUV')}${pv('ev_ebitda', 'EV/EBITDA')}${pv('fcf_y', 'FCF-Rendite')}${pv('pb', 'KBV')}${pv('dy', 'Dividendenrendite')}${pv('short', 'Short-Quote')}${pv('dtc', 'Tage zum Eindecken')}${F.fs ? `<span class="pill" title="Piotroski F-Score, 12 Monate bis ${dmyS(F.fs.d)}; Einzelheiten unten">F-Score <b>${F.fs.s}${F.fs.n !== 9 ? ' von ' + F.fs.n : ' von 9'}</b> <span class="fv-chip ${fsCls(F.fs.s, F.fs.n)}">${esc(fsTxt(F.fs.s, F.fs.n))}</span></span>` : ''}${F.az ? `<span class="pill" title="Altman Z-Score, Bilanz zum ${dmyS(F.az.d)}; Einzelheiten unten">Z-Score <b>${nf(F.az.z, 2)}</b> <span class="fv-chip ${azCls(F.az.z)}">${esc(azTxt(F.az.z))}</span></span>` : ''}${F.ms ? `<span class="pill" title="Beneish M-Score, 12 Monate bis ${dmyS(F.ms.d)}; Einzelheiten unten">M-Score <b>${nf(F.ms.m, 2)}</b> <span class="fv-chip ${msCls(F.ms.m)}">${esc(msTxt(F.ms.m))}</span></span>` : ''}</div>
       ${F.hint ? `<div class="note"><b>Hinweis:</b> ${esc(F.hint)}.</div>` : ''}
+      ${F.note ? `<div class="note"><b>Hinweis:</b> ${esc(F.note)}.</div>` : ''}
       ${shm && shm.st !== 'ok' ? `<div class="note"><b>Aktienzahl ${esc(shm.st)}:</b> ${esc(shm.g || '')}.</div>` : shm && shm.g ? `<div class="note">Aktienzahl: ${esc(shm.g)}.</div>` : ''}
       <div class="note">Heutige Bewertung = heutiger Kurs mit den Zahlen der letzten 12 Monate${F.ttm ? ' bis ' + F.ttm.split('-').reverse().join('.') : ''} (Quartals- und Jahresberichte bei der SEC; Bilanz zum jüngsten Quartal). Die Grafiken zeigen je Kennzahl den Verlauf; die Fläche und die gestrichelten Linien markieren Minimum, Median und Maximum im gewählten Zeitraum.</div>
     </div></section>`;
@@ -2796,7 +2812,7 @@ window.renderRohstoffe = async function () {
   }
   if (MODE === 'firmen') {
     $('#macroView').hidden = true; $('#fiView').hidden = false;
-    document.querySelector('.brand .sub').textContent = 'Unternehmensbewertung · S&P 500 · SEC-Jahresberichte';
+    document.querySelector('.brand .sub').textContent = 'Unternehmensbewertung · S&P 500, Nasdaq 100, Dow Jones · SEC-Jahresberichte';
     try { await window.renderFirmen(); }
     catch (e) { $('#fiView').innerHTML = '<div class="panel err">Die Unternehmensdaten (firmen_index.json) konnten nicht geladen werden. Bitte die Seite neu laden.</div>'; console.error(e); }
     return;

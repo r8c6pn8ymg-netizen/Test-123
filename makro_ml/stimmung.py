@@ -219,7 +219,7 @@ def firm_short_series(folder: Path = OUT / "firmen") -> list[dict]:
     for f in sorted(folder.glob("*.json")):
         for firm in json.loads(f.read_text(encoding="utf-8")).get("firms", []):
             s = (firm.get("m") or {}).get("short")
-            if s:
+            if s and "SPX" in firm.get("x", ["SPX"]):   # nur S&P-500-Firmen (Median S&P 500)
                 out.append(s)
     return out
 

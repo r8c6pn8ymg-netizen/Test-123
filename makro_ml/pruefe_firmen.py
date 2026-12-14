@@ -153,7 +153,8 @@ def check_bilanz(ticker: str, cik: int) -> list[dict]:
 
 
 def main(tickers: list[str] | None = None) -> int:
-    sp = firmen.sp500(False)
+    sp = firmen.universe(False)[0]
+    sp = sp[sp["form"] == "10-K"]   # nur Firmen mit US-Jahresbericht (IFRS-Firmen haben noch keine Kennzahlen)
     if tickers:
         sp = sp[sp["ticker"].isin(tickers)]
     res = []

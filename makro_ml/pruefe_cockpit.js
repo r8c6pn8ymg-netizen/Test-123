@@ -144,8 +144,21 @@ const ROOT = __dirname + path.sep;
         // Fairer Wert: Uebersicht aller Firmen (Zeilen = Firmen im Index) und Band-Chart der gewaehlten Firma
         const fvc = await p.evaluate(() => [document.querySelectorAll('#fiFairAll tr.fi-row').length, document.querySelectorAll('#fiFairAll .fv-chip').length,
           !!document.querySelector('#fi_fv svg path[d^="M"]'), document.querySelectorAll('#fiFair .fv-card').length]);
-        const nFirms = JSON.parse(fs.readFileSync(ROOT + 'output/firmen_index.json', 'utf8')).firms.length;
-        if (fvc[0] !== nFirms) errs.push(`Fairer Wert: ${fvc[0]} von ${nFirms} Firmen in der Übersicht`);
+        const FI = JSON.parse(fs.readFileSync(ROOT + 'output/firmen_index.json', 'utf8'));
+        const nFirms = FI.firms.length, inI = (f, k) => (f.x || ['SPX']).includes(k);
+        const nSpx = FI.firms.filter(f => inI(f, 'SPX')).length;   // Standard-Auswahl beim ersten Aufruf: S&P 500
+        if (fvc[0] !== nSpx) errs.push(`Fairer Wert: ${fvc[0]} von ${nSpx} S&P-500-Firmen in der Übersicht`);
+        // Index-Auswahl: je Index so viele Zeilen in Liste und Fairer-Wert-Uebersicht wie Mitglieder in der Datei
+        for (const ind of (FI.indices || [])) {
+          await p.selectOption('#fiIdx', ind.id); await p.waitForTimeout(300);
+          const want = FI.firms.filter(f => inI(f, ind.id)).length;
+          const got = await p.evaluate(() => [document.querySelectorAll('#fiFairAll tr.fi-row').length, document.querySelectorAll('#fiTable tr.fi-row').length, document.querySelector('#fiTitle').textContent]);
+          if (got[0] !== want || got[1] !== want || want !== ind.count || !got[2].includes(ind.n)) errs.push(`Index ${ind.n}: ${got[0]}/${got[1]} Zeilen statt ${want} (Datei ${ind.count})`);
+          if (ind.id === 'DJI' && want !== 30) errs.push(`Index Dow Jones: ${want} statt 30 Firmen`);
+          if (ind.id === 'NDX' && (want < 95 || want > 105)) errs.push(`Index Nasdaq 100: ${want} Firmen`);
+          if (ind.id === 'DAX' && want !== 40) errs.push(`Index DAX: ${want} statt 40 Firmen`);
+        }
+        if ((FI.indices || []).length) { await p.selectOption('#fiIdx', 'SPX'); await p.waitForTimeout(300); }
         if (fvc[1] < nFirms / 2) errs.push(`Fairer Wert: nur ${fvc[1]} Einordnungen`);
         if (!fvc[2] || fvc[3] !== 4) errs.push('Fairer Wert: Band-Chart oder Karten fehlen');
         // Piotroski F-Score: Feld im Kopf der Firma und Tabelle der 9 Fragen (Punkte + nicht gemeldete = 9)

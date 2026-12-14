@@ -78,7 +78,24 @@ Zufallskontrolle 0 von 2.304. Anzeige wie „Alle Kandidaten“ (kalibrierte Pro
 Einmaliges Einfrieren: `python3 auswahl.py --einfrieren-andere`.
 
 Reiter **Unternehmensbewertung (Mikro)**: `firmen.py` (läuft in `pipeline.py` mit; warm ca. 4 Min. (gemessen 3 Min. 48 s, vorher 17 Min. 13 s bei byte-gleichen Ergebnissen), an Tagen mit abgelaufenem SEC-Zwischenspeicher – 6 Tage – oder nach einer Änderung von `CACHE_VERSION` ca. 12–17 s je Firma, also ca. 100–140 Min., begrenzt durch die SEC-Abfragegrenze)
-schreibt `output/firmen_index.json` und `output/firmen/<Buchstabe>.json` für alle S&P-500-Firmen (Liste Wikipedia).
+schreibt `output/firmen_index.json` und `output/firmen/<Buchstabe>.json` für alle Firmen aus S&P 500, Nasdaq 100 und
+Dow Jones (Listen Wikipedia: S&P-Tabelle, Nasdaq-100-Tabelle, Dow-Navigationsleiste; Firmen in mehreren Indizes nur einmal
+berechnet, Feld `x` = Indizes; Auswahlliste „Index“ im Reiter). Nasdaq-Firmen außerhalb des S&P 500: CIK aus
+`company_tickers.json` der SEC, Formular aus den SEC-Einreichungen. Ausländische Firmen (20-F/40-F, auch IFRS) bekommen
+dieselben Kennzahlen: IFRS-Posten werden auf die US-GAAP-Namen abgebildet, Beträge je Bericht in der Hauptwährung mit
+FRED-Kursen in Dollar umgerechnet (Bilanz: Stichtagskurs, Umsatz/Gewinn: Durchschnitt des Zeitraums; ohne Kurs kein Wert),
+ADS-Verhältnis berücksichtigt (PDD 1 ADS = 4 Aktien); nur Jahreszahlen, keine Quartale (Hinweis im Kopf der Firma).
+Analystenschätzungen von Yahoo in fremder Berichtswährung werden mit dem letzten FRED-Kurs (höchstens 14 Tage alt) in Dollar
+umgerechnet, sonst entfallen sie. Ohne Jahreszahlen bei der SEC (neue Abspaltungen, z. B. HONA, VYLR; SPCX ohne
+Jahresbericht) bleibt die Firma leer.
+DAX (Liste: Wikipedia-Tabelle „constituents“, 38–40 Werte nötig, sonst Hinweis): Firmen mit eigenen SEC-Berichten
+(SAP, Fresenius Medical Care, Qiagen; Tabelle `DAX_SEC`) laufen über die SEC wie oben; alle übrigen über Yahoo
+(Gewinn- und Verlustrechnung, Bilanz, Cashflow; Zwischenspeicher `cache/yahoo_fin/`, 6 Tage, Formular „YAHOO“).
+Stichprobe gegen die geprüften 20-F-Berichte (dieselben Abschlüsse wie auf den IR-Seiten): SAP und FME 2023–2025 auf
+den Euro gleich, Deutsche Bank Bilanzsumme innerhalb 0,3 % (Rundung); daher keine regelmäßige Abfrage der IR-Seiten.
+Yahoo liefert nur ca. 5 Jahre; als Einreichungsdatum gilt die gesetzliche Frist (Jahr 120, Quartal 90 Tage, höchstens
+Abrufdatum); Beträge in Dollar umgerechnet wie oben, Kurschart in Euro (Heimatbörse), kein FINRA-Leerverkauf.
+Der Leerverkaufs-Median im Reiter Sentiment zählt weiter nur S&P-500-Firmen.
 Jahreszahlen aus den 10-K-Berichten der SEC (XBRL), Kurse Yahoo (monatlich, split-bereinigt). 20 Kennzahlen (Umsatz, Margen,
 Free Cashflow, ROE, Verschuldung, KGV, KUV, KBV, FCF-Rendite, Dividendenrendite …), je mit Zeitraum Max/10/5 J, Bandbreite
 (Min/Median/Max) und Fadenkreuz. Bewertung über die Zeit nutzt nur die Erstveröffentlichung ab ihrem Einreichungsdatum

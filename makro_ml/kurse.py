@@ -51,7 +51,7 @@ def download(tickers: list[str], interval: str, period: str, chunk: int = 100) -
     import yfinance as yf
     parts = []
     for i in range(0, len(tickers), chunk):
-        yt = [t.replace(".", "-") for t in tickers[i:i + chunk]]
+        yt = [firmen.yahoo_sym(t) for t in tickers[i:i + chunk]]
         for attempt in range(2):
             try:
                 d = yf.download(yt, period=period, interval=interval, auto_adjust=False, progress=False,
@@ -136,7 +136,7 @@ def decode(e: dict) -> list[float]:
 
 def main() -> int:
     t0 = time.time()
-    tickers = firmen.sp500(False)["ticker"].tolist()
+    tickers = firmen.universe(False)[0]["ticker"].tolist()   # S&P 500 plus Nasdaq-100-Firmen ausserhalb
     raw = {}
     for src in sorted({iv[2] for iv in INTERVALS}):
         raw[src] = download(tickers, *src)

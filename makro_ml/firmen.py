@@ -24,12 +24,12 @@ import re
 import sys
 import time
 import urllib.request
+import zlib
 from pathlib import Path
 
+import data_sources as ds
 import numpy as np
 import pandas as pd
-
-import data_sources as ds
 
 OUT = Path(__file__).parent / "output"
 SEC_DIR = ds.CACHE / "sec"
@@ -277,6 +277,199 @@ def sp500(refresh: bool) -> pd.DataFrame:
     return t[["ticker", "name", "sector", "industry", "cik"]]
 
 
+class _NoUSReport(Exception):
+    """Kein US-Jahresbericht (10-K): Firma bleibt mit Kurschart in der Liste."""
+
+
+# Indizes fuer die Auswahl im Reiter (Reihenfolge = Klickliste). Mitglieder laut Wikipedia wie beim S&P 500.
+INDICES = [("SPX", "S&P 500"), ("NDX", "Nasdaq 100"), ("DJI", "Dow Jones"), ("DAX", "DAX")]
+DAX_URL = "https://en.wikipedia.org/wiki/DAX"
+# DAX-Firmen mit Jahresbericht bei der SEC (20-F): dort ueber den US-Ticker (ADR/NYSE) mit langer Historie
+# (Deutsche Bank nicht: meldet den Gewinn der Aktionaere seit 2024 nicht mehr im SEC-Datensatz -> Yahoo)
+DAX_SEC = {"SAP.DE": ("SAP", 1000184), "FME.DE": ("FMS", 1333141), "QIA.DE": ("QGEN", 1015820)}
+# Uebrige DAX-Firmen: Zahlen von Yahoo Finance (stimmen in der Stichprobe exakt mit den Geschaeftsberichten ueberein,
+# siehe pruefe_dax.py); Pseudo-Nummer statt SEC-CIK
+YAHOO_BASE = 9_000_000_000
+YAHOO_CIK: dict[int, str] = {}
+PRIME_GICS = {"Automotive": "Consumer Discretionary", "Apparel": "Consumer Discretionary", "E-Commerce": "Consumer Discretionary",
+              "Consumer goods": "Consumer Staples", "Consumer Goods": "Consumer Staples", "Chemicals": "Materials",
+              "Construction Materials": "Materials", "Pharmaceuticals": "Health Care", "Healthcare": "Health Care",
+              "Medical Equipment": "Health Care", "Biotech": "Health Care", "Financial Services": "Financials",
+              "Insurance": "Financials", "Technology": "Information Technology", "Telecommunication": "Communication Services",
+              "Utilities": "Utilities", "Real Estate": "Real Estate", "Logistics": "Industrials", "Industrials": "Industrials",
+              "Aerospace & Defence": "Industrials", "Mechanical Engineering": "Industrials", "Distribution": "Industrials",
+              "Energy technology": "Industrials"}
+NDX_URL = "https://en.wikipedia.org/wiki/List_of_NASDAQ-100_companies"
+DJI_URL = "https://en.wikipedia.org/wiki/Template:Dow_Jones_Industrial_Average_companies"
+SEC_TICKERS_URL = "https://www.sec.gov/files/company_tickers.json"
+# Branchen der Nasdaq-Liste (ICB) auf die Namen der S&P-Liste (GICS); nur fuer Firmen ausserhalb des S&P 500
+ICB_GICS = {"Technology": "Information Technology", "Telecommunications": "Communication Services",
+            "Health Care": "Health Care", "Financials": "Financials", "Real Estate": "Real Estate",
+            "Consumer Discretionary": "Consumer Discretionary", "Consumer Staples": "Consumer Staples",
+            "Industrials": "Industrials", "Basic Materials": "Materials", "Energy": "Energy", "Utilities": "Utilities"}
+
+
+def _cached_page(name: str, url: str, ua: str, refresh: bool) -> str:
+    """Seite mit Tages-Zwischenspeicher; ohne Netz bleibt der letzte Stand (wie sp500)."""
+    path = ds.CACHE / name
+    if refresh or not path.exists() or time.time() - path.stat().st_mtime > 86400:
+        try:
+            path.write_bytes(_get(url, ua))
+        except Exception:
+            if not path.exists():
+                raise
+    return path.read_text(encoding="utf-8")
+
+
+def _wiki_links(html: str) -> list[str]:
+    """Artikel-Links (ohne Namensraum) in Reihenfolge, HTML-Entities aufgeloest."""
+    import html as _h
+    import urllib.parse
+    out = []
+    for x in re.findall(r'href="(?:https://en\.wikipedia\.org)?/wiki/([^"#:]+)"', html):
+        x = _h.unescape(urllib.parse.unquote(x))
+        if x not in out:
+            out.append(x)
+    return out
+
+
+def sp_article_tickers(sp_html: str) -> dict[str, str]:
+    """Wikipedia-Artikel -> Ticker aus der S&P-Tabelle (bei zwei Gattungen gilt die erste, z. B. GOOGL vor GOOG)."""
+    tb = sp_html[sp_html.find('id="constituents"'):]
+    tb = tb[:tb.find("</table>")]
+    out: dict[str, str] = {}
+    for row in re.findall(r"<tr[^>]*>(.*?)</tr>", tb, re.S):
+        cells = re.findall(r"<td[^>]*>(.*?)</td>", row, re.S)
+        if len(cells) < 2:
+            continue
+        links = _wiki_links(cells[1])
+        if links:
+            out.setdefault(links[0], re.sub(r"<[^>]+>", "", cells[0]).strip())
+    return out
+
+
+def ndx_members(html: str) -> pd.DataFrame:
+    for t in pd.read_html(io.StringIO(html)):
+        if "Ticker" in t.columns and "Company" in t.columns and len(t) >= 90:
+            ic = next((c for c in t.columns if str(c).startswith("ICB Industry")), None)
+            return pd.DataFrame({"ticker": t["Ticker"].astype(str).str.strip().str.replace(".", "-", regex=False),
+                                 "name": t["Company"].astype(str).str.strip(),
+                                 "icb": t[ic].astype(str).str.strip() if ic else ""})
+    raise ValueError("Nasdaq-100-Tabelle nicht gefunden")
+
+
+def dji_members(html: str, art2t: dict[str, str]) -> list[str]:
+    """Dow-Mitglieder aus der Wikipedia-Navigationsleiste: Artikel -> Ticker ueber die S&P-Tabelle."""
+    body = html[html.find("navbox-list"):]
+    arts = [a for a in _wiki_links(body) if a in art2t]
+    return [art2t[a] for a in arts]
+
+
+def dax_members(html: str) -> pd.DataFrame:
+    """DAX-Mitglieder aus der Wikipedia-Tabelle 'constituents': Yahoo-Ticker (z. B. SIE.DE), Name, Branche."""
+    tb = html[html.find('id="constituents"'):]
+    tb = tb[:tb.find("</table>")]
+    rows = []
+    for row in re.findall(r"<tr[^>]*>(.*?)</tr>", tb, re.S):
+        cells = [_h_text(c) for c in re.findall(r"<td[^>]*>(.*?)</td>", row, re.S)]
+        if len(cells) >= 4 and re.fullmatch(r"[A-Z0-9]{1,6}\.[A-Z]{2}", cells[0]):
+            rows.append({"ticker": cells[0], "name": cells[2], "sector": PRIME_GICS.get(cells[3], cells[3] or "–")})
+    return pd.DataFrame(rows)
+
+
+def _h_text(x: str) -> str:
+    import html as _h
+    return _h.unescape(re.sub(r"<[^>]+>", "", x)).replace("\xa0", " ").strip()
+
+
+def yahoo_sym(t: str) -> str:
+    """Ticker fuer Yahoo: US-Gattungen mit Bindestrich (BRK.B -> BRK-B), Boersenkuerzel bleiben (SIE.DE)."""
+    return t if re.search(r"\.[A-Z]{2}$", t) else t.replace(".", "-")
+
+
+def _annual_form(cik: int) -> str | None:
+    """Art des juengsten Jahresberichts bei der SEC: 10-K (US-Bilanzierung) oder 20-F/40-F (meist IFRS)."""
+    s = json.loads(_get(f"https://data.sec.gov/submissions/CIK{cik:010d}.json", SEC_UA))
+    time.sleep(0.12)
+    return next((f for f in s["filings"]["recent"]["form"] if f in ("10-K", "20-F", "40-F")), None)
+
+
+def universe(refresh: bool) -> tuple[pd.DataFrame, list[str]]:
+    """Alle Firmen des Reiters: S&P 500 plus Nasdaq-100-Firmen ausserhalb des S&P 500, Spalte idx = Indizes.
+    Faellt eine Mitgliederliste aus, bleibt die Firma nur im S&P 500 (Meldung in missing)."""
+    sp = sp500(refresh)
+    sp["idx"] = [["SPX"] for _ in range(len(sp))]
+    sp["form"] = "10-K"
+    missing: list[str] = []
+    ua = "Mozilla/5.0 (compatible; makro-ml-cockpit)"
+    try:
+        art2t = sp_article_tickers((ds.CACHE / "sp500_wiki.html").read_text(encoding="utf-8"))
+        dji = dji_members(_cached_page("dji_wiki.html", DJI_URL, ua, refresh), art2t)
+        if not 28 <= len(dji) <= 30:
+            raise ValueError(f"{len(dji)} statt 30 Mitglieder erkannt")
+        for i in sp.index[sp["ticker"].isin(dji)]:
+            sp.at[i, "idx"] = sp.at[i, "idx"] + ["DJI"]
+    except Exception as e:
+        missing.append(f"Dow-Jones-Liste ({type(e).__name__}: {str(e)[:60]})")
+    try:
+        nd = ndx_members(_cached_page("ndx_wiki.html", NDX_URL, ua, refresh))
+        for i in sp.index[sp["ticker"].isin(nd["ticker"])]:
+            sp.at[i, "idx"] = sp.at[i, "idx"] + ["NDX"]
+        extra = nd[~nd["ticker"].isin(sp["ticker"])]
+        path = ds.CACHE / "sec_company_tickers.json"
+        if refresh or not path.exists() or time.time() - path.stat().st_mtime > 6 * 86400:
+            try:
+                path.write_bytes(_get(SEC_TICKERS_URL, SEC_UA))
+            except Exception:
+                if not path.exists():
+                    raise
+        t2c = {v["ticker"].replace(".", "-"): int(v["cik_str"]) for v in json.loads(path.read_text()).values()}
+        forms_path = ds.CACHE / "sec_annual_form.json"
+        forms = json.loads(forms_path.read_text()) if forms_path.exists() else {}
+        rows = []
+        for r in extra.itertuples():
+            cik = t2c.get(r.ticker)
+            if cik is None:
+                missing.append(f"{r.ticker} ohne SEC-Nummer")
+                continue
+            if refresh or str(cik) not in forms:
+                try:
+                    forms[str(cik)] = _annual_form(cik)
+                except Exception:
+                    forms.setdefault(str(cik), None)
+            rows.append({"ticker": r.ticker, "name": r.name, "sector": ICB_GICS.get(r.icb, r.icb or "–"),
+                         "industry": "", "cik": cik, "idx": ["NDX"], "form": forms[str(cik)]})
+        forms_path.write_text(json.dumps(forms))
+        if rows:
+            sp = pd.concat([sp, pd.DataFrame(rows)], ignore_index=True)
+    except Exception as e:
+        missing.append(f"Nasdaq-100-Liste ({type(e).__name__}: {str(e)[:60]})")
+    try:
+        dx = dax_members(_cached_page("dax_wiki.html", DAX_URL, ua, refresh))
+        if not 38 <= len(dx) <= 40:
+            raise ValueError(f"{len(dx)} statt 40 Mitglieder erkannt")
+        rows = []
+        for r in sorted(dx.itertuples(), key=lambda x: x.ticker):
+            if r.ticker in DAX_SEC:
+                us, cik = DAX_SEC[r.ticker]
+                hit = sp.index[sp["ticker"] == us]
+                if len(hit):
+                    sp.at[hit[0], "idx"] = sp.at[hit[0], "idx"] + ["DAX"]
+                    continue
+                rows.append({"ticker": us, "name": r.name, "sector": r.sector, "industry": "", "cik": cik,
+                             "idx": ["DAX"], "form": "20-F"})
+            else:
+                cik = YAHOO_BASE + zlib.crc32(r.ticker.encode()) % 100_000_000   # fest je Ticker (Zwischenspeicher)
+                YAHOO_CIK[cik] = r.ticker
+                rows.append({"ticker": r.ticker, "name": r.name, "sector": r.sector, "industry": "", "cik": cik,
+                             "idx": ["DAX"], "form": "YAHOO"})
+        if rows:
+            sp = pd.concat([sp, pd.DataFrame(rows)], ignore_index=True)
+    except Exception as e:
+        missing.append(f"DAX-Liste ({type(e).__name__}: {str(e)[:60]})")
+    return sp, missing
+
+
 def _annual(facts: dict, concepts: list[str], instant: bool, fy_ends: set | None = None) -> pd.DataFrame:
     """Je Geschaeftsjahresende (end) ein Wert aus 10-K, Dauer ~1 Jahr (bzw. Stichtag); Konzepte nach Bevorzugung.
     Spalten: val/filed = zuletzt eingereichter (ggf. korrigierter) Wert, val0/filed0 = Wert der ERSTVEROEFFENTLICHUNG
@@ -325,8 +518,306 @@ def _annual(facts: dict, concepts: list[str], instant: bool, fy_ends: set | None
 PREDECESSOR = {2115436: 34088}  # ExxonMobil Holdings Corp (2026) <- Exxon Mobil Corp
 
 
+# ------------------------------------------------------------------ Auslaendische Firmen (SEC-Formular 20-F/40-F)
+# Werden in die Form der US-Firmen gebracht: Formular wie 10-K, IFRS-Posten auf die US-GAAP-Namen, Betraege der
+# Berichtswaehrung mit Wechselkursen der US-Notenbank (FRED) in Dollar, Aktien je gehandeltem ADS. Nur fuer die Firmen
+# in FOREIGN_CIKS (von main gesetzt); US-Firmen bleiben unveraendert. Ohne Wechselkurs entfaellt der Wert (nie geschaetzt).
+FOREIGN_CIKS: set[int] = set()
+FOREIGN_FORMS = {"20-F": "10-K", "20-F/A": "10-K/A", "40-F": "10-K", "40-F/A": "10-K/A"}
+# Waehrung -> (FRED-Reihe, Reihe in Waehrung je Dollar?)
+FX_FRED = {"EUR": ("DEXUSEU", False), "GBP": ("DEXUSUK", False), "CNY": ("DEXCHUS", True), "CAD": ("DEXCAUS", True),
+           "CHF": ("DEXSZUS", True), "JPY": ("DEXJPUS", True), "AUD": ("DEXUSAL", False), "SEK": ("DEXSDUS", True),
+           "DKK": ("DEXDNUS", True), "HKD": ("DEXHKUS", True), "KRW": ("DEXKOUS", True), "INR": ("DEXINUS", True)}
+# Gehandeltes ADS = so viele Stammaktien (Quelle: Deckblatt bzw. Depotbank-Angaben im 20-F)
+ADS_RATIO = {1737806: 4.0,   # PDD Holdings: 1 ADS = 4 Stammaktien der Klasse A (20-F, Item 12.D)
+             1333141: 0.5}   # Fresenius Medical Care: 2 ADS = 1 Aktie (20-F 2025; SAP 1:1, Qiagen ohne ADS)
+# IFRS (ifrs-full) -> US-GAAP-Name, den die Rechnung erwartet (erster vorhandener IFRS-Posten je Ziel gilt)
+IFRS_MAP = {
+    "Revenues": ["Revenue", "RevenueFromContractsWithCustomers"],
+    "CostOfRevenue": ["CostOfSales"],
+    "GrossProfit": ["GrossProfit"],
+    "OperatingIncomeLoss": ["ProfitLossFromOperatingActivities"],
+    "NetIncomeLoss": ["ProfitLossAttributableToOwnersOfParent"],
+    "ProfitLoss": ["ProfitLoss"],
+    "NetIncomeLossAttributableToNoncontrollingInterest": ["ProfitLossAttributableToNoncontrollingInterests"],
+    "EarningsPerShareDiluted": ["DilutedEarningsLossPerShare", "DilutedEarningsLossPerShareFromContinuingOperations"],
+    "EarningsPerShareBasic": ["BasicEarningsLossPerShare", "BasicEarningsLossPerShareFromContinuingOperations"],
+    "NetCashProvidedByUsedInOperatingActivities": ["CashFlowsFromUsedInOperatingActivities"],
+    "PaymentsToAcquirePropertyPlantAndEquipment": ["PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities",
+                                                   "PurchaseOfPropertyPlantAndEquipment"],
+    "DepreciationDepletionAndAmortization": ["DepreciationAndAmortisationExpense", "AdjustmentsForDepreciationAndAmortisationExpense"],
+    "PaymentsOfDividends": ["DividendsPaidClassifiedAsFinancingActivities", "DividendsPaid", "DividendsPaidToEquityHoldersOfParentClassifiedAsFinancingActivities"],
+    "WeightedAverageNumberOfDilutedSharesOutstanding": ["AdjustedWeightedAverageShares"],
+    "WeightedAverageNumberOfSharesOutstandingBasic": ["WeightedAverageShares"],
+    "StockholdersEquity": ["EquityAttributableToOwnersOfParent"],
+    "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest": ["Equity"],
+    "MinorityInterest": ["NoncontrollingInterests"],
+    "Assets": ["Assets"], "AssetsCurrent": ["CurrentAssets"], "LiabilitiesCurrent": ["CurrentLiabilities"],
+    "Liabilities": ["Liabilities"], "LiabilitiesAndStockholdersEquity": ["EquityAndLiabilities"],
+    "CashAndCashEquivalentsAtCarryingValue": ["CashAndCashEquivalents"],
+    "RetainedEarningsAccumulatedDeficit": ["RetainedEarnings"],
+    "AccountsReceivableNetCurrent": ["CurrentTradeReceivables", "TradeAndOtherCurrentReceivables"],
+    "PropertyPlantAndEquipmentNet": ["PropertyPlantAndEquipment"],
+    "OperatingLeaseRightOfUseAsset": ["RightofuseAssets"],
+    "OperatingLeaseLiability": ["LeaseLiabilities"],
+    "LongTermDebtNoncurrent": ["NoncurrentPortionOfNoncurrentBorrowings", "LongtermBorrowings"],
+    "LongTermDebtCurrent": ["CurrentPortionOfNoncurrentBorrowings"],
+    "ShortTermBorrowings": ["ShorttermBorrowings"],
+    "DebtCurrent": ["CurrentBorrowingsAndCurrentPortionOfNoncurrentBorrowings"],
+    "DebtLongtermAndShorttermCombinedAmount": ["Borrowings"],
+    "InterestExpense": ["FinanceCosts", "InterestExpense"],
+    "IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest": ["ProfitLossBeforeTax"],
+    "SellingGeneralAndAdministrativeExpense": ["SellingGeneralAndAdministrativeExpense"],
+    "GeneralAndAdministrativeExpense": ["AdministrativeExpense"],
+    "SellingExpense": ["DistributionCosts", "SellingExpense"],
+}
+_FX_CACHE: dict[str, pd.Series] = {}
+
+
+def usd_per(cur: str) -> pd.Series | None:
+    """Dollar je Einheit der Waehrung, taeglich (FRED); None ohne Reihe."""
+    if cur == "USD":
+        return None
+    if cur not in _FX_CACHE:
+        sid, inv = FX_FRED.get(cur, (None, False))
+        if sid is None:
+            _FX_CACHE[cur] = pd.Series(dtype=float)
+        else:
+            s = ds.fred(sid, False).dropna()
+            s = s[s > 0]
+            s.index = pd.DatetimeIndex(s.index)
+            _FX_CACHE[cur] = (1.0 / s) if inv else s
+    return _FX_CACHE[cur]
+
+
+def fx_rate(rate: pd.Series, start: str | None, end: str) -> float | None:
+    """Stichtag: letzter Kurs bis 7 Tage vor dem Stichtag; Zeitraum: Durchschnitt der Tageskurse im Zeitraum."""
+    if rate is None or rate.empty:
+        return None
+    e = pd.Timestamp(end)
+    if start:
+        w = rate[(rate.index >= pd.Timestamp(start)) & (rate.index <= e)]
+        return float(w.mean()) if len(w) >= 20 else None
+    w = rate[(rate.index <= e) & (rate.index >= e - pd.Timedelta(days=7))]
+    return float(w.iloc[-1]) if len(w) else None
+
+
+def normalize_foreign(facts: dict, ratio: float = 1.0, rates: dict | None = None) -> dict:
+    """Bringt die SEC-Daten einer auslaendischen Firma in die Form der US-Firmen (siehe FOREIGN_CIKS).
+    Je Bericht (accn) gilt die Waehrung mit den meisten Betraegen; Betraege anderer Waehrungen desselben Berichts
+    (z. B. Dollar-Komfortumrechnung) entfallen. rates: Waehrung -> Dollar-je-Einheit-Reihe (Tests), sonst FRED."""
+    src = dict(facts.get("us-gaap", {}))
+    ifrs = facts.get("ifrs-full", {})
+    for tgt, cands in IFRS_MAP.items():
+        c = next((c for c in cands if c in ifrs), None)
+        if not c:
+            continue
+        if tgt in src:   # Wechsel von US-GAAP zu IFRS (z. B. Fresenius Medical Care): beide Zeitraeume zusammen
+            units = {u: list(xs) for u, xs in src[tgt].get("units", {}).items()}
+            for u, xs in ifrs[c].get("units", {}).items():
+                units.setdefault(u, []).extend(xs)
+            src[tgt] = {"units": units}
+        else:
+            src[tgt] = ifrs[c]
+    money = lambda u: u not in ("shares", "pure") and not u.startswith("shares")   # noqa: E731
+    votes: dict[str, dict[str, int]] = {}
+    for v in src.values():
+        for u, xs in v.get("units", {}).items():
+            if money(u):
+                cur = u.split("/")[0]
+                for x in xs:
+                    votes.setdefault(x.get("accn", ""), {}).setdefault(cur, 0)
+                    votes[x.get("accn", "")][cur] += 1
+    main_cur = {a: max(c, key=c.get) for a, c in votes.items()}
+    out: dict = {}
+    for name, v in src.items():
+        units: dict[str, list] = {}
+        for u, xs in v.get("units", {}).items():
+            per_share, cur = u.endswith("/shares"), u.split("/")[0]
+            for x in xs:
+                form = FOREIGN_FORMS.get(x.get("form", ""), x.get("form", ""))
+                y = {**x, "form": form}
+                if u == "shares":
+                    y["val"] = float(x["val"]) / ratio
+                    units.setdefault("shares", []).append(y)
+                    continue
+                if not money(u):
+                    units.setdefault(u, []).append(y)
+                    continue
+                if main_cur.get(x.get("accn", "")) != cur:
+                    continue
+                if cur != "USD":
+                    rate = (rates or {}).get(cur) if rates is not None else usd_per(cur)
+                    r = fx_rate(rate, x.get("start"), x["end"])
+                    if r is None:
+                        continue
+                    y["val"] = float(x["val"]) * r
+                if per_share:
+                    y["val"] = float(y["val"]) * ratio
+                units.setdefault("USD/shares" if per_share else "USD", []).append(y)
+        if units:
+            out[name] = {"units": units}
+    res = {k: v for k, v in facts.items() if k not in ("us-gaap", "ifrs-full")}
+    res["us-gaap"] = out
+    if "dei" in res and ratio != 1.0:
+        d = res["dei"].get("EntityCommonStockSharesOutstanding")
+        if d:
+            res["dei"] = {**res["dei"], "EntityCommonStockSharesOutstanding": {"units": {"shares": [
+                {**x, "val": float(x["val"]) / ratio} for x in d.get("units", {}).get("shares", [])]}}}
+    return res
+
+
+# Yahoo-Zeilen -> US-GAAP-Namen (Zeitraum: GuV und Kapitalfluss; Stichtag: Bilanz); Vorzeichen -1 = Auszahlung positiv
+Y_DUR = {"Revenues": [("Total Revenue", 1), ("Operating Revenue", 1)], "CostOfRevenue": [("Cost Of Revenue", 1)],
+         "GrossProfit": [("Gross Profit", 1)], "OperatingIncomeLoss": [("Operating Income", 1)],
+         "NetIncomeLoss": [("Net Income Common Stockholders", 1)], "ProfitLoss": [("Net Income Including Noncontrolling Interests", 1)],
+         "NetIncomeLossAttributableToNoncontrollingInterest": [("Minority Interests", -1)],
+         "EarningsPerShareDiluted": [("Diluted EPS", 1)], "EarningsPerShareBasic": [("Basic EPS", 1)],
+         "WeightedAverageNumberOfDilutedSharesOutstanding": [("Diluted Average Shares", 1)],
+         "WeightedAverageNumberOfSharesOutstandingBasic": [("Basic Average Shares", 1)],
+         "IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest": [("Pretax Income", 1)],
+         "IncomeTaxExpenseBenefit": [("Tax Provision", 1)], "InterestExpense": [("Interest Expense", 1)],
+         "SellingGeneralAndAdministrativeExpense": [("Selling General And Administration", 1)],
+         "NetCashProvidedByUsedInOperatingActivities": [("Operating Cash Flow", 1)],
+         "PaymentsToAcquirePropertyPlantAndEquipment": [("Capital Expenditure", -1)],
+         "DepreciationDepletionAndAmortization": [("Depreciation And Amortization", 1), ("Reconciled Depreciation", 1)],
+         "PaymentsOfDividends": [("Cash Dividends Paid", -1), ("Common Stock Dividend Paid", -1)]}
+Y_INST = {"StockholdersEquity": "Stockholders Equity", "MinorityInterest": "Minority Interest",
+          "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest": "Total Equity Gross Minority Interest",
+          "Assets": "Total Assets", "AssetsCurrent": "Current Assets", "LiabilitiesCurrent": "Current Liabilities",
+          "Liabilities": "Total Liabilities Net Minority Interest", "LongTermDebtNoncurrent": "Long Term Debt",
+          "DebtCurrent": "Current Debt", "CashAndCashEquivalentsAtCarryingValue": "Cash And Cash Equivalents",
+          "ShortTermInvestments": "Other Short Term Investments", "RetainedEarningsAccumulatedDeficit": "Retained Earnings",
+          "AccountsReceivableNetCurrent": "Accounts Receivable", "PropertyPlantAndEquipmentNet": "Net PPE"}
+Y_FILE_FY, Y_FILE_Q = 120, 90   # Veroeffentlichung spaetestens: Jahresbericht 4 Monate, Zwischenbericht 3 Monate (WpHG)
+YAHOO_DIR = ds.CACHE / "yahoo_fin"
+
+
+def _yahoo_tables(ticker: str, refresh: bool = False) -> dict:
+    """Jahres- und Quartalstabellen von Yahoo (Zwischenspeicher 6 Tage; ohne Netz der letzte Stand)."""
+    YAHOO_DIR.mkdir(parents=True, exist_ok=True)
+    path = YAHOO_DIR / f"{ticker}.json"
+    if path.exists() and not refresh and time.time() - path.stat().st_mtime < SEC_MAX_AGE_DAYS * 86400:
+        return json.loads(path.read_text())
+    try:
+        import yfinance as yf
+        tk = yf.Ticker(ticker)
+        out = {"cur": tk.info.get("financialCurrency"), "fetched": pd.Timestamp.now(tz="UTC").strftime("%Y-%m-%d")}
+        for k in ("income_stmt", "balance_sheet", "cashflow", "quarterly_income_stmt", "quarterly_balance_sheet",
+                  "quarterly_cashflow"):
+            df = getattr(tk, k)
+            out[k] = {} if df is None or df.empty else {str(c.date()): {r: (None if pd.isna(v) else float(v))
+                                                                        for r, v in df[c].items()} for c in df.columns}
+        if not out["income_stmt"]:
+            raise ValueError("keine Jahreszahlen bei Yahoo")
+        path.write_text(json.dumps(out))
+        return out
+    except Exception:
+        if path.exists():
+            return json.loads(path.read_text())
+        raise
+
+
+def yahoo_facts(tb: dict) -> dict:
+    """Yahoo-Tabellen in die Form der SEC-Daten (us-gaap, Waehrung der Berichte). Jahreswerte als 10-K, Quartale als
+    10-Q (3 Monate und aufgelaufen seit Geschaeftsjahresbeginn); eingereicht = gesetzliche Frist nach Stichtag
+    (Yahoo liefert kein Datum, die Frist ist die spaeteste Veroeffentlichung -> kein Blick in die Zukunft)."""
+    cur = tb.get("cur") or "EUR"
+    fetched = pd.Timestamp(tb.get("fetched") or pd.Timestamp.now(tz="UTC").strftime("%Y-%m-%d"))
+    # veroeffentlicht spaetestens zur gesetzlichen Frist - und sicher schon, wenn Yahoo den Wert beim Abruf hatte
+    filed_at = lambda e, lag: str(min(e + pd.Timedelta(days=lag), fetched).date())  # noqa: E731
+    g: dict = {}
+    add = lambda c, u, x: g.setdefault(c, {"units": {}})["units"].setdefault(u, []).append(x)  # noqa: E731
+    unit = lambda c: "shares" if "Shares" in c else (cur + "/shares" if c.startswith("EarningsPerShare") else cur)  # noqa: E731
+    day = pd.Timedelta(days=1)
+    fy_ends = sorted(pd.Timestamp(e) for e in tb.get("income_stmt", {}))
+    for e in fy_ends:
+        es = str(e.date())
+        start = str((e - pd.DateOffset(years=1) + day).date())
+        meta = {"form": "10-K", "fp": "FY", "accn": "YA" + es, "filed": filed_at(e, Y_FILE_FY)}
+        for st in ("income_stmt", "cashflow"):
+            col = tb.get(st, {}).get(es, {})
+            for c, cands in Y_DUR.items():
+                v = next(((col[r], sg) for r, sg in cands if col.get(r) is not None), None)
+                if v is not None and c not in {k for k, xs in g.items() if any(x["end"] == es and x.get("start") == start
+                                                                                  for u in xs["units"].values() for x in u)}:
+                    add(c, unit(c), {"start": start, "end": es, "val": v[0] * v[1], **meta})
+        col = tb.get("balance_sheet", {}).get(es, {})
+        for c, r in Y_INST.items():
+            if col.get(r) is not None:
+                add(c, cur, {"end": es, "val": col[r], **meta})
+    # Quartale: 3 Monate und aufgelaufen seit Beginn des Geschaeftsjahres (nur lueckenlos)
+    q = {}
+    for st in ("quarterly_income_stmt", "quarterly_cashflow"):
+        for es, col in tb.get(st, {}).items():
+            q.setdefault(es, {}).update({k: v for k, v in col.items() if v is not None})
+    fy_months = {e.month for e in fy_ends}
+    for es in sorted(q):
+        e = pd.Timestamp(es)
+        if e in fy_ends or not fy_ends:
+            continue
+        fs = max([f for f in fy_ends if f < e] + [e - pd.DateOffset(months=((e.month - max(fy_months)) % 12))])
+        qs = [pd.Timestamp(x) for x in sorted(q) if fs < pd.Timestamp(x) <= e]
+        meta = {"form": "10-Q", "fp": "Q", "accn": "YQ" + es, "filed": filed_at(e, Y_FILE_Q)}
+        for c, cands in Y_DUR.items():
+            vals = []
+            for qe in qs:
+                col = q.get(str(qe.date()), {})
+                v = next((col[r] * sg for r, sg in cands if col.get(r) is not None), None)
+                vals.append(v)
+            if not vals or vals[-1] is None:
+                continue
+            if "Shares" in c:   # Durchschnittsaktien: nur das Quartal selbst
+                add(c, unit(c), {"start": str((e - pd.DateOffset(months=3) + day).date()), "end": es, "val": vals[-1], **meta})
+                continue
+            add(c, unit(c), {"start": str((e - pd.DateOffset(months=3) + day).date()), "end": es, "val": vals[-1], **meta})
+            # letzte 12 Monate = Summe der letzten 4 lueckenlosen Quartale (Yahoo hat zu wenige Quartale fuer den
+            # Weg Jahr + laufendes Jahr - Vorjahreszeitraum)
+            q4 = [pd.Timestamp(x) for x in sorted(q) if pd.Timestamp(x) <= e][-4:]
+            gaps = [(b_ - a_).days for a_, b_ in zip(q4, q4[1:])]
+            if len(q4) == 4 and all(85 <= x <= 95 for x in gaps) and c not in ("EarningsPerShareDiluted", "EarningsPerShareBasic"):
+                v4 = [next((q[str(x.date())][r] * sg for r, sg in cands if q[str(x.date())].get(r) is not None), None) for x in q4]
+                if None not in v4:
+                    add(c, unit(c), {"start": str((e - pd.DateOffset(years=1) + day).date()), "end": es, "val": float(sum(v4)), **meta})
+            months = round((e - fs).days / 30.44)
+            if len(qs) * 3 == months and None not in vals and len(qs) > 1:
+                add(c, unit(c), {"start": str((fs + day).date()), "end": es, "val": float(sum(vals)), **meta})
+    for es, col in tb.get("quarterly_balance_sheet", {}).items():
+        if pd.Timestamp(es) in fy_ends:
+            continue
+        meta = {"form": "10-Q", "fp": "Q", "accn": "YQ" + es, "filed": filed_at(pd.Timestamp(es), Y_FILE_Q)}
+        for c, r in Y_INST.items():
+            if col.get(r) is not None:
+                add(c, cur, {"end": es, "val": col[r], **meta})
+    # Yahoo fuehrt fuer viele europaeische Firmen weder Gewinn je Aktie noch Durchschnittsaktien: dann zaehlen die
+    # Aktien im Umlauf am Stichtag laut Bilanz (berichteter Wert; Gewinn je Aktie = Gewinn / diese Aktien)
+    sh = "WeightedAverageNumberOfDilutedSharesOutstanding"
+    have = {(x.get("start"), x["end"]) for u in g.get(sh, {}).get("units", {}).values() for x in u}
+    for st, form, lag, months in (("balance_sheet", "10-K", Y_FILE_FY, 12), ("quarterly_balance_sheet", "10-Q", Y_FILE_Q, 3)):
+        for es, col in tb.get(st, {}).items():
+            e = pd.Timestamp(es)
+            if col.get("Ordinary Shares Number") is None or (form == "10-Q" and e in fy_ends):
+                continue
+            start = str((e - pd.DateOffset(months=months) + day).date())
+            if (start, es) not in have and not any(x_e == es for _s, x_e in have):
+                add(sh, "shares", {"start": start, "end": es, "val": col["Ordinary Shares Number"], "form": form,
+                                   "fp": "FY" if form == "10-K" else "Q", "accn": ("YA" if form == "10-K" else "YQ") + es,
+                                   "filed": filed_at(e, lag)})
+    dei = []
+    for st, lag in (("balance_sheet", Y_FILE_FY), ("quarterly_balance_sheet", Y_FILE_Q)):
+        for es, col in tb.get(st, {}).items():
+            if col.get("Ordinary Shares Number") is not None:
+                dei.append({"end": es, "val": col["Ordinary Shares Number"], "accn": "YS" + es,
+                            "filed": filed_at(pd.Timestamp(es), lag)})
+    return {"us-gaap": g, "dei": {"EntityCommonStockSharesOutstanding": {"units": {"shares": dei}}}}
+
+
 def _facts(cik: int) -> dict:
+    if cik in YAHOO_CIK:
+        return normalize_foreign(yahoo_facts(_yahoo_tables(YAHOO_CIK[cik])))
     facts = json.loads(_get(f"https://data.sec.gov/api/xbrl/companyfacts/CIK{cik:010d}.json", SEC_UA))["facts"]
+    if cik in FOREIGN_CIKS:
+        return normalize_foreign(facts, ADS_RATIO.get(cik, 1.0))
     if cik in PREDECESSOR:
         old = json.loads(_get(f"https://data.sec.gov/api/xbrl/companyfacts/CIK{PREDECESSOR[cik]:010d}.json", SEC_UA))["facts"]
         g = facts.setdefault("us-gaap", {})
@@ -421,6 +912,8 @@ def _report_rev_concept(cik: int) -> str | None:
     """Welcher Umsatz-Posten steht in der Gewinn- und Verlustrechnung des juengsten Jahresberichts? Bei mehreren
     Umsatzzeilen die Gesamtzeile (groesster Wert). Manche Firmen melden im Datensatz zusaetzlich einen anderen
     'Revenues'-Wert aus dem Anhang (z. B. Republic Services 19,0 statt 16,6 Mrd. $) - massgeblich ist die GuV."""
+    if cik in YAHOO_CIK:
+        return None
     try:
         import berichte
         reps = berichte.annual_reports(cik)
@@ -683,7 +1176,7 @@ def fundamentals(cik: int, refresh: bool) -> dict | None:
 def prices(tickers: list[str]) -> tuple[pd.DataFrame, pd.DataFrame, pd.Series, pd.Series]:
     """Monatsschlusskurse (split-bereinigt), Splits je Tag, letzter Tageskurs und dessen Datum."""
     import yfinance as yf
-    yt = [t.replace(".", "-") for t in tickers]
+    yt = [yahoo_sym(t) for t in tickers]
     m = yf.download(yt, period="max", interval="1mo", auto_adjust=False, actions=True, progress=False, threads=True, group_by="column")
     close = m["Close"].copy()
     splits = m["Stock Splits"].copy() if "Stock Splits" in m else pd.DataFrame(index=close.index, columns=close.columns)
@@ -696,6 +1189,37 @@ def prices(tickers: list[str]) -> tuple[pd.DataFrame, pd.DataFrame, pd.Series, p
     last.index = [c.replace("-", ".") for c in last.index]
     last_d.index = [c.replace("-", ".") for c in last_d.index]
     return close, splits, last, last_d
+
+
+PX_CUR = {"DE": "EUR", "PA": "EUR", "AS": "EUR", "MI": "EUR", "MC": "EUR"}   # Handelswaehrung nach Boersenkuerzel
+
+
+def prices_usd(close: pd.DataFrame, last: pd.Series, last_d: pd.Series) -> list[str]:
+    """Kurse ausserhalb der USA (z. B. SIE.DE in Euro) in Dollar: Monatsschluss x Wechselkurs-Monatsschluss (Yahoo, gleiche
+    Kerze), letzter Tageskurs x Wechselkurs desselben Tages (hoechstens 5 Tage zurueck). Ohne Kurs: Wert entfaellt.
+    Rueckgabe: Hinweise."""
+    import yfinance as yf
+    notes = []
+    by_cur: dict[str, list[str]] = {}
+    for t in close.columns:
+        m = re.search(r"\.([A-Z]{2})$", t)
+        if m and PX_CUR.get(m.group(1), "USD") != "USD":
+            by_cur.setdefault(PX_CUR[m.group(1)], []).append(t)
+    for cur, ts in by_cur.items():
+        sym = f"{cur}USD=X"
+        fm = yf.download(sym, period="max", interval="1mo", auto_adjust=False, progress=False)["Close"]
+        fd = yf.download(sym, period="1mo", interval="1d", auto_adjust=False, progress=False)["Close"]
+        fm, fd = (x.iloc[:, 0] if isinstance(x, pd.DataFrame) else x for x in (fm, fd))
+        for x in (fm, fd):
+            x.index = pd.DatetimeIndex(x.index).tz_localize(None) if getattr(x.index, "tz", None) else pd.DatetimeIndex(x.index)
+        rate_m = fm.reindex(close.index)
+        for t in ts:
+            close[t] = close[t] * rate_m
+            d = last_d.get(t)
+            r = fd[(fd.index <= d) & (fd.index >= d - pd.Timedelta(days=5))].dropna() if pd.notna(d) else fd.iloc[:0]
+            last[t] = float(last[t]) * float(r.iloc[-1]) if len(r) and pd.notna(last.get(t)) else np.nan
+        notes.append(f"{len(ts)} Kurse in {cur} mit {sym} in Dollar umgerechnet")
+    return notes
 
 
 # ------------------------------------------------------------------ Kennzahlen
@@ -1577,6 +2101,25 @@ def pack(m: dict, kinds: dict) -> dict:
 
 
 FWD_SRC: dict[str, str] = {}   # Quelle der Analystenschaetzung je Firma (Anzeige)
+FWD_CCY: dict[str, str | None] = {}   # Waehrung der Analystenschaetzung (Yahoo 'financialCurrency')
+
+
+def fwd_in_usd(fe: float | None, ccy: str | None, foreign: bool, today: str) -> float | None:
+    """Analystenschaetzung in Dollar je gehandelter Aktie. Yahoo liefert sie in der Berichtswaehrung der Firma
+    (z. B. Yuan bei PDD). Umrechnung mit dem letzten FRED-Kurs der letzten 14 Tage; ohne Kurs oder bei unbekannter
+    Waehrung einer auslaendischen Firma: kein Wert (nie geschaetzt)."""
+    if fe is None:
+        return None
+    if ccy in (None, ""):
+        return None if foreign else fe
+    if ccy == "USD":
+        return fe
+    rate = usd_per(ccy)
+    if rate is None or rate.empty:
+        return None
+    e = pd.Timestamp(today)
+    w = rate[(rate.index <= e) & (rate.index >= e - pd.Timedelta(days=14))]
+    return float(fe * w.iloc[-1]) if len(w) else None
 
 
 def _fwd_pick(est_1y, fwd) -> tuple[float | None, str | None]:
@@ -1596,13 +2139,14 @@ def _fwd_pick(est_1y, fwd) -> tuple[float | None, str | None]:
 def forward_eps(tickers: list[str]) -> dict[str, float]:
     """Erwarteter Gewinn je Aktie fuer das naechste Geschaeftsjahr (Durchschnitt der Analystenschaetzungen, Yahoo,
     siehe _fwd_pick). Fehlende Werte werden ausgelassen."""
-    import yfinance as yf
     from concurrent.futures import ThreadPoolExecutor
+
+    import yfinance as yf
 
     def one(t):
         for _ in range(2):
             try:
-                tk = yf.Ticker(t.replace(".", "-"))
+                tk = yf.Ticker(yahoo_sym(t))
                 info = tk.info
                 sh = info.get("sharesOutstanding")
                 SHARES_YAHOO[t] = float(sh) if sh else None   # nur Pruefausloeser (Plan 4.3), nie als Wert
@@ -1612,6 +2156,7 @@ def forward_eps(tickers: list[str]) -> dict[str, float]:
                 except Exception:
                     e1 = None
                 v, src = _fwd_pick(e1, info.get("forwardEps"))
+                FWD_CCY[t] = info.get("financialCurrency")
                 if src:
                     FWD_SRC[t] = src
                 return t, v
@@ -1796,28 +2341,29 @@ def backfill_fpe(tickers: list[str], hist: dict, today: str) -> int:
     """Verlauf des erwarteten KGV fuer die letzten 90 Tage nachtragen, wo er fehlt: Yahoo speichert die
     Analystenschaetzung fuer das naechste Geschaeftsjahr ('+1y') von heute und vor 7, 30, 60 und 90 Tagen; geteilt durch
     den Schlusskurs des jeweiligen Tages (split-bereinigt). Nur echte, damals gueltige Schaetzungen - nichts geschaetzt."""
-    import yfinance as yf
     from concurrent.futures import ThreadPoolExecutor
+
+    import yfinance as yf
     need = [t for t in tickers if len(hist.get(t, {})) < 3]
     if not need:
         return 0
 
     def trend(t):
         try:
-            tr = yf.Ticker(t.replace(".", "-")).eps_trend
+            tr = yf.Ticker(yahoo_sym(t)).eps_trend
             return t, tr.loc["+1y"] if tr is not None and "+1y" in tr.index else None
         except Exception:
             return t, None
     with ThreadPoolExecutor(4) as ex:
         tr = dict(ex.map(trend, need))
-    px = yf.download([t.replace(".", "-") for t in need], period="6mo", interval="1d", auto_adjust=False,
+    px = yf.download([yahoo_sym(t) for t in need], period="6mo", interval="1d", auto_adjust=False,
                      progress=False, threads=True, group_by="column")["Close"]
     if isinstance(px, pd.Series):
-        px = px.to_frame(need[0].replace(".", "-"))
+        px = px.to_frame(yahoo_sym(need[0]))
     px.index = pd.DatetimeIndex(px.index).tz_localize(None) if px.index.tz else pd.DatetimeIndex(px.index)
     n = 0
     for t in need:
-        row, col = tr.get(t), t.replace(".", "-")
+        row, col = tr.get(t), yahoo_sym(t)
         if row is None or col not in px:
             continue
         c = px[col].dropna()
@@ -1837,8 +2383,11 @@ def backfill_fpe(tickers: list[str], hist: dict, today: str) -> int:
 def main(refresh: bool = True) -> int:
     import berichte
     t0 = time.time()
-    sp = sp500(refresh)
+    sp, list_missing = universe(refresh)
+    FOREIGN_CIKS.update(int(c) for c, fm in zip(sp["cik"], sp["form"]) if fm in ("20-F", "40-F"))
     close, splits, last, last_d = prices(sp["ticker"].tolist())
+    for msg in prices_usd(close, last, last_d):
+        print("  " + msg, flush=True)
     try:   # US-Verbraucherpreise fuer das inflationsbereinigte Shiller-KGV
         cpi = ds.fred("CPIAUCSL", refresh).dropna()
         cpi.index = pd.DatetimeIndex(cpi.index).to_period("M").to_timestamp()
@@ -1862,10 +2411,12 @@ def main(refresh: bool = True) -> int:
         print(f"  Verlauf erwartetes KGV nachgetragen: {backfill_fpe(sp['ticker'].tolist(), hist, today)} Werte", flush=True)
     except Exception as e:
         print(f"  ! Nachtrag erwartetes KGV: {type(e).__name__}: {e}")
-    index, chunks, failed = [], {}, []
+    index, chunks, failed, pending = [], {}, [], []
     KINDS = {k: kind for k, _t, _u, kind, _e in METRICS}
     for i, r in enumerate(sp.itertuples()):
         try:
+            if r.form not in ("10-K", "20-F", "40-F", "YAHOO"):   # noch kein Jahresbericht bei der SEC
+                raise _NoUSReport(r.form)
             f = fundamentals(r.cik, refresh=False)  # Zwischenspeicher bis 6 Tage, danach neu (s. fundamentals)
             if f is None:
                 raise ValueError("keine SEC-Daten")
@@ -1873,7 +2424,12 @@ def main(refresh: bool = True) -> int:
             sps = splits[r.ticker].fillna(0) if r.ticker in splits else pd.Series(dtype=float)
             sps = sps[sps > 0]
             # Juengster Bericht: Bilanzzeilen (Schulden, Finanzierungssparte) und Deckblatt (Aktien je Gattung)
-            reps = berichte.all_reports(r.cik)
+            reps = [] if r.form == "YAHOO" else berichte.all_reports(r.cik)
+            ysh = ydate = None
+            if r.form == "YAHOO":   # Aktien im Umlauf am juengsten Bilanzstichtag (Yahoo, aus dem Bericht)
+                dsh = _s(f, "dei_shares")
+                if not dsh.empty:
+                    ysh, ydate = float(dsh["val"].iloc[-1]), str(dsh.index[-1].date())
             lastrep = reps[-1] if reps else None
             tb = berichte.filing_tables(lastrep.get("cik", r.cik), lastrep["acc"]) if lastrep else {}
             bsi = berichte.bs_items(tb.get("bs", {}))
@@ -1907,7 +2463,7 @@ def main(refresh: bool = True) -> int:
             ctx = dict(ticker=r.ticker, cik=r.cik, splits=sps, bs=bsi, multi=multi, ratio=ratio, eps_src=eps_src,
                        cover_raw_n=len((cover or {}).get("classes", [])),
                        finance_arm=arm, arm_groups=bsi.get("groups", []), debt_free=debt_free, class_cands=cands,
-                       cover_date=cover.get("date"), cover_shares=None if multi else traded_class(cover, r.ticker),
+                       cover_date=cover.get("date") or ydate, cover_shares=ysh if r.form == "YAHOO" else (None if multi else traded_class(cover, r.ticker)),
                        yahoo_shares=SHARES_YAHOO.get(r.ticker), aaa=aaa)
             m = compute(f, cs, sps, cpi=cpi, ctx=ctx)
             if not m:
@@ -1941,6 +2497,9 @@ def main(refresh: bool = True) -> int:
                     now["cape"] = px / avg
                     meta["cape"] = {"st": "ok", "d": fy, "g": "10 Geschäftsjahre bis " + fy}
             fe = fwd.get(r.ticker)
+            if FWD_SRC.get(r.ticker) == "forwardEps" and FWD_CCY.get(r.ticker) not in (None, "USD"):
+                fe = None   # Yahoo-Feld forwardEps: Waehrung bei Auslandsfirmen uneinheitlich -> kein Wert
+            fe = fwd_in_usd(fe, FWD_CCY.get(r.ticker), r.form in ("20-F", "40-F", "YAHOO"), today)
             if px and fe and fe > 0:   # Yahoo-Schaetzung gilt je gehandelter Aktie
                 now["fpe"] = px / fe
                 meta["fpe"] = {"st": "ok", "d": today, "g": "Analystenschätzung (Yahoo) für das nächste Geschäftsjahr" +
@@ -1951,7 +2510,7 @@ def main(refresh: bool = True) -> int:
                 m["fpe"] = {"d": [d for d, _ in h], "v": [x for _, x in h]}
             # Leerverkaeufe (FINRA): Nenner = ausstehende Aktien der gehandelten Gattung zum passenden Stichtag
             try:
-                sr = short_series(finra_short(r.ticker), cover_history(f, ctx), sps, base)
+                sr = None if r.form == "YAHOO" else short_series(finra_short(r.ticker), cover_history(f, ctx), sps, base)
                 if sr:
                     m["short"], m["dtc"], smeta = sr
                     now["short"] = sr[0]["v"][-1]
@@ -1965,7 +2524,7 @@ def main(refresh: bool = True) -> int:
             if fv:
                 now_ok = {k: now[k] for k in ("pe", "pb") if now.get(k) is not None and (k not in meta or meta[k].get("st") == "ok")}
                 now_ok["d"] = (meta.get("pe") or {}).get("d") or (str(base.index.max().date()) if not base.empty else None)
-                fvn, fvi = fair_now(fv, px, fwd.get(r.ticker), now_ok)
+                fvn, fvi = fair_now(fv, px, fe, now_ok)
                 for x in fvn.values():   # Abstand aus den gespeicherten (gerundeten) Werten: Tabelle, Karten und Nachrechnen stimmen ueberein
                     x["abst"] = round((_sig(px, 6) / _sig(x["v"]) - 1) * 100, 1) if px else None
                 fvm = pack({k: {"d": [str(d.date())[:7] for d in fv[k]], "v": list(fv[k].values())}
@@ -1996,27 +2555,43 @@ def main(refresh: bool = True) -> int:
                           "in": {k: [None if v is None else _sig(v, 9) for v in vv] for k, vv in ms["in"].items()}} if ms else None}
             ch = r.ticker[0].upper()
             chunks.setdefault(ch, []).append(rec)
-            index.append({"t": r.ticker, "n": r.name, "s": r.sector, "c": ch, "fy": fy, "mcap": rec["mcap"], "px": rec["px"],
+            rec["x"] = r.idx
+            if r.form in ("20-F", "40-F"):
+                rec["note"] = (f"Ausländische Firma (SEC-Formular {r.form}): nur Jahreszahlen, keine Quartale – Kennzahlen auf dem Stand "
+                               "des letzten Jahresberichts. Beträge in Dollar umgerechnet (Stichtagskurs für Bilanzposten, "
+                               "Jahresdurchschnitt für Umsatz und Gewinn; Kurse der US-Notenbank)"
+                               + (f", je ADS = {ADS_RATIO[int(r.cik)]:g} Aktien" if int(r.cik) in ADS_RATIO else ""))
+            if r.form == "YAHOO":
+                rec["note"] = ("Deutsche/europäische Firma ohne SEC-Bericht: Zahlen von Yahoo Finance (übernommen aus den "
+                               "Geschäftsberichten; Stichprobe gegen die SEC-Berichte von SAP und Fresenius Medical Care: "
+                               "identisch), nur rund 5 Jahre und 5 Quartale. Als Veröffentlichungstag gilt die gesetzliche "
+                               "Frist (Jahresbericht 4 Monate, Zwischenbericht 3 Monate nach Stichtag). Beträge und Kurs in "
+                               "Dollar umgerechnet (Zahlen: Kurse der US-Notenbank; Aktienkurs: Wechselkurs von Yahoo am "
+                               "selben Tag). Keine Leerverkaufsdaten (FINRA nur für US-Börsen)")
+            index.append({"t": r.ticker, "n": r.name, "s": r.sector, "c": ch, "x": r.idx, "fy": fy, "mcap": rec["mcap"], "px": rec["px"],
                           "fv": {k: [_sig(x["v"]), x["abst"]] for k, x in fvn.items()}, "zk": _sig(fvi.get("zk")),
                           "fs": [fs["s"], fs["n"], fs["d"]] if fs else None,
                           "az": [_sig(az["z"], 4), az["d"]] if az else None,
                           "ms": [_sig(ms["m"], 4), ms["d"]] if ms else None})
         except Exception as e:
-            failed.append(f"{r.ticker} ({type(e).__name__})")
+            ifrs = isinstance(e, _NoUSReport) and r.form in ("20-F", "40-F")
+            (pending if ifrs else failed).append(f"{r.ticker} ({r.form})" if ifrs else f"{r.ticker} ({type(e).__name__})")
             # trotzdem in die Liste (Kurschart ist da); Kennzahlen folgen mit dem ersten Jahresbericht
             px = float(last.get(r.ticker)) if pd.notna(last.get(r.ticker)) else None
-            rec = {"t": r.ticker, "n": r.name, "s": r.sector, "i": r.industry, "px": _sig(px, 6) if px else None,
+            rec = {"t": r.ticker, "n": r.name, "s": r.sector, "i": r.industry, "x": r.idx, "px": _sig(px, 6) if px else None,
                    "pxd": str(last_d.get(r.ticker).date()) if pd.notna(last_d.get(r.ticker)) else None,
                    "mcap": None, "fy": None, "now": {}, "m": {},
-                   "hint": "noch kein Jahresbericht (10-K) bei der SEC, z. B. weil neu abgespalten oder neu gelistet – "
-                           "Kennzahlen erscheinen automatisch mit dem ersten Jahresbericht"}
+                   "hint": (f"Jahresbericht nach internationalen Regeln (IFRS, SEC-Formular {r.form}) – diese Auswertung ist "
+                            "noch nicht eingebaut, deshalb nur der Kurschart" if ifrs else
+                            "noch kein Jahresbericht (10-K) bei der SEC, z. B. weil neu abgespalten oder neu gelistet – "
+                            "Kennzahlen erscheinen automatisch mit dem ersten Jahresbericht")}
             ch = r.ticker[0].upper()
             chunks.setdefault(ch, []).append(rec)
-            index.append({"t": r.ticker, "n": r.name, "s": r.sector, "c": ch, "fy": None, "mcap": None})
+            index.append({"t": r.ticker, "n": r.name, "s": r.sector, "c": ch, "x": r.idx, "fy": None, "mcap": None})
         if i % 50 == 0:
             print(f"  {i}/{len(sp)} … {time.time() - t0:.0f} s", flush=True)
-    if len(index) - len(failed) < 450:   # zu wenige Firmen: alten Stand NICHT ueberschreiben
-        print(f"FEHLER: nur {len(index) - len(failed)} Firmen mit Daten – Dateien nicht geschrieben")
+    if len(index) - len(failed) - len(pending) < 450:   # zu wenige Firmen: alten Stand NICHT ueberschreiben
+        print(f"FEHLER: nur {len(index) - len(failed) - len(pending)} Firmen mit Daten – Dateien nicht geschrieben")
         return 1
     try:
         FPE_HIST.write_text(json.dumps(hist))
@@ -2026,11 +2601,16 @@ def main(refresh: bool = True) -> int:
     for ch, recs in chunks.items():
         (OUT / "firmen" / f"{ch}.json").write_text(ds.to_json({"firms": recs}), encoding="utf-8")
     meta = {"generated": pd.Timestamp.now(tz="UTC").strftime("%Y-%m-%dT%H:%MZ"), "firms": index, "failed": failed,
+            "ifrs": pending, "indices": [{"id": k, "n": n, "count": sum(k in f["x"] for f in index)} for k, n in INDICES],
+            "list_missing": list_missing,
             "metrics": [{"id": k, "title": t, "unit": u, "kind": kind, "explain": e} for k, t, u, kind, e in METRICS],
-            "sources": "SEC (Jahresberichte 10-K, XBRL), Kurse Yahoo Finance, S&P-500-Liste Wikipedia"}
+            "sources": "SEC (Jahresberichte 10-K, XBRL), Kurse Yahoo Finance, Mitgliederlisten S&P 500, Nasdaq 100 und "
+                       "Dow Jones Wikipedia"}
     (OUT / "firmen_index.json").write_text(ds.to_json(meta), encoding="utf-8")
-    print(f"{len(index)} Firmen, {len(failed)} ohne Daten" + (f": {', '.join(failed)}" if failed else "") + f" · {time.time() - t0:.0f} s")
-    return 1 if len(index) - len(failed) < 450 else 0
+    print(f"{len(index)} Firmen, {len(failed)} ohne Daten" + (f": {', '.join(failed)}" if failed else "")
+          + (f", IFRS (folgt): {', '.join(pending)}" if pending else "")
+          + (f", Listen: {'; '.join(list_missing)}" if list_missing else "") + f" · {time.time() - t0:.0f} s")
+    return 1 if len(index) - len(failed) - len(pending) < 450 else 0
 
 
 if __name__ == "__main__":
