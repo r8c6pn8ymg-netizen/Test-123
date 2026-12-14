@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import json
 import sys
+import time
 import warnings
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -605,6 +606,10 @@ def run_soft(part: str, key: str, index_file: str, run, stale: dict, failed: lis
 def main(refresh: bool = True):
     today = pd.Timestamp(datetime.now(timezone.utc).date())  # Kalendertag in UTC (wie bisher auf dem Server)
     outs, stats = {}, {}
+    if refresh:  # alle Reihen des letzten Laufs gleichzeitig vorab laden (gleiche Adressen, nur schneller)
+        t0 = time.time()
+        ok, n = ds.vorab_laden()
+        print(f"Vorab geladen: {ok} von {n} Dateien · {time.time() - t0:.0f} s")
     for mode in ("fred", "alfred"):
         print(f"===== Variante {mode.upper()} =====")
         outs[mode], stats[mode] = run_mode(mode, refresh, today)
@@ -703,6 +708,7 @@ def main(refresh: bool = True):
               f"ALFRED {c['da_alfred']:5.1f} | {c['pass_alfred']:3d} | {c['post_alfred']}")
     if failed:
         print(f"FEHLER: {', '.join(failed)} fehlgeschlagen – diese Reiter zeigen den alten Stand.", file=sys.stderr)
+    ds.abrufe_speichern()
     return failed
 
 

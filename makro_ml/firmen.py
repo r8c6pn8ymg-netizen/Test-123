@@ -515,7 +515,9 @@ def _annual(facts: dict, concepts: list[str], instant: bool, fy_ends: set | None
 
 
 # Neue Holding mit neuer SEC-Nummer: die Jahresberichte davor stehen unter der alten Nummer (wird zusammengefuehrt)
-PREDECESSOR = {2115436: 34088}  # ExxonMobil Holdings Corp (2026) <- Exxon Mobil Corp
+PREDECESSOR = {2115436: 34088,    # ExxonMobil Holdings Corp (2026) <- Exxon Mobil Corp
+               2012383: 1364742,  # BlackRock, Inc. (neue Holding 2024) <- BlackRock Finance, Inc. (bis 2023 BlackRock, Inc.)
+               1996862: 1144519}  # Bunge Global SA (2023) <- Bunge Ltd
 
 
 # ------------------------------------------------------------------ Auslaendische Firmen (SEC-Formular 20-F/40-F)

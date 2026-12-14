@@ -7,7 +7,10 @@ genutzt, wenn er juenger als ``max_age_h`` Stunden ist.
 from __future__ import annotations
 
 import io
+import json
+import threading
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -43,24 +46,75 @@ def _download(url: str, tries: int = 4, headers: dict | None = None) -> bytes:
     raise RuntimeError(url)
 
 
+# Ein Prozess = ein Lauf: Mit refresh wird jede Datei hoechstens einmal je Lauf neu geladen (pipeline.py rechnet drei
+# Varianten, die dieselben Reihen nutzen). Gleiche Adresse am selben Tag -> gleiche Daten, nur ohne Mehrfach-Abruf.
+LAUF_START = time.time()
+ABRUFE: dict[str, str] = {}   # Datei -> Adresse aller Abrufe ohne eigene Kopfzeilen (fuer das Vorab-Laden des naechsten Laufs)
+MANIFEST = CACHE / "_abrufe.json"
+
+
+def _valid(raw: bytes, url: str) -> bytes:
+    head = raw[:200].lstrip()
+    if len(raw) < 20 or head[:1] in (b"<", b"{", b"["):  # HTML-/JSON-Fehlerseite statt CSV
+        raise ValueError(f"Unerwartete Antwort von {url[:60]}")
+    return raw
+
+
+def _write(path: Path, raw: bytes) -> None:
+    tmp = path.with_name(path.name + f".{threading.get_ident()}.tmp")
+    tmp.write_bytes(raw)
+    tmp.replace(path)
+
+
 def _cached(name: str, url: str, refresh: bool, max_age_h: float = 20, headers: dict | None = None) -> bytes:
     path = CACHE / name
+    if headers is None:
+        ABRUFE[name] = url
     if path.exists() and not refresh and time.time() - path.stat().st_mtime < max_age_h * 3600:
         return path.read_bytes()
+    if path.exists() and refresh and path.stat().st_mtime >= LAUF_START:   # in diesem Lauf schon neu geladen
+        return path.read_bytes()
     try:
-        raw = _download(url, headers=headers)
-        head = raw[:200].lstrip()
-        if len(raw) < 20 or head[:1] in (b"<", b"{", b"["):  # HTML-/JSON-Fehlerseite statt CSV
-            raise ValueError(f"Unerwartete Antwort von {url[:60]}")
-        tmp = path.with_suffix(".tmp")
-        tmp.write_bytes(raw)
-        tmp.replace(path)
+        raw = _valid(_download(url, headers=headers), url)
+        _write(path, raw)
         return raw
     except Exception as e:
         if path.exists():  # offline -> letzter Stand
             note_fallback(path, e)
             return path.read_bytes()
         raise
+
+
+def vorab_laden(threads: int = 6) -> tuple[int, int]:
+    """Laedt alle Dateien, die der letzte Lauf ueber _cached abgerufen hat, gleichzeitig neu (FRED antwortet je Abruf
+    erst nach ~8 s). Nur Erfolge werden gespeichert; Fehler bleiben still, der normale Abruf versucht es dann wie bisher
+    selbst (mit Wiederholungen und Rueckgriff). Rueckgabe: (geladen, Liste)."""
+    from concurrent.futures import ThreadPoolExecutor
+    try:
+        liste = json.loads(MANIFEST.read_text())
+    except Exception:
+        return 0, 0
+
+    def eins(item):
+        name, url = item
+        try:
+            _write(CACHE / name, _valid(_download(url, tries=2), url))
+            return 1
+        except Exception:
+            return 0
+    with ThreadPoolExecutor(threads) as ex:
+        ok = sum(ex.map(eins, sorted(liste.items())))
+    return ok, len(liste)
+
+
+def abrufe_speichern() -> None:
+    """Liste der Abrufe dieses Laufs fuer das Vorab-Laden morgen (bisherige Eintraege bleiben, neue kommen dazu)."""
+    try:
+        alt = json.loads(MANIFEST.read_text()) if MANIFEST.exists() else {}
+    except Exception:
+        alt = {}
+    alt.update(ABRUFE)
+    _write(MANIFEST, json.dumps(alt, indent=0, sort_keys=True).encode())
 
 
 def to_json(obj) -> str:
@@ -265,9 +319,18 @@ def alfred_vintages(series_id: str, vintage_dates: list[pd.Timestamp], refresh: 
     path = CACHE / f"alfred_{series_id}.csv"
     have = pd.read_csv(path, index_col=0, parse_dates=True) if path.exists() else pd.DataFrame()
     want = [pd.Timestamp(v).strftime("%Y-%m-%d") for v in vintage_dates]
-    missing = [v for v in want if v not in have.columns]
+    # Datenstaende, die ALFRED mit 404 beantwortet hat und die vor dem ersten vorhandenen Stand der Reihe liegen, gibt es
+    # nie (die Reihe ist dort erst spaeter gespeichert) -> nicht bei jedem Lauf erneut einzeln abfragen (je ~10 s).
+    nie_path = CACHE / f"alfred_{series_id}.nie.json"
+    try:
+        nie = set(json.loads(nie_path.read_text())) if nie_path.exists() else set()
+    except Exception:
+        nie = set()
+    first = min(have.columns) if not have.empty else None
+    missing = [v for v in want if v not in have.columns and not (v in nie and first is not None and v < first)]
     if refresh:
         missing = sorted(set(missing) | set(want[-2:]))
+    nie_neu = set()
     for i in range(0, len(missing), 12):
         chunk = missing[i:i + 12]
         url = ("https://alfred.stlouisfed.org/graph/alfredgraph.csv?id=" + ",".join([series_id] * len(chunk))
@@ -282,6 +345,9 @@ def alfred_vintages(series_id: str, vintage_dates: list[pd.Timestamp], refresh: 
                     parts.append(pd.read_csv(io.BytesIO(_download(
                         f"https://alfred.stlouisfed.org/graph/alfredgraph.csv?id={series_id}&vintage_date={v}",
                         tries=1))))
+                except urllib.error.HTTPError as e:
+                    if e.code == 404 and v not in want[-2:]:
+                        nie_neu.add(v)
                 except Exception:
                     pass
                 time.sleep(0.3)
@@ -302,6 +368,9 @@ def alfred_vintages(series_id: str, vintage_dates: list[pd.Timestamp], refresh: 
         time.sleep(0.5)
     have = have.reindex(sorted(have.columns), axis=1)
     have.to_csv(path)
+    if nie_neu - nie and not have.empty:
+        first = min(have.columns)
+        _write(nie_path, json.dumps(sorted(nie | {v for v in nie_neu if v < first})).encode())
     # ALFRED benennt einen Datenstand nach dem letzten Veroeffentlichungstag <= Abfragedatum (heute z. B. 2026-11-20
     # statt 2026-11-21). Fehlt ein gewuenschtes Datum, gilt daher der juengste vorhandene Stand davor (nie danach).
     cols = list(have.columns)

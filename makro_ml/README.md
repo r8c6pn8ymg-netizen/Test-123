@@ -5,6 +5,12 @@ Faktor-Portfolio (Carry, Value, Momentum), Termine der Woche und der Reiter **St
 Walk-Forward-VaR-Test und Strategie-Tester für 46 Instrumente). Ausführlicher Stand: `PROJEKT_STAND.md`,
 Definitionen des Statistik-Reiters: `SPEC_STATISTIK.md`.
 
+**Laden (Tagesrechnung):** Jede Datei wird je Lauf nur einmal geladen. Die Liste aller Abrufe (`cache/_abrufe.json`)
+wird zu Laufbeginn parallel vorgeladen (6 gleichzeitig); Fehler dabei bleiben still, der normale Abruf versucht es dann
+erneut. ALFRED-Stände, die es nie gab (HTTP 404, älter als der erste gespeicherte Stand), stehen in
+`cache/alfred_<Reihe>.nie.json` und werden nicht mehr jeden Tag abgefragt. Die Ergebnisse bleiben gleich, nur das Laden wird schneller.
+Firmen mit neuer Holding (BlackRock, Bunge, ExxonMobil) werden über `PREDECESSOR` in `firmen.py` mit der alten CIK verkettet.
+
 ```bash
 python3 pipeline.py          # alles neu laden und rechnen (warmer Zwischenspeicher ca. 20–25 Min., mit kaltem SEC-Zwischenspeicher bis ca. 2 Std.), Exit-Code 1, wenn ein Teil fehlschlägt
 python3 pipeline.py --cache  # dasselbe ohne Neudownload
