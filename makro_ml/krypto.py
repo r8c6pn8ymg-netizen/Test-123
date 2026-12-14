@@ -1,0 +1,330 @@
+"""Krypto-Konsens Bitcoin: sechs Indikatoren (Sentiment, Momentum, Crash-Warnung, HMM, ATR Flux, MS-AR), Konsens und
+Ring wie im Video-Vorbild. Eigene Nachbildung nach dem Transkript (die Original-Formeln sind nicht veroeffentlicht).
+
+Regeln:
+- Jeder Wert am Tag t nutzt nur Daten bis Tag t; Google-Trends-Werte erst nach Ablauf ihrer Woche bzw. ihres Monats.
+  Gehandelt wird im Backtest ab t+1. Die laufende (unfertige) UTC-Tageskerze wird verworfen.
+- Skala 0-100, Schwelle 50. Crash-Warnung: ueber 50 = baerisch; alle anderen: ueber 50 = bullisch.
+- Konsens: 4-6 bullisch = gruen, 0-2 = rot, 3 = gelb.
+- Faellt eine Quelle aus, bleibt ihr letzter gespeicherter Stand (Vermerk in "stale"); nichts wird geschaetzt.
+
+Aufruf: python3 -W ignore krypto.py  -> output/krypto/bitcoin.json (Seite krypto.html liest sie)."""
+from __future__ import annotations
+
+import json
+import os
+import sys
+import time
+import urllib.parse
+import warnings
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+import data_sources as ds
+
+HERE = Path(__file__).parent
+CACHE = HERE / "cache" / "krypto"
+OUT = HERE / "output" / "krypto"
+WIN = 365            # Fenster der Perzentile (Tage)
+START = "2016-01-01"  # Anzeige und Backtest
+KOSTEN_BP = 10        # Kosten je Positionswechsel im Backtest
+IND = ("sent", "mom", "crash", "hmm", "atrf", "msar")
+
+
+# ---------------------------------------------------------------- Daten
+def _json(url: str) -> dict | list:
+    return json.loads(ds._download(url, headers={"User-Agent": "makro-ml-cockpit"}))
+
+
+def lade_kurs() -> pd.DataFrame:
+    import yfinance as yf
+    px = yf.download("BTC-USD", start="2014-09-01", progress=False, auto_adjust=False)
+    px.columns = [c[0] if isinstance(c, tuple) else c for c in px.columns]
+    px = px[["Open", "High", "Low", "Close", "Volume"]].dropna(subset=["Close"])
+    if len(px) < 3000:
+        raise ValueError(f"nur {len(px)} Kurstage")
+    return px
+
+
+def lade_fng() -> pd.DataFrame:
+    fg = _json("https://api.alternative.me/fng/?limit=0&format=json")["data"]
+    df = pd.DataFrame([{"date": pd.to_datetime(int(x["timestamp"]), unit="s").normalize(), "fng": int(x["value"])} for x in fg])
+    if len(df) < 2000:
+        raise ValueError(f"nur {len(df)} Tage Fear & Greed")
+    return df.drop_duplicates("date").sort_values("date").set_index("date")
+
+
+def lade_funding(alt: pd.Series | None) -> pd.Series:
+    """Deribit BTC-PERPETUAL, stuendlicher 8h-Satz -> Tagesmittel. Laedt nur ab dem letzten gespeicherten Tag nach."""
+    t0 = pd.Timestamp("2019-05-01") if alt is None or alt.empty else alt.index[-1] - pd.Timedelta(days=2)
+    end = pd.Timestamp.now("UTC").tz_localize(None)
+    rows = []
+    while t0 < end:
+        t1 = min(t0 + pd.Timedelta(days=30), end)
+        q = urllib.parse.urlencode({"instrument_name": "BTC-PERPETUAL", "start_timestamp": int(t0.timestamp() * 1000),
+                                    "end_timestamp": int(t1.timestamp() * 1000)})
+        rows += [{"ts": x["timestamp"], "f8": x["interest_8h"]}
+                 for x in _json("https://www.deribit.com/api/v2/public/get_funding_rate_history?" + q)["result"]]
+        t0 = t1
+        time.sleep(0.15)
+    f = pd.DataFrame(rows).drop_duplicates("ts")
+    f["date"] = pd.to_datetime(f["ts"], unit="ms").dt.normalize()
+    neu = f.groupby("date")["f8"].mean()
+    if alt is not None and not alt.empty:
+        neu = pd.concat([alt[alt.index < neu.index.min()], neu])
+    return neu.sort_index()
+
+
+def lade_trends() -> dict[str, pd.DataFrame]:
+    key = os.environ.get("SERPAPI_KEY")
+    if not key:
+        raise ValueError("SERPAPI_KEY nicht gesetzt")
+    out = {}
+    for date, nm in (("all", "monat"), ("today 5-y", "woche")):
+        q = urllib.parse.urlencode({"engine": "google_trends", "data_type": "TIMESERIES", "date": date, "q": "bitcoin", "api_key": key})
+        tl = _json("https://serpapi.com/search.json?" + q)["interest_over_time"]["timeline_data"]
+        df = pd.DataFrame([{"date": pd.to_datetime(int(t["timestamp"]), unit="s").normalize(), "gt": t["values"][0].get("extracted_value"),
+                            "partial": int(bool(t.get("partial_data")))} for t in tl])
+        if len(df) < 200:
+            raise ValueError(f"Google Trends {nm}: nur {len(df)} Werte")
+        out[nm] = df
+    return out
+
+
+def daten(refresh: bool = True) -> tuple[dict, list[str], dict]:
+    """Laedt alle Quellen; bei Ausfall gilt der gespeicherte Stand (stale). Gibt Rohdaten, stale-Liste, Abrufstand."""
+    CACHE.mkdir(parents=True, exist_ok=True)
+    stale, stand = [], {}
+    files = {"kurs": "btc.csv", "fng": "fng.csv", "funding": "funding.csv", "gt_monat": "gt_monat.csv", "gt_woche": "gt_woche.csv"}
+
+    def alt(nm):
+        p = CACHE / files[nm]
+        return pd.read_csv(p, index_col=0, parse_dates=True) if p.exists() else None
+
+    def neu(nm, fn):
+        if refresh:
+            try:
+                fn().to_csv(CACHE / files[nm])
+                stand[nm] = "heute"
+                return
+            except Exception as e:  # Quelle nicht erreichbar -> letzter Stand
+                stale.append(f"{nm}: {type(e).__name__} {str(e)[:80]}")
+        if not (CACHE / files[nm]).exists():
+            raise RuntimeError(f"{nm}: weder heute geladen noch gespeichert")
+        stand[nm] = time.strftime("%Y-%m-%d", time.gmtime((CACHE / files[nm]).stat().st_mtime))
+
+    neu("kurs", lade_kurs)
+    neu("fng", lade_fng)
+    fa = alt("funding")
+    neu("funding", lambda: lade_funding(None if fa is None else fa["f8"]).to_frame("f8"))
+    if refresh:
+        try:
+            t = lade_trends()
+            for nm in ("monat", "woche"):
+                t[nm].set_index("date").to_csv(CACHE / files["gt_" + nm])
+            stand["trends"] = "heute"
+        except Exception as e:
+            stale.append(f"trends: {type(e).__name__} {str(e)[:80]}")
+    if not (CACHE / files["gt_woche"]).exists():
+        raise RuntimeError("Google Trends: weder heute geladen noch gespeichert")
+    stand.setdefault("trends", time.strftime("%Y-%m-%d", time.gmtime((CACHE / files["gt_woche"]).stat().st_mtime)))
+    raw = {nm: alt(nm) for nm in files}
+    return raw, stale, stand
+
+
+# ---------------------------------------------------------------- Rechnung
+def pct(s: pd.Series, win: int = WIN) -> pd.Series:
+    """Rollendes Perzentil (0-100) des heutigen Werts unter den letzten win Tagen (nur Vergangenheit und heute)."""
+    return s.rolling(win, min_periods=180).rank(pct=True) * 100
+
+
+def ema(s: pd.Series, n: int) -> pd.Series:
+    return s.ewm(span=n, adjust=False).mean()
+
+
+def trends_pct(idx: pd.DatetimeIndex, monat: pd.DataFrame, woche: pd.DataFrame) -> pd.Series:
+    """Google-Suche als Perzentil. Woche erst nach Wochenende, Monat erst nach Monatsende nutzbar. Jede Reihe fuer sich
+    als Perzentil (rangbasiert, daher unabhaengig von Googles Normierung auf 100 im Abrufzeitraum); Woche, wo sie
+    mindestens 180 Tage Vorlauf hat, sonst Monat."""
+    w = woche[woche["partial"] == 0]["gt"].astype(float)
+    w.index = w.index + pd.Timedelta(days=7)
+    m = monat[monat["partial"] == 0]["gt"].astype(float)
+    m.index = m.index + pd.offsets.MonthBegin(1)
+    wd = w[~w.index.duplicated()].reindex(idx, method="ffill")
+    md = m[~m.index.duplicated()].reindex(idx, method="ffill")
+    pw, pm = pct(wd), pct(md)
+    return pw.where(pw.notna(), pm)
+
+
+def gauss_hmm_fit(x: np.ndarray, n_iter: int = 60):
+    """2-Zustands-Gauss-HMM mit diagonaler Kovarianz per EM (Baum-Welch)."""
+    T = len(x)
+    order = np.argsort(x[:, 0])
+    mu = np.array([x[order[: T // 2]].mean(0), x[order[T // 2:]].mean(0)])
+    var = np.array([x.var(0) + 1e-6] * 2)
+    A = np.array([[0.97, 0.03], [0.03, 0.97]])
+    pi = np.array([0.5, 0.5])
+    for _ in range(n_iter):
+        B = np.exp(-0.5 * (((x[:, None, :] - mu[None]) ** 2) / var[None]).sum(2)) / np.sqrt(var.prod(1))[None] + 1e-300
+        al = np.zeros((T, 2)); c = np.zeros(T)
+        al[0] = pi * B[0]; c[0] = al[0].sum(); al[0] /= c[0]
+        for t in range(1, T):
+            al[t] = (al[t - 1] @ A) * B[t]; c[t] = al[t].sum(); al[t] /= c[t]
+        be = np.ones((T, 2))
+        for t in range(T - 2, -1, -1):
+            be[t] = (A @ (B[t + 1] * be[t + 1])) / c[t + 1]
+        g = al * be; g /= g.sum(1, keepdims=True)
+        xi = np.zeros((2, 2))
+        for t in range(T - 1):
+            m = al[t][:, None] * A * (B[t + 1] * be[t + 1])[None]; xi += m / m.sum()
+        A = xi / xi.sum(1, keepdims=True); pi = g[0]
+        mu = (g.T @ x) / g.sum(0)[:, None]
+        var = np.array([(g[:, j:j + 1] * (x - mu[j]) ** 2).sum(0) / g[:, j].sum() for j in range(2)]) + 1e-6
+    return mu, var, A, pi
+
+
+def hmm_forward(X, mu, var, A, pi) -> np.ndarray:
+    """Vorwaerts-Filter: Zustandswahrscheinlichkeit am Tag t nur aus Beobachtungen bis t."""
+    al = np.zeros((len(X), 2)); p = pi.copy()
+    for t in range(len(X)):
+        b = np.exp(-0.5 * (((X[t] - mu) ** 2) / var).sum(1)) / np.sqrt(var.prod(1)) + 1e-300
+        a = (p @ A if t else p) * b; a /= a.sum(); al[t] = a; p = a
+    return al
+
+
+def berechne(px: pd.DataFrame, fg: pd.Series, fu: pd.Series, gt: pd.Series) -> pd.DataFrame:
+    """Alle sechs Indikatoren, Zahl der bullischen und Regime. Eingaben auf den Tagesindex von px ausgerichtet."""
+    warnings.filterwarnings("ignore")
+    c, h, lo, v = px["Close"], px["High"], px["Low"], px["Volume"]
+    idx = px.index
+    fg, fu, gt = fg.reindex(idx), fu.reindex(idx), gt.reindex(idx)
+    r = np.log(c).diff()
+    # 1) Sentiment / Risikotoleranz: Fear & Greed, Google-Suche, Handelsvolumen (Nachfrage)
+    sent = ema(pd.concat([pct(ema(fg, 7)), gt, pct(ema(v, 30) / ema(v, 180))], axis=1).mean(1, skipna=True), 5)
+    # 2) Momentum: zur Haelfte Kursmomentum, zur Haelfte Risikotoleranz
+    mom_raw = pd.concat([pct(c.pct_change(14)), pct(c.pct_change(30)), pct(c.pct_change(90)), pct(c / ema(c, 50) - 1)], axis=1).mean(1)
+    mom = ema(0.5 * mom_raw + 0.5 * sent, 5)
+    # 3) Crash-Warnung: Volatilitaet, ihr Anstieg, Spitzen, schwaches Momentum, Funding, Angst
+    vol14, vol90 = r.rolling(14).std(), r.rolling(90).std()
+    crash = ema(pd.concat([pct(vol14), pct(vol14 / vol90), pct(r.abs().rolling(7).max()), 100 - pct(c.pct_change(30)),
+                           pct(ema(fu, 7)), 100 - pct(ema(fg, 7))], axis=1).mean(1, skipna=True), 5)
+    # 5) ATR Flux: ATR kurz/lang (Kompression/Expansion) mal Richtung
+    tr = pd.concat([h - lo, (h - c.shift()).abs(), (lo - c.shift()).abs()], axis=1).max(1)
+    flux_raw = ((c - ema(c, 20)) / tr.ewm(span=14).mean()) * (tr.ewm(span=7).mean() / tr.ewm(span=50).mean())
+    atrf = ema(pct(flux_raw), 3)
+    out = pd.DataFrame({"close": c, "sent": sent, "mom": mom, "crash": crash, "atrf": atrf})
+    # 4) HMM auf den drei ersten Grafen + 7-Tage-Rendite; jaehrlich neu geschaetzt nur mit Vergangenheit
+    feat = pd.concat([sent, mom, 100 - crash, r.rolling(7).sum() * 100], axis=1).dropna()
+    Z = ((feat - feat.expanding(180).mean()) / feat.expanding(180).std()).dropna()
+    hmm = pd.Series(np.nan, index=idx)
+    years = sorted(set(Z.index.year))
+    for y in years[1:]:
+        y0 = pd.Timestamp(f"{y}-01-01")
+        n_tr = Z.index.searchsorted(y0)
+        if n_tr < 365:
+            continue
+        mu, var, A, pi = gauss_hmm_fit(Z.values[:n_tr])
+        bull = int(np.argmax(mu[:, 3]))                       # Zustand mit hoeherer Rendite im Training
+        seg = np.where((Z.index >= y0) & (Z.index < pd.Timestamp(f"{y + 1}-01-01")))[0]
+        st = max(0, n_tr - 60)                                 # Filter laeuft 60 Tage vor dem Jahr ein
+        al = hmm_forward(Z.values[st:seg[-1] + 1], mu, var, A, pi)
+        hmm.iloc[idx.get_indexer(Z.index[seg])] = al[seg - st, bull] * 100
+    out["hmm"] = hmm
+    # 6) MS-AR: Markov-Switching-AR(1) mit Regime-Varianz; Wahrscheinlichkeit des ruhigen Regimes, gemittelt mit ATR Flux
+    import statsmodels.api as sm
+    ms = pd.Series(np.nan, index=idx)
+    rr = (r * 100).dropna()
+    for y in years[1:]:
+        y0 = pd.Timestamp(f"{y}-01-01")
+        trn = rr[rr.index < y0]
+        if len(trn) < 500:
+            continue
+        mod = sm.tsa.MarkovAutoregression(trn.values[-1500:], k_regimes=2, order=1, switching_variance=True)
+        try:
+            p = mod.fit(disp=False, maxiter=200).params
+        except Exception:
+            continue
+        calm = int(np.argmin([p[mod.param_names.index(f"sigma2[{j}]")] for j in range(2)]))
+        sub = rr[(rr.index >= y0 - pd.Timedelta(days=120)) & (rr.index < pd.Timestamp(f"{y + 1}-01-01"))]
+        f = sm.tsa.MarkovAutoregression(sub.values, k_regimes=2, order=1, switching_variance=True).filter(p)
+        fp = pd.Series(f.filtered_marginal_probabilities[:, calm], index=sub.index[1:])
+        fp = fp[fp.index >= y0]
+        ms.loc[fp.index] = fp.values * 100
+    out["msar"] = ema(0.5 * ms + 0.5 * atrf, 3)
+    bull = pd.concat([out[k] > 50 for k in ("sent", "mom", "hmm", "atrf", "msar")] + [out["crash"] < 50], axis=1)
+    valid = out[list(IND)].notna().all(1)
+    out["n_bull"] = bull.sum(1).where(valid)
+    out["regime"] = np.where(~valid, None, np.select([out["n_bull"] >= 4, out["n_bull"] <= 2], ["gruen", "rot"], "gelb"))
+    return out
+
+
+def _kz(x: pd.Series) -> dict:
+    eq = (1 + x).cumprod()
+    return {"cagr": round(float(eq.iloc[-1] ** (365 / len(x)) - 1) * 100, 1),
+            "sharpe": round(float(x.mean() / x.std() * np.sqrt(365)), 2),
+            "dd": round(float((eq / eq.cummax() - 1).min()) * 100, 1)}
+
+
+def backtest(o: pd.DataFrame, shifts: int = 1000) -> dict:
+    """Nur long, wenn bullisch; Signal am Schluss t, Position ab t+1, Kosten je Wechsel. Zufallstest per zirkulaerer
+    Verschiebung des Konsens-Signals (erhaelt Laenge und Dauer der Phasen)."""
+    r = o["close"].pct_change()
+    rows, perioden = [], (("is", "2016", "2021"), ("oos", "2022", "2100"))
+    for k in list(IND) + ["konsens"]:
+        b = o["regime"].eq("gruen") if k == "konsens" else (o[k] < 50 if k == "crash" else o[k] > 50)
+        p = b.astype(float).where(o["regime" if k == "konsens" else k].notna()).shift(1)
+        s = p * r - p.diff().abs().fillna(0) * KOSTEN_BP / 1e4
+        row = {"k": k}
+        for nm, a, z in perioden:
+            x = s[a:z].dropna()
+            row[nm], row[nm + "_bh"] = _kz(x), _kz(r[x.index])
+        rows.append(row)
+    p = o["regime"].eq("gruen").astype(float).where(o["regime"].notna()).shift(1)
+    rng = np.random.default_rng(1)
+    pv = {}
+    for nm, a, z in perioden:
+        pp = p[a:z].dropna(); rr = r[pp.index]
+        sh = lambda q: q.mean() / q.std()  # noqa: E731
+        s0 = sh(pp * rr)
+        sims = [sh(pd.Series(np.roll(pp.values, rng.integers(60, len(pp) - 60)), index=pp.index) * rr) for _ in range(shifts)]
+        pv[nm] = round(float(np.mean(np.array(sims) >= s0)), 3)
+    return {"rows": rows, "p": pv}
+
+
+def _ser(s: pd.Series, nd: int = 1) -> list:
+    return [None if pd.isna(v) else round(float(v), nd) for v in s.values]
+
+
+def main(refresh: bool = True) -> int:
+    raw, stale, stand = daten(refresh)
+    px = raw["kurs"]
+    heute = pd.Timestamp.now("UTC").tz_localize(None).normalize()
+    px = px[px.index < heute]                                 # laufende UTC-Tageskerze verwerfen
+    fg, fu = raw["fng"]["fng"], raw["funding"]["f8"]
+    gt = trends_pct(px.index, raw["gt_monat"], raw["gt_woche"])
+    o = berechne(px, fg, fu, gt)
+    o = o[o.index >= START]
+    bt = backtest(o)
+    d = {"stand": str(o.index[-1].date()), "erzeugt": time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime()),
+         "t": [x.strftime("%Y-%m-%d") for x in o.index], "close": _ser(o["close"], 0),
+         **{k: _ser(o[k]) for k in IND}, "n": _ser(o["n_bull"], 0),
+         "heute": {"fng": int(fg.dropna().iloc[-1]), "fng_d": str(fg.dropna().index[-1].date()),
+                   "funding8h_pct": round(float(fu.dropna().iloc[-1]) * 100, 4), "funding_d": str(fu.dropna().index[-1].date())},
+         "quellen_stand": stand, "stale": stale, "bt": bt["rows"], "p": bt["p"]}
+    OUT.mkdir(parents=True, exist_ok=True)
+    tmp = OUT / "bitcoin.json.tmp"
+    tmp.write_text(json.dumps(d, separators=(",", ":"), ensure_ascii=False))
+    tmp.replace(OUT / "bitcoin.json")
+    last = o.iloc[-1]
+    print(f"Bitcoin {d['stand']}: {last['close']:,.0f} $ · {int(last['n_bull'])} von 6 bullisch · Konsens {last['regime']}")
+    print("  " + " · ".join(f"{k} {last[k]:.0f}" for k in IND))
+    print(f"  Zufallstest Konsens: 2016-21 p={bt['p']['is']}, 2022- p={bt['p']['oos']}")
+    if stale:
+        print("  Alter Stand:", "; ".join(stale))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(refresh="--cache" not in sys.argv))

@@ -1,0 +1,86 @@
+"""Krypto-Konsens (makro_ml/krypto.py): kein Blick in die Zukunft, Trends-Verzoegerung, Konsens-Regel, Backtest ab t+1.
+Synthetische Daten, kein Netz."""
+import sys
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "makro_ml"))
+import krypto  # noqa: E402
+
+
+def _synth(n=1300, seed=3):
+    rng = np.random.default_rng(seed)
+    idx = pd.date_range("2019-01-01", periods=n, freq="D")
+    r = rng.normal(0.001, 0.035, n) + np.sin(np.arange(n) / 90) * 0.004
+    c = 5000 * np.exp(np.cumsum(r))
+    px = pd.DataFrame({"Open": c, "High": c * (1 + rng.uniform(0, .03, n)), "Low": c * (1 - rng.uniform(0, .03, n)),
+                       "Close": c, "Volume": rng.uniform(1e9, 3e9, n)}, index=idx)
+    fg = pd.Series(np.clip(50 + np.cumsum(rng.normal(0, 3, n)) % 60, 0, 100), index=idx)
+    fu = pd.Series(rng.normal(1e-4, 5e-5, n), index=idx)
+    gt = pd.Series(rng.uniform(0, 100, n), index=idx)
+    return px, fg, fu, gt
+
+
+@pytest.fixture(scope="module")
+def full():
+    px, fg, fu, gt = _synth()
+    return _synth(), krypto.berechne(px, fg, fu, gt)
+
+
+def test_kein_blick_in_die_zukunft(full):
+    (px, fg, fu, gt), o = full
+    cut = px.index[1000]
+    o2 = krypto.berechne(px[px.index <= cut], fg, fu, gt)
+    cols = list(krypto.IND) + ["n_bull"]
+    a, b = o.loc[:cut, cols], o2[cols]
+    assert b[["hmm", "msar"]].notna().sum().min() > 50          # HMM und MS-AR sind im Testzeitraum aktiv
+    pd.testing.assert_frame_equal(a, b, check_exact=False, rtol=1e-6, atol=1e-6)
+
+
+def test_werte_im_bereich_und_regel(full):
+    _, o = full
+    v = o.dropna(subset=list(krypto.IND))
+    assert len(v) > 100
+    for k in krypto.IND:
+        assert v[k].between(0, 100).all(), k
+    bull = sum((v[k] > 50).astype(int) for k in ("sent", "mom", "hmm", "atrf", "msar")) + (v["crash"] < 50).astype(int)
+    assert (bull == v["n_bull"]).all()
+    exp = np.select([bull >= 4, bull <= 2], ["gruen", "rot"], "gelb")
+    assert (v["regime"].values == exp).all()
+
+
+def test_trends_erst_nach_wochenende():
+    idx = pd.date_range("2020-01-01", "2022-12-31", freq="D")
+    w = pd.DataFrame({"gt": np.arange(len(idx[::7])) % 50 + 1.0, "partial": 0}, index=idx[::7])
+    w.iloc[-1, w.columns.get_loc("partial")] = 1
+    m = pd.DataFrame({"gt": 10.0, "partial": 0}, index=pd.date_range("2015-01-01", "2022-12-01", freq="MS"))
+    a = krypto.trends_pct(idx, m, w)
+    # Wert der Woche ab Tag d darf erst ab d+7 wirken: Aendern der letzten fertigen Woche aendert nichts davor
+    w2 = w.copy(); w2.iloc[-2, 0] = 999
+    b = krypto.trends_pct(idx, m, w2)
+    first = w.index[-2] + pd.Timedelta(days=7)
+    assert a[a.index < first].equals(b[b.index < first])
+    assert (a[a.index >= first] != b[b.index >= first]).any()
+    # unfertige Woche (partial) wird nie genutzt
+    w3 = w.copy(); w3.iloc[-1, 0] = 999
+    assert krypto.trends_pct(idx, m, w3).equals(a)
+
+
+def test_backtest_handelt_erst_am_folgetag(monkeypatch):
+    monkeypatch.setattr(krypto, "KOSTEN_BP", 0)
+    idx = pd.date_range("2016-01-01", "2023-12-31", freq="D")
+    rng = np.random.default_rng(0)
+    c = pd.Series(100 * np.exp(np.cumsum(rng.normal(0, .03, len(idx)))), index=idx)
+    up = c.pct_change() > 0
+    o = pd.DataFrame({"close": c})
+    for k in krypto.IND:
+        o[k] = np.where(up, 80.0, 20.0) if k != "crash" else np.where(up, 20.0, 80.0)
+    o["regime"] = np.where(up, "gruen", "rot")
+    bt = krypto.backtest(o, shifts=50)
+    kons = next(r for r in bt["rows"] if r["k"] == "konsens")
+    # Signal kennt die Rendite desselben Tages; ab t+1 gehandelt (ohne Kosten) darf daraus kein Vorteil entstehen.
+    # Am selben Tag gehandelt laege die Sharpe Ratio ueber 10.
+    assert abs(kons["oos"]["sharpe"]) < 1.0 and abs(kons["is"]["sharpe"]) < 1.0

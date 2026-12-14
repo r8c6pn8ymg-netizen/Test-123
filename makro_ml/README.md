@@ -224,3 +224,16 @@ zurückgelesen; bei gleichem Datum gilt der laufende Bestand). Nicht enthalten: 
 Abrufe). Läuft in `pipeline.py` nach „Marktstimmung“ als
 weicher Teil (Schlüssel `sentiment`); nach `returns_stats.py` noch einmal `python3 sentiment.py --cache`, damit der
 neueste Wochenschluss drin ist. Tests: `tests/test_sentiment.py`.
+
+## Krypto-Konsens Bitcoin (eigene Seite)
+
+`krypto.py` schreibt `output/krypto/bitcoin.json`, die Seite `krypto.html` liest sie (eigenes Artifact, getrennt vom Cockpit).
+Eigene Nachbildung der sechs Indikatoren eines Video-Vorbilds (Formeln dort nicht veröffentlicht), Skala 0–100, Schwelle 50:
+Sentiment (Crypto Fear & Greed von alternative.me, Google-Suche „bitcoin“ über SerpApi, Volumen), Momentum (Kursmomentum
+zur Hälfte, Sentiment zur Hälfte), Crash-Warnung (Volatilität, Spitzen, schwaches Momentum, Funding-Raten von Deribit,
+Angst; über 50 = bärisch), HMM (2 Zustände, jährlich nur mit Vergangenheit geschätzt, Vorwärtsfilter), ATR Flux,
+MS-AR (Markov-Switching-AR(1) mit Regime-Varianz, gemittelt mit ATR Flux). Konsens: 4–6 bullisch grün, 0–2 rot, 3 gelb.
+Kein Blick in die Zukunft: Perzentile über 365 Tage, Trends erst nach Ablauf der Woche bzw. des Monats, unfertige
+Tageskerze verworfen, Backtest ab dem Folgetag mit 0,1 % je Wechsel (Tests `tests/test_krypto.py`). Fällt eine Quelle
+aus, bleibt ihr letzter Stand (`stale`, auf der Seite „Alt vom …“). Zwischenspeicher `cache/krypto/`, Laufzeit ca. 2 Min.
+Befund 14.12.2026: 2016–2021 signifikant (p = 0,004, aber nicht echt außerhalb der Stichprobe), ab 2022 nicht (p = 0,20).
