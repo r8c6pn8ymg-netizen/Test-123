@@ -1,0 +1,27 @@
+//@version=6
+// Kurzfrist-Zins-Impuls (Tageschart) – SCHWACHES Signal, nur bei sehr niedrigen Kosten sinnvoll!
+// Regel: Long für den nächsten Tag, wenn die 10J-Rendite (Vortag) tiefer ist als 2 Tage davor.
+strategy("Zins-Impuls Gold/Silber (Tag)", overlay=false, initial_capital=100000,
+     default_qty_type=strategy.percent_of_equity, default_qty_value=100,
+     commission_type=strategy.commission.percent, commission_value=0.025,
+     process_orders_on_close=true)
+
+yldSym = input.symbol("TVC:TNX", "10J-Rendite Symbol")
+nD     = input.int(2, "Vergleich: Tage zurück", minval=1, maxval=20)
+
+if not timeframe.isdaily
+    runtime.error("Bitte auf dem TAGESCHART verwenden (so wurde getestet).")
+
+yld  = request.security(yldSym, "D", close, gaps=barmerge.gaps_off, lookahead=barmerge.lookahead_off)
+// wie im Backtest: Zinswert um 1 Tag verzögert (kein Look-ahead)
+sig  = yld[1] < yld[1 + nD]
+
+if sig and strategy.position_size == 0
+    strategy.entry("Impuls Long", strategy.long)
+if not sig and strategy.position_size > 0
+    strategy.close("Impuls Long", comment="Impuls weg")
+
+plot(yld[1] - yld[1 + nD], "10J-Änderung", style=plot.style_columns,
+     color = sig ? color.new(color.teal, 20) : color.new(color.red, 40))
+hline(0, "Null", color=color.gray)
+bgcolor(sig ? color.new(color.green, 90) : na)

@@ -1,0 +1,32 @@
+//@version=6
+// Zins-Regime für Gold & Silber (Wochenchart)
+// Regel aus Backtest 1988-2026: Long, solange die 10J-US-Rendite TIEFER ist als vor N Wochen.
+// Robust getestet für N = 17..26 Wochen; 26 = Standard.
+strategy("Zins-Regime Gold/Silber (Woche)", overlay=false, initial_capital=100000,
+     default_qty_type=strategy.percent_of_equity, default_qty_value=100,
+     commission_type=strategy.commission.percent, commission_value=0.025,
+     process_orders_on_close=true)
+
+yldSym = input.symbol("TVC:TNX", "10J-Rendite Symbol")
+nW     = input.int(26, "Vergleich: Wochen zurück", minval=4, maxval=104)
+
+if not timeframe.isweekly
+    runtime.error("Bitte auf dem WOCHENCHART verwenden (so wurde getestet).")
+
+yld   = request.security(yldSym, timeframe.period, close, gaps=barmerge.gaps_off, lookahead=barmerge.lookahead_off)
+diff  = yld - yld[nW]
+bull  = diff < 0          // Zinsen gefallen -> günstig für Gold/Silber
+
+if bull and strategy.position_size == 0
+    strategy.entry("Zins Long", strategy.long)
+if not bull and strategy.position_size > 0
+    strategy.close("Zins Long", comment="Zinsen gestiegen")
+
+plot(diff, "10J-Änderung vs. vor N Wochen", style=plot.style_columns,
+     color = bull ? color.new(color.teal, 20) : color.new(color.red, 40))
+hline(0, "Null", color=color.gray)
+bgcolor(bull ? color.new(color.green, 90) : na)
+plotshape(bull and not bull[1], "Start Long", shape.triangleup,   location.bottom, color.teal, size=size.small)
+plotshape(not bull and bull[1], "Ende Long",  shape.triangledown, location.top,    color.red,  size=size.small)
+alertcondition(bull and not bull[1], "Zins-Regime: Long", "10J-Rendite unter Wert von vor N Wochen -> Long Gold/Silber")
+alertcondition(not bull and bull[1], "Zins-Regime: Raus", "10J-Rendite über Wert von vor N Wochen -> Raus")
