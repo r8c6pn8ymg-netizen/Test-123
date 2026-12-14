@@ -227,7 +227,7 @@ neueste Wochenschluss drin ist. Tests: `tests/test_sentiment.py`.
 
 ## Krypto-Konsens Bitcoin (eigene Seite)
 
-`krypto.py` schreibt `output/krypto/bitcoin.json`, die Seite `krypto.html` liest sie (eigenes Artifact, getrennt vom Cockpit).
+`krypto.py` schreibt `output/krypto/bitcoin.json`; angezeigt im Cockpit-Reiter **Krypto** und zusätzlich als eigene Seite `krypto.html`.
 Eigene Nachbildung der sechs Indikatoren eines Video-Vorbilds (Formeln dort nicht veröffentlicht), Skala 0–100, Schwelle 50:
 Sentiment (Crypto Fear & Greed von alternative.me, Google-Suche „bitcoin“ über SerpApi, Volumen), Momentum (Kursmomentum
 zur Hälfte, Sentiment zur Hälfte), Crash-Warnung (Volatilität, Spitzen, schwaches Momentum, Funding-Raten von Deribit,

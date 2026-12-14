@@ -278,6 +278,29 @@ textarea { width: 100%; resize: vertical; }
 .warnbox { border: 1px solid rgba(224,168,58,.45); background: rgba(224,168,58,.08); color: var(--warn); border-radius: 9px; padding: 9px 12px; font-size: 12.5px; }
 .warnbox b { color: var(--fg); }
 #statView .pb > *, #statView .grid2b > *, #statView .st-left > * { min-width: 0; }
+/* Reiter Krypto */
+.kr-top { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px 24px; align-items: flex-end; margin-bottom: 10px; }
+.kr-h { font-size: 22px; font-weight: 600; letter-spacing: -.01em; }
+.kr-figs { display: flex; flex-wrap: wrap; gap: 8px 24px; }
+.kr-figs div { white-space: nowrap; } .kr-figs b { display: block; font-size: 20px; } .kr-figs span { color: var(--muted); font-size: 12px; }
+.kr-g1 { display: grid; grid-template-columns: minmax(0, 2.2fr) minmax(0, 1fr); gap: 12px; margin-top: 10px; }
+.kr-g2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 12px; }
+.kr-box { background: var(--panel-2); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; min-width: 0; }
+.kr-t { font-weight: 600; display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; } .kr-t span { color: var(--muted); font-weight: 400; font-size: 12px; }
+.kr-val { font-weight: 500; font-size: 13px; white-space: nowrap; }
+.kr-fig { position: relative; height: 210px; } .kr-big { height: 340px; }
+.kr-fig > svg { position: absolute; inset: 0; width: 100%; height: 100%; } .kr-fig svg text { fill: var(--muted); font-size: 11px; }
+.kr-tip { position: absolute; pointer-events: none; background: var(--panel); border: 1px solid var(--line-2); border-radius: 8px; padding: 5px 9px; font-size: 12px; white-space: nowrap; z-index: 2; }
+.kr-donut { display: flex; flex-direction: column; align-items: center; gap: 10px; padding-top: 6px; } .kr-donut svg text { fill: var(--muted); }
+.kr-leg { display: flex; gap: 12px; flex-wrap: wrap; justify-content: center; font-size: 12px; color: var(--fg-2); }
+.kr-leg i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; }
+.kr-list { list-style: none; padding: 0; margin: 0; width: 100%; max-width: 300px; }
+.kr-list li { display: flex; justify-content: space-between; border-top: 1px solid var(--line); padding: 4px 0; }
+.kr-det { margin-top: 12px; } .kr-det summary { cursor: pointer; font-weight: 600; }
+.kr-ex { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 8px 24px; color: var(--fg-2); } .kr-ex b { color: var(--fg); }
+.kr-bt { border-collapse: collapse; width: 100%; font-size: 13px; } .kr-bt th, .kr-bt td { padding: 6px 8px; text-align: right; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.kr-bt th:first-child, .kr-bt td:first-child { text-align: left; } .kr-bt th { color: var(--muted); font-weight: 500; } .kr-k { font-weight: 600; } .kr-bh { color: var(--muted); }
+@media (max-width: 900px) { .kr-g1, .kr-g2 { grid-template-columns: minmax(0, 1fr); } .kr-big { height: 280px; } }
 .st-tabs { margin-top: 10px; }
 .st-tabs > .ph { padding: 8px 10px; }
 .st-tabs > .pb { padding: 12px; }
@@ -330,7 +353,8 @@ textarea { width: 100%; resize: vertical; }
         <button type="button" data-m="makrodaten" aria-pressed="false" title="Lange Historie: Inflation, Leitzins, Realzins, 10-jährige Renditen, Arbeitslosenquote je Währungsraum">Makrodaten</button>
         <button type="button" data-m="rohstoffe" aria-pressed="false" title="Gold und Silber: Realzins, Dollar, Liquidität, Terminmarkt-Positionierung, ETF-Bestände, Minen – wo stehen wir im historischen Vergleich">Rohstoffe</button>
         <button type="button" data-m="sentiment" aria-pressed="false" title="Stimmung am US-Aktienmarkt aus 6 Quellen: Gesamtwert, Zonen, Backtest">Sentiment Overall</button>
-        <button type="button" data-m="firmen" aria-pressed="false" title="Kennzahlen und Bewertung der Firmen aus S&amp;P 500, Nasdaq 100 und Dow Jones aus den SEC-Jahresberichten">Unternehmensbewertung (Mikro)</button>
+        <button type="button" data-m="krypto" aria-pressed="false" title="Bitcoin-Konsens aus 6 Indikatoren: Sentiment, Momentum, Crash-Warnung, HMM, ATR Flux, MS-AR">Krypto</button>
+        <button type="button" data-m="firmen" aria-pressed="false" title="Kennzahlen und Bewertung der Firmen aus S&amp;P 500, Nasdaq 100, Dow Jones und DAX (SEC-Jahresberichte, DAX teils Yahoo)">Unternehmensbewertung (Mikro)</button>
       </div>
       <div class="stamp" id="stamp"><span class="pill">Lade Daten …</span></div>
     </div>
@@ -652,6 +676,8 @@ textarea { width: 100%; resize: vertical; }
     </section>
     <div id="rsCharts" class="view"></div>
   </div>
+
+  <div id="krView" class="view" hidden></div>
 
   <div id="seView" class="view" hidden>
     <section class="panel">
@@ -2553,6 +2579,130 @@ window.mdChartsView = async function (cfg) {
 };
 
 // Reiter "Rohstoffe": Gold und Silber (rohstoffe.json) mit derselben Grafik-Ansicht wie die Makrodaten
+// Reiter "Krypto": Bitcoin-Konsens aus sechs Indikatoren (krypto/bitcoin.json, erzeugt von krypto.py)
+window.renderKrypto = async function () {
+  const $ = s => document.querySelector(s);
+  const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const nf = (v, d = 0) => v == null || !isFinite(v) ? '–' : Number(v).toLocaleString('de-DE', { minimumFractionDigits: d, maximumFractionDigits: d });
+  const fd = s => s ? s.slice(0, 10).split('-').reverse().join('.') : '–';
+  const D = await (await fetch('krypto/bitcoin.json', { cache: 'no-store' })).json();
+  const css = getComputedStyle(document.documentElement);
+  const G = css.getPropertyValue('--bull').trim() || '#34d399', R = css.getPropertyValue('--bear').trim() || '#f2626b', Y = css.getPropertyValue('--warn').trim() || '#e0a83a';
+  const IND = [
+    { k: 'sent', n: 'Sentiment', s: 'Risikotoleranz + Kurs', c: '#f0a43a' },
+    { k: 'mom', n: 'Momentum', s: 'Momentum-Bullen-Wahrscheinlichkeit + Kurs', c: '#7b97ee' },
+    { k: 'crash', n: 'Crash-Warnung', s: 'Crash-Wahrscheinlichkeit + Kurs (über 50 = rot)', c: '#ef6b5f', inv: true },
+    { k: 'hmm', n: 'HMM', s: 'HMM-Bullen-Wahrscheinlichkeit + Kurs', c: '#3ecf8e' },
+    { k: 'atrf', n: 'ATR Flux', s: 'ATR-Kompression/Expansion + Kurs', c: '#4fc3d9' },
+    { k: 'msar', n: 'MS-AR', s: 'Markov-Switching-AR (Volatilitäts-Regime) + Kurs', c: '#c9cf4e' }];
+  const bullOf = (ind, v) => v == null ? null : (ind.inv ? v < 50 : v > 50);
+  const regime = n => n == null ? null : (n >= 4 ? 'g' : n <= 2 ? 'r' : 'y');
+  const RC = { g: G, r: R, y: Y };
+  let years = 1;
+  try { const y = localStorage.getItem('mlc_kr_y'); if (y !== null) years = +y; } catch (e) {}
+  const N1 = D.t.length - 1, reg = regime(D.n[N1]);
+  const slice = () => {
+    let i0 = 0;
+    if (years) { const c = new Date(D.t[N1] + 'T00:00:00Z'); c.setUTCFullYear(c.getUTCFullYear() - years); const cs = c.toISOString().slice(0, 10); i0 = D.t.findIndex(t => t >= cs); }
+    return [Math.max(0, i0), N1];
+  };
+  const word = reg === 'g' ? 'grün · bullisch' : reg === 'r' ? 'rot · bärisch' : 'gelb · unentschieden';
+  const ch30 = (D.close[N1] / D.close[N1 - 30] - 1) * 100;
+  const qs = D.quellen_stand || {}, NQ = { kurs: 'Kurs', fng: 'Fear & Greed', funding: 'Funding', trends: 'Google Trends' };
+  const pv = v => v < 0.05 ? `signifikant (p = ${nf(v, 3)})` : `nicht signifikant (p = ${nf(v, 2)})`;
+  const NM = { sent: 'Sentiment', mom: 'Momentum', crash: 'Crash-Warnung', hmm: 'HMM', atrf: 'ATR Flux', msar: 'MS-AR', konsens: 'Konsens (4 von 6)' };
+  const kz = o => `<td>${nf(o.cagr, 1)} %</td><td>${nf(o.sharpe, 2)}</td><td>${nf(o.dd, 1)} %</td>`;
+  $('#krView').innerHTML = `<section class="panel">
+    <div class="ph"><span>Krypto · Bitcoin-Konsens aus 6 Indikatoren</span><span class="eyebrow">Stand ${fd(D.stand)} · Yahoo, alternative.me, Deribit, Google Trends</span></div>
+    <div class="pb">
+      <div class="kr-top">
+        <div><div class="kr-h">Konsens ${word}: ${nf(D.n[N1])} von 6 bullisch</div>
+          <div class="note">Sechs Indikatoren mit Schwelle 50; Hintergrund grün bei 4–6 bullisch, rot bei 0–2, gelb bei 3. Eigene Nachbildung nach einem Video-Vorbild (Original-Formeln nicht veröffentlicht).</div></div>
+        <div class="kr-figs"><div><b>$${nf(D.close[N1])}</b><span>Bitcoin, 30 Tage ${ch30 >= 0 ? '+' : ''}${nf(ch30, 1)} %</span></div>
+          <div><b>${nf(D.heute.fng)}</b><span>Crypto Fear &amp; Greed (${fd(D.heute.fng_d)})</span></div>
+          <div><b>${nf(D.heute.funding8h_pct, 4)} %</b><span>Funding je 8 Std. (Deribit)</span></div></div>
+      </div>
+      <div class="filters"><div class="fld"><label>Zeitraum</label><div class="seg" id="krRange">${[[1, '1 J'], [3, '3 J'], [5, '5 J'], [0, 'Max']].map(([v, l]) => `<button type="button" data-v="${v}">${l}</button>`).join('')}</div></div></div>
+      <div class="kr-g1"><div class="kr-box"><div class="kr-t">Konsens <span>Regime-Farbe + Bitcoin-Kurs (log)</span></div><div class="kr-fig kr-big" id="krC_kons"></div></div>
+        <div class="kr-box"><div class="kr-t">Ausrichtung</div><div id="krDonut"></div></div></div>
+      <div class="kr-g2">${IND.map(ind => { const v = D[ind.k][N1], b = bullOf(ind, v); return `<div class="kr-box"><div class="kr-t">${esc(ind.n)} <b class="kr-val" style="color:${b ? G : R}">${nf(v)} · ${b ? 'bullisch' : 'bärisch'}</b></div><div class="note">${esc(ind.s)} · Schwelle 50</div><div class="kr-fig" id="krC_${ind.k}"></div></div>`; }).join('')}</div>
+      <details class="kr-det"><summary>Was die sechs Grafen messen</summary><div class="kr-ex">
+        <p><b>Sentiment (Risikotoleranz).</b> Crypto Fear &amp; Greed, Google-Suche nach „bitcoin“ und Handelsvolumen gegenüber dem Halbjahr, je als Perzentil der letzten 365 Tage, gemittelt.</p>
+        <p><b>Momentum.</b> Zur Hälfte Kursmomentum (14, 30, 90 Tage, Abstand zum 50-Tage-Schnitt), zur Hälfte Sentiment.</p>
+        <p><b>Crash-Warnung.</b> Volatilität, ihr Anstieg, Kurssprünge, schwaches Momentum, hohe Funding-Raten und Angst. Über 50 = rot.</p>
+        <p><b>HMM.</b> Hidden-Markov-Modell mit zwei Zuständen aus den ersten drei Grafen und der 7-Tage-Rendite; jährlich nur mit Vergangenheit geschätzt; Wahrscheinlichkeit des Bullen-Zustands.</p>
+        <p><b>ATR Flux.</b> Average True Range kurz gegen lang (Kompression/Expansion) mal Richtung; reagiert schneller.</p>
+        <p><b>MS-AR.</b> Markov-Switching-Modell auf Tagesrenditen (ruhiges gegen wildes Regime), gemittelt mit ATR Flux.</p></div></details>
+      <div class="kr-t" style="margin-top:14px">Backtest: nur long, wenn bullisch</div>
+      <div style="overflow-x:auto"><table class="kr-bt"><thead><tr><th>Signal</th><th>2016–21 Rendite p. a.</th><th>Sharpe</th><th>Max. Verlust</th><th>ab 2022 Rendite p. a.</th><th>Sharpe</th><th>Max. Verlust</th></tr></thead><tbody>
+        ${D.bt.map(b => `<tr${b.k === 'konsens' ? ' class="kr-k"' : ''}><td>${NM[b.k]}</td>${kz(b.is)}${kz(b.oos)}</tr>`).join('')}<tr class="kr-bh"><td>Nur halten</td>${kz(D.bt[0].is_bh)}${kz(D.bt[0].oos_bh)}</tr></tbody></table></div>
+      <div class="note">Signal am Tagesschluss, Position ab dem Folgetag, 0,1 % Kosten je Wechsel. Zufallstest (1000 verschobene Signale): 2016–2021 ${pv(D.p.is)}, ab 2022 ${pv(D.p.oos)}. 2016–2021 ist nicht echt außerhalb der Stichprobe. Der Konsens vermeidet vor allem große Verluste, ist aber kein belastbares Renditesignal.</div>
+      <div class="note">Quellen: ${Object.keys(NQ).map(k => `${NQ[k]} ${qs[k] === 'heute' ? 'heute' : 'Alt vom ' + fd(qs[k])}`).join(' · ')}. Die unfertige Tageskerze von heute ist nicht enthalten.</div>
+    </div></section>`;
+
+  function chart(box, opt) {
+    const draw = () => {
+      const W = box.clientWidth, H = box.clientHeight, [i0, i1] = slice();
+      if (!W || !H) return;
+      const L = 30, Rm = 62, T = 6, B = 20, pw = W - L - Rm, ph = H - T - B, N = i1 - i0;
+      const x = i => L + (i - i0) / Math.max(1, N) * pw;
+      const pr = D.close.slice(i0, i1 + 1).filter(v => v), lo = Math.log(Math.min(...pr)), hi = Math.log(Math.max(...pr));
+      const yp = v => T + (1 - (Math.log(v) - lo) / (hi - lo || 1)) * ph, yv = v => T + (1 - v / 100) * ph;
+      let s = '', st = i0, cur = opt.bg(i0);
+      for (let i = i0 + 1; i <= i1 + 1; i++) {
+        const c = i <= i1 ? opt.bg(i) : null;
+        if (c !== cur) { if (cur) s += `<rect x="${x(st).toFixed(1)}" y="${T}" width="${Math.max(1, x(i) - x(st)).toFixed(1)}" height="${ph}" fill="${cur}" opacity=".2"/>`; st = i; cur = c; }
+      }
+      const step = Math.max(1, Math.round(N / Math.max(2, Math.floor(pw / 80))));
+      for (let i = i0; i <= i1; i += step) s += `<text x="${x(i)}" y="${H - 5}" text-anchor="middle">${D.t[i].slice(5, 7)}.${D.t[i].slice(0, 4)}</text>`;
+      for (let k = 0; k <= 4; k++) { const v = Math.exp(lo + (hi - lo) * k / 4); s += `<text x="${W - Rm + 5}" y="${(yp(v) + 4).toFixed(1)}">$${nf(v >= 1000 ? Math.round(v / 100) * 100 : v)}</text>`; }
+      let pth = '';
+      for (let i = i0; i <= i1; i++) if (D.close[i]) pth += (pth ? 'L' : 'M') + x(i).toFixed(1) + ' ' + yp(D.close[i]).toFixed(1);
+      if (opt.ind) {
+        for (const v of [0, 50, 100]) s += `<text x="${L - 5}" y="${yv(v) + 4}" text-anchor="end">${v}</text>`;
+        s += `<line x1="${L}" x2="${L + pw}" y1="${yv(50)}" y2="${yv(50)}" stroke="var(--fg-2)" stroke-dasharray="4 4" stroke-width="1"/>`;
+        s += `<path d="${pth}" fill="none" stroke="var(--fg)" stroke-width="1.2" opacity=".8"/>`;
+        let q = '';
+        for (let i = i0; i <= i1; i++) { const v = D[opt.ind.k][i]; if (v == null) continue; q += (q && D[opt.ind.k][i - 1] != null ? 'L' : 'M') + x(i).toFixed(1) + ' ' + yv(v).toFixed(1); }
+        s += `<path d="${q}" fill="none" stroke="${opt.ind.c}" stroke-width="1.6"/>`;
+      } else {
+        let seg = '', col = null;
+        for (let i = i0; i <= i1; i++) {
+          const c = RC[regime(D.n[i])] || 'var(--fg-2)';
+          if (c !== col) { if (seg) s += `<path d="${seg}" fill="none" stroke="${col}" stroke-width="2"/>`; seg = i > i0 ? 'M' + x(i - 1).toFixed(1) + ' ' + yp(D.close[i - 1]).toFixed(1) : ''; col = c; }
+          seg += (seg ? 'L' : 'M') + x(i).toFixed(1) + ' ' + yp(D.close[i]).toFixed(1);
+        }
+        if (seg) s += `<path d="${seg}" fill="none" stroke="${col}" stroke-width="2"/>`;
+      }
+      s += `<line class="kr-cx" x1="0" x2="0" y1="${T}" y2="${T + ph}" stroke="var(--fg)" stroke-width="1" opacity="0"/>`;
+      box.innerHTML = `<svg>${s}</svg><div class="kr-tip" hidden></div>`;
+      const svg = box.firstChild, tip = box.lastChild, cx = svg.querySelector('.kr-cx');
+      svg.addEventListener('pointermove', ev => {
+        const r = svg.getBoundingClientRect(), i = Math.min(i1, Math.max(i0, Math.round(i0 + (ev.clientX - r.left - L) / pw * N)));
+        cx.setAttribute('x1', x(i)); cx.setAttribute('x2', x(i)); cx.setAttribute('opacity', '.5');
+        tip.innerHTML = `<div>${fd(D.t[i])}</div><div>Kurs <b>$${nf(D.close[i])}</b></div>` + (opt.ind ? `<div>${esc(opt.ind.n)} <b>${nf(D[opt.ind.k][i], 1)}</b></div>` : `<div>Bullisch <b>${nf(D.n[i])} von 6</b></div>`);
+        tip.hidden = false; tip.style.left = Math.min(W - tip.offsetWidth - 4, Math.max(4, x(i) + 12)) + 'px'; tip.style.top = (T + 4) + 'px';
+      });
+      svg.addEventListener('pointerleave', () => { tip.hidden = true; cx.setAttribute('opacity', '0'); });
+    };
+    const ro = new ResizeObserver(draw); ro.observe(box);
+    return draw;
+  }
+  const draws = [chart($('#krC_kons'), { bg: k => RC[regime(D.n[k])] || null })];
+  IND.forEach(ind => draws.push(chart($('#krC_' + ind.k), { ind, bg: k => { const b = bullOf(ind, D[ind.k][k]); return b == null ? null : b ? G : R; } })));
+  // Ring: Zahl bullischer Indikatoren (gelb = weniger als 2 Punkte von der Schwelle)
+  const cnt = { g: 0, r: 0, y: 0 };
+  IND.forEach(ind => { const v = D[ind.k][N1]; if (v == null) return; if (Math.abs(v - 50) < 2) cnt.y++; else bullOf(ind, v) ? cnt.g++ : cnt.r++; });
+  const R0 = 70, C = 2 * Math.PI * R0; let off = 0, arcs = '';
+  for (const [k, col] of [['g', G], ['r', R], ['y', Y]]) { const len = cnt[k] / 6 * C; if (!len) continue; arcs += `<circle r="${R0}" cx="100" cy="100" fill="none" stroke="${col}" stroke-width="24" stroke-dasharray="${Math.max(0, len - 3)} ${C}" stroke-dashoffset="${-off}" transform="rotate(-90 100 100)"/>`; off += len; }
+  $('#krDonut').innerHTML = `<div class="kr-donut"><svg viewBox="0 0 200 200" width="180" height="180" role="img" aria-label="${cnt.g} bullisch, ${cnt.r} bärisch, ${cnt.y} knapp">${arcs}<text x="100" y="100" text-anchor="middle" style="font-size:40px;fill:var(--fg);font-weight:600">${nf(D.n[N1])}</text><text x="100" y="122" text-anchor="middle" style="font-size:13px">von 6 bullisch</text></svg>
+    <div class="kr-leg"><span><i style="background:${G}"></i>Bullisch ${cnt.g}</span><span><i style="background:${R}"></i>Bärisch ${cnt.r}</span><span><i style="background:${Y}"></i>Knapp ${cnt.y}</span></div>
+    <ul class="kr-list">${IND.map(ind => { const v = D[ind.k][N1], b = bullOf(ind, v), u = Math.abs(v - 50) < 2; return `<li><span>${esc(ind.n)}</span><span style="color:${u ? Y : b ? G : R}">${nf(v)} · ${u ? 'knapp ' : ''}${b ? 'bullisch' : 'bärisch'}</span></li>`; }).join('')}</ul></div>`;
+  const setR = () => { document.querySelectorAll('#krRange button').forEach(b => b.setAttribute('aria-pressed', +b.dataset.v === years)); draws.forEach(f => f()); };
+  $('#krRange').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; years = +b.dataset.v; try { localStorage.setItem('mlc_kr_y', years); } catch (er) {} setR(); });
+  setR();
+};
+
 window.renderSentiment = async function () {
   const $ = s => document.querySelector(s);
   const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -2797,7 +2947,7 @@ window.renderRohstoffe = async function () {
   let D;
   let MODE = 'alfred';  // Standard: strengere Echtzeit-Variante
   try { MODE = localStorage.getItem('mlc_mode') || 'alfred'; } catch (e) {}
-  if (['#alfred', '#fred', '#faktoren', '#termine', '#statistik', '#makrodaten', '#rohstoffe', '#firmen', '#sentiment'].includes(location.hash)) MODE = location.hash.slice(1);
+  if (['#alfred', '#fred', '#faktoren', '#termine', '#statistik', '#makrodaten', '#rohstoffe', '#firmen', '#sentiment', '#krypto'].includes(location.hash)) MODE = location.hash.slice(1);
   document.querySelectorAll('#modeSeg button').forEach(b => {
     b.setAttribute('aria-pressed', b.dataset.m === MODE);
     b.addEventListener('click', () => { if (b.dataset.m === MODE) return; try { localStorage.setItem('mlc_mode', b.dataset.m); } catch (e) {} location.hash = b.dataset.m; location.reload(); });
@@ -2815,6 +2965,13 @@ window.renderRohstoffe = async function () {
     document.querySelector('.brand .sub').textContent = 'Unternehmensbewertung · S&P 500, Nasdaq 100, Dow Jones · SEC-Jahresberichte';
     try { await window.renderFirmen(); }
     catch (e) { $('#fiView').innerHTML = '<div class="panel err">Die Unternehmensdaten (firmen_index.json) konnten nicht geladen werden. Bitte die Seite neu laden.</div>'; console.error(e); }
+    return;
+  }
+  if (MODE === 'krypto') {
+    $('#macroView').hidden = true; $('#krView').hidden = false;
+    document.querySelector('.brand .sub').textContent = 'Krypto · Bitcoin-Konsens · 6 Indikatoren · Backtest';
+    try { await window.renderKrypto(); }
+    catch (e) { $('#krView').innerHTML = '<div class="panel err">Die Krypto-Daten (krypto/bitcoin.json) konnten nicht geladen werden. Bitte die Seite neu laden.</div>'; console.error(e); }
     return;
   }
   if (MODE === 'sentiment') {

@@ -10,7 +10,7 @@ const ROOT = __dirname + path.sep;
   let bad = 0;
   const ANDERE_DA = fs.existsSync(ROOT + 'output/data_andere.json');   // Reiter "Andere Modelle" (Familie 2)
   for (const tab0 of ['alfred', 'fred', 'alfred-top50', 'fred-top50', 'alfred-alle', 'fred-alle',
-    ...(ANDERE_DA ? ['alfred-andere', 'fred-andere'] : []), 'faktoren', 'termine', 'statistik', 'makrodaten', 'rohstoffe', 'firmen', 'sentiment']) {
+    ...(ANDERE_DA ? ['alfred-andere', 'fred-andere'] : []), 'faktoren', 'termine', 'statistik', 'makrodaten', 'rohstoffe', 'firmen', 'sentiment', ...(fs.existsSync(ROOT + 'output/krypto/bitcoin.json') ? ['krypto'] : [])]) {
     // FX: ohne Zusatz = offizielle Auswahl (Standard beim Laden), -top50 = Top 50 je Waehrung (fruehere Regel), -alle = alle Kandidaten
     const tab = tab0.split('-')[0], VIEW = tab0.split('-')[1] || 'offiziell', ALLE = VIEW !== 'offiziell', FX = tab === 'alfred' || tab === 'fred';
     for (const [name, vp] of [['Desktop', { width: 1300, height: 900 }], ['Handy', { width: 390, height: 900 }]]) {
@@ -216,6 +216,21 @@ const ROOT = __dirname + path.sep;
         await p.click('#sePer button[data-v="max"]'); await p.waitForTimeout(200);
         await p.click('#seH button[data-v="26"]'); await p.waitForTimeout(200);
         if (!(await p.evaluate(() => /26 Wochen/.test(document.querySelector('#seBtNote').textContent)))) errs.push('Sentiment: Horizont-Wahl wirkt nicht');
+      }
+      if (tab === 'krypto') {
+        // Krypto: Konsens-Chart, Ring, sechs Grafen, Backtest; Kopfzahl wie in der Datei
+        const K = JSON.parse(fs.readFileSync(ROOT + 'output/krypto/bitcoin.json', 'utf8'));
+        const kc = await p.evaluate(() => ({ kons: document.querySelectorAll('#krC_kons svg path').length, ring: document.querySelectorAll('#krDonut circle').length,
+          six: [...document.querySelectorAll('.kr-g2 .kr-fig svg')].length, bt: document.querySelectorAll('.kr-bt tbody tr').length,
+          h: (document.querySelector('.kr-h') || {}).textContent || '' }));
+        const nb = K.n[K.n.length - 1];
+        if (!kc.kons) errs.push('Krypto: Konsens-Chart fehlt');
+        if (!kc.ring) errs.push('Krypto: Ring fehlt');
+        if (kc.six !== 6) errs.push(`Krypto: ${kc.six} statt 6 Einzelgrafen`);
+        if (kc.bt !== 8) errs.push(`Krypto: Backtest-Tabelle mit ${kc.bt} statt 8 Zeilen`);
+        if (!kc.h.includes(`${nb} von 6`)) errs.push(`Krypto: Kopfzeile "${kc.h}" passt nicht zu ${nb} von 6`);
+        await p.click('#krRange button[data-v="0"]'); await p.waitForTimeout(200);
+        if (!(await p.evaluate(() => document.querySelector('#krRange button[data-v="0"]').getAttribute('aria-pressed') === 'true'))) errs.push('Krypto: Zeitraum-Wahl wirkt nicht');
       }
       const ok = !errs.length && w <= vp.width;
       if (!ok) bad++;
