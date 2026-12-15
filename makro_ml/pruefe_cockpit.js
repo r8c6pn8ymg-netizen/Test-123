@@ -157,6 +157,9 @@ const ROOT = __dirname + path.sep;
           if (ind.id === 'DJI' && want !== 30) errs.push(`Index Dow Jones: ${want} statt 30 Firmen`);
           if (ind.id === 'NDX' && (want < 95 || want > 105)) errs.push(`Index Nasdaq 100: ${want} Firmen`);
           if (ind.id === 'DAX' && want !== 40) errs.push(`Index DAX: ${want} statt 40 Firmen`);
+          if (ind.id === 'SX5E' && want !== 50) errs.push(`Index Euro Stoxx 50: ${want} statt 50 Firmen`);
+          if (ind.id === 'N225' && (want < 220 || want > 225)) errs.push(`Index Nikkei 225: ${want} Firmen`);
+          if (ind.id === 'HSI' && (want < 70 || want > 100)) errs.push(`Index Hang Seng: ${want} Firmen`);
         }
         if ((FI.indices || []).length) { await p.selectOption('#fiIdx', 'SPX'); await p.waitForTimeout(300); }
         if (fvc[1] < nFirms / 2) errs.push(`Fairer Wert: nur ${fvc[1]} Einordnungen`);
@@ -199,6 +202,22 @@ const ROOT = __dirname + path.sep;
               if (!now && mt && mt.st !== 'ok' && !txt.startsWith(mt.st)) errs.push(`Unternehmen ${t}/${k}: Status "${mt.st}" fehlt (${txt})`);
             }
           }
+          // Heimatboersen: Kurschart in Heimatwaehrung mit eigener Zeitachse (Europa, Tokio, Hongkong), Kennzahlen vorhanden
+          for (const [t, cur] of [['SIE.DE', '€'], ['7203.T', '¥'], ['0700.HK', 'HK$']]) {
+            if (!idx.firms.find(x => x.t === t)) { errs.push(`Unternehmen ${t}: fehlt in der Liste`); continue; }
+            await p.fill('#fiSearch', t); await p.dispatchEvent('#fiSearch', 'change'); await p.waitForTimeout(900);
+            const r = await p.evaluate(() => ({ px: !!document.querySelector('#fi_px svg path[d^="M"]'), head: (document.querySelector('#fiPxHead') || {}).textContent || '',
+              ivs: document.querySelectorAll('#fiIv button').length, charts: document.querySelectorAll('#fiCharts .chartbox[data-fi] svg path[d^="M"]').length }));
+            if (!r.px || !r.head.includes(cur)) errs.push(`Unternehmen ${t}: Kurschart fehlt oder nicht in ${cur} (${r.head.slice(0, 40)})`);
+            if (r.ivs < 5) errs.push(`Unternehmen ${t}: nur ${r.ivs} Zeiteinheiten im Kurschart`);
+            if (r.charts < 5) errs.push(`Unternehmen ${t}: nur ${r.charts} Kennzahl-Grafiken mit Linien`);
+            for (const iv of ['1h', '1D']) {
+              if (!(await p.$(`#fiIv button[data-v="${iv}"]`))) { errs.push(`Unternehmen ${t}: Zeiteinheit ${iv} fehlt`); continue; }
+              await p.click(`#fiIv button[data-v="${iv}"]`); await p.waitForTimeout(250);
+              if (!(await p.evaluate(() => !!document.querySelector('#fi_px svg path[d^="M"]')))) errs.push(`Unternehmen ${t}: Kurschart ${iv} leer`);
+            }
+          }
+          await p.click('#fiIv button[data-v="1D"]').catch(() => {});
         }
       }
       if (tab === 'sentiment') {

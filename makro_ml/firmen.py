@@ -282,7 +282,8 @@ class _NoUSReport(Exception):
 
 
 # Indizes fuer die Auswahl im Reiter (Reihenfolge = Klickliste). Mitglieder laut Wikipedia wie beim S&P 500.
-INDICES = [("SPX", "S&P 500"), ("NDX", "Nasdaq 100"), ("DJI", "Dow Jones"), ("DAX", "DAX")]
+INDICES = [("SPX", "S&P 500"), ("NDX", "Nasdaq 100"), ("DJI", "Dow Jones"), ("DAX", "DAX"), ("SX5E", "Euro Stoxx 50"),
+           ("N225", "Nikkei 225"), ("HSI", "Hang Seng")]
 DAX_URL = "https://en.wikipedia.org/wiki/DAX"
 # DAX-Firmen mit Jahresbericht bei der SEC (20-F): dort ueber den US-Ticker (ADR/NYSE) mit langer Historie
 # (Deutsche Bank nicht: meldet den Gewinn der Aktionaere seit 2024 nicht mehr im SEC-Datensatz -> Yahoo)
@@ -299,6 +300,31 @@ PRIME_GICS = {"Automotive": "Consumer Discretionary", "Apparel": "Consumer Discr
               "Utilities": "Utilities", "Real Estate": "Real Estate", "Logistics": "Industrials", "Industrials": "Industrials",
               "Aerospace & Defence": "Industrials", "Mechanical Engineering": "Industrials", "Distribution": "Industrials",
               "Energy technology": "Industrials"}
+SX5E_URL = "https://en.wikipedia.org/wiki/EURO_STOXX_50"
+N225_URL = "https://en.wikipedia.org/wiki/Nikkei_225"
+HSI_URL = "https://en.wikipedia.org/wiki/Hang_Seng_Index"
+# Boersenkuerzel (Yahoo-Endung) -> Handelswaehrung; nur Ticker mit diesen Endungen sind auslaendische Heimatboersen
+# (US-Gattungen wie BRK.B haben ebenfalls einen Punkt)
+EXCH_CUR = {"DE": "EUR", "PA": "EUR", "AS": "EUR", "MI": "EUR", "MC": "EUR", "BR": "EUR", "HE": "EUR",
+            "T": "JPY", "HK": "HKD"}
+# Nikkei 225: Branchen-Abschnitte der Wikipedia-Liste (Nikkei-Branchen) -> GICS-Sektor
+N225_GICS = {"Air transport": "Industrials", "Automotive": "Consumer Discretionary", "Banking": "Financials",
+             "Chemicals": "Materials", "Communications": "Communication Services", "Construction": "Industrials",
+             "Electric machinery": "Information Technology", "Electric power": "Utilities", "Fishery": "Consumer Staples",
+             "Foods": "Consumer Staples", "Gas": "Utilities", "Glass & ceramics": "Materials", "Insurance": "Financials",
+             "Land transport": "Industrials", "Machinery": "Industrials", "Marine transport": "Industrials",
+             "Mining": "Energy", "Nonferrous metals": "Materials", "Other financial services": "Financials",
+             "Other manufacturing": "Industrials", "Petroleum": "Energy", "Pharmaceuticals": "Health Care",
+             "Precision instruments": "Health Care", "Pulp & paper": "Materials", "Railway/bus": "Industrials",
+             "Real estate": "Real Estate", "Retail": "Consumer Discretionary", "Rubber": "Consumer Discretionary",
+             "Securities": "Financials", "Services": "Industrials", "Shipbuilding": "Industrials", "Steel": "Materials",
+             "Textiles & apparel": "Consumer Discretionary", "Trading companies": "Industrials"}
+# Hang Seng: Teilindex -> GICS; "Commerce & Industry" ist zu grob -> Sektor laut Yahoo (YF_GICS)
+HSI_GICS = {"Finance": "Financials", "Properties": "Real Estate", "Utilities": "Utilities"}
+YF_GICS = {"Technology": "Information Technology", "Communication Services": "Communication Services",
+           "Consumer Cyclical": "Consumer Discretionary", "Consumer Defensive": "Consumer Staples",
+           "Healthcare": "Health Care", "Financial Services": "Financials", "Industrials": "Industrials",
+           "Basic Materials": "Materials", "Energy": "Energy", "Utilities": "Utilities", "Real Estate": "Real Estate"}
 NDX_URL = "https://en.wikipedia.org/wiki/List_of_NASDAQ-100_companies"
 DJI_URL = "https://en.wikipedia.org/wiki/Template:Dow_Jones_Industrial_Average_companies"
 SEC_TICKERS_URL = "https://www.sec.gov/files/company_tickers.json"
@@ -377,6 +403,78 @@ def dax_members(html: str) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
+def sx5e_members(html: str) -> pd.DataFrame:
+    """Euro-Stoxx-50-Mitglieder aus der Wikipedia-Tabelle 'constituents': Yahoo-Ticker (z. B. ASML.AS), Name, Sektor
+    (GICS; 'Communication' -> 'Communication Services')."""
+    tb = html[html.find('id="constituents"'):]
+    tb = tb[:tb.find("</table>")]
+    rows = []
+    for row in re.findall(r"<tr[^>]*>(.*?)</tr>", tb, re.S):
+        cells = [_h_text(c) for c in re.findall(r"<td[^>]*>(.*?)</td>", row, re.S)]
+        if len(cells) >= 6 and re.fullmatch(r"[A-Z0-9-]{1,8}\.[A-Z]{2}", cells[0]):
+            sec = cells[5].strip()
+            rows.append({"ticker": cells[0], "name": cells[2],
+                         "sector": "Communication Services" if sec == "Communication" else (sec or "–")})
+    return pd.DataFrame(rows)
+
+
+def n225_members(html: str) -> pd.DataFrame:
+    """Nikkei-225-Mitglieder aus der Wikipedia-Liste (Abschnitt 'Components', je Branche eine Aufzaehlung
+    'Name (TYO: 7203)'): Yahoo-Ticker 7203.T, Name, Sektor ueber N225_GICS."""
+    i = html.find('id="Components"')
+    j = html.find('id="See_also"', i)
+    body = html[i:j if j > 0 else None]
+    rows, sec = [], "–"
+    for m in re.finditer(r'<h[34][^>]*id="([^"]+)"|<li[^>]*>((?:(?!<li[\s>]).)*?)</li>', body, re.S):
+        if m.group(1):
+            sec = N225_GICS.get(_h_text(m.group(1).replace("_", " ")), "–")
+            continue
+        t = _h_text(m.group(2))
+        c = re.search(r"\(TYO:\s*([0-9][0-9A-Z]{3})\)", t)   # neue Kodes mit Buchstaben (285A)
+        if c:
+            rows.append({"ticker": c.group(1) + ".T", "name": t[:c.start()].strip(), "sector": sec})
+    return pd.DataFrame(rows).drop_duplicates("ticker") if rows else pd.DataFrame(columns=["ticker", "name", "sector"])
+
+
+def hsi_members(html: str) -> pd.DataFrame:
+    """Hang-Seng-Mitglieder aus der Wikipedia-Tabelle 'constituents' ('SEHK: 5' -> Yahoo 0005.HK), Name, Teilindex
+    (HSI_GICS; 'Commerce & Industry' -> Sektor spaeter laut Yahoo)."""
+    tb = html[html.find('id="constituents"'):]
+    tb = tb[:tb.find("</table>")]
+    rows = []
+    for row in re.findall(r"<tr[^>]*>(.*?)</tr>", tb, re.S):
+        cells = [_h_text(c) for c in re.findall(r"<td[^>]*>(.*?)</td>", row, re.S)]
+        m = re.fullmatch(r"SEHK:\s*(\d{1,5})", cells[0]) if cells else None
+        if m and len(cells) >= 3:
+            rows.append({"ticker": f"{int(m.group(1)):04d}.HK", "name": cells[1], "sector": HSI_GICS.get(cells[2], "")})
+    return pd.DataFrame(rows)
+
+
+def yahoo_sectors(tickers: list[str], refresh: bool) -> dict[str, str]:
+    """GICS-Sektor laut Yahoo (info['sector'] ueber YF_GICS) je Ticker; Zwischenspeicher 30 Tage, ohne Netz der letzte
+    Stand, sonst '–'."""
+    path = ds.CACHE / "yahoo_sector.json"
+    old = json.loads(path.read_text()) if path.exists() else {}
+    now = time.time()
+    need = [t for t in tickers if refresh and now - old.get(t, {}).get("ts", 0) > 30 * 86400 or t not in old]
+    if need:
+        from concurrent.futures import ThreadPoolExecutor
+
+        import yfinance as yf
+
+        def one(t):
+            try:
+                return t, yf.Ticker(t).info.get("sector")
+            except Exception:
+                return t, None
+        with ThreadPoolExecutor(4) as ex:
+            for t, sec in ex.map(one, need):
+                if sec:
+                    old[t] = {"s": sec, "ts": now}
+        path.write_text(json.dumps(old))
+    return {t: YF_GICS.get(old.get(t, {}).get("s"), "–") for t in tickers}
+
+
 def _h_text(x: str) -> str:
     import html as _h
     return _h.unescape(re.sub(r"<[^>]+>", "", x)).replace("\xa0", " ").strip()
@@ -384,7 +482,13 @@ def _h_text(x: str) -> str:
 
 def yahoo_sym(t: str) -> str:
     """Ticker fuer Yahoo: US-Gattungen mit Bindestrich (BRK.B -> BRK-B), Boersenkuerzel bleiben (SIE.DE)."""
-    return t if re.search(r"\.[A-Z]{2}$", t) else t.replace(".", "-")
+    return t if exch(t) else t.replace(".", "-")
+
+
+def exch(t: str) -> str | None:
+    """Boersenkuerzel einer auslaendischen Heimatboerse (SIE.DE -> 'DE', 7203.T -> 'T'), sonst None (US-Ticker)."""
+    m = re.search(r"\.([A-Z]{1,2})$", t)
+    return m.group(1) if m and m.group(1) in EXCH_CUR else None
 
 
 def _annual_form(cik: int) -> str | None:
@@ -444,29 +548,39 @@ def universe(refresh: bool) -> tuple[pd.DataFrame, list[str]]:
             sp = pd.concat([sp, pd.DataFrame(rows)], ignore_index=True)
     except Exception as e:
         missing.append(f"Nasdaq-100-Liste ({type(e).__name__}: {str(e)[:60]})")
-    try:
-        dx = dax_members(_cached_page("dax_wiki.html", DAX_URL, ua, refresh))
-        if not 38 <= len(dx) <= 40:
-            raise ValueError(f"{len(dx)} statt 40 Mitglieder erkannt")
-        rows = []
-        for r in sorted(dx.itertuples(), key=lambda x: x.ticker):
-            if r.ticker in DAX_SEC:
-                us, cik = DAX_SEC[r.ticker]
-                hit = sp.index[sp["ticker"] == us]
+    # Auslaendische Indizes: Firma je Heimat-Ticker einmal (z. B. SIE.DE in DAX und Euro Stoxx 50), Zahlen von Yahoo,
+    # DAX_SEC-Firmen ueber den US-Ticker mit SEC-Jahresbericht
+    foreign = [("DAX", "DAX-Liste", "dax_wiki.html", DAX_URL, dax_members, (38, 40)),
+               ("SX5E", "Euro-Stoxx-50-Liste", "sx5e_wiki.html", SX5E_URL, sx5e_members, (48, 50)),
+               ("N225", "Nikkei-225-Liste", "n225_wiki.html", N225_URL, n225_members, (220, 225)),
+               ("HSI", "Hang-Seng-Liste", "hsi_wiki.html", HSI_URL, hsi_members, (70, 100))]
+    for idx, label, fname, url, parse, (lo, hi) in foreign:
+        try:
+            dx = parse(_cached_page(fname, url, ua, refresh))
+            if not lo <= len(dx) <= hi:
+                raise ValueError(f"{len(dx)} Mitglieder erkannt (erwartet {lo}–{hi})")
+            if (dx["sector"] == "").any():   # Hang Seng 'Commerce & Industry': Sektor laut Yahoo
+                ys = yahoo_sectors(dx.loc[dx["sector"] == "", "ticker"].tolist(), refresh)
+                dx.loc[dx["sector"] == "", "sector"] = dx.loc[dx["sector"] == "", "ticker"].map(ys)
+            rows = []
+            for r in sorted(dx.itertuples(), key=lambda x: x.ticker):
+                t, form = (DAX_SEC[r.ticker][0], "20-F") if r.ticker in DAX_SEC else (r.ticker, "YAHOO")
+                hit = sp.index[sp["ticker"] == t]
                 if len(hit):
-                    sp.at[hit[0], "idx"] = sp.at[hit[0], "idx"] + ["DAX"]
+                    if idx not in sp.at[hit[0], "idx"]:
+                        sp.at[hit[0], "idx"] = sp.at[hit[0], "idx"] + [idx]
                     continue
-                rows.append({"ticker": us, "name": r.name, "sector": r.sector, "industry": "", "cik": cik,
-                             "idx": ["DAX"], "form": "20-F"})
-            else:
-                cik = YAHOO_BASE + zlib.crc32(r.ticker.encode()) % 100_000_000   # fest je Ticker (Zwischenspeicher)
-                YAHOO_CIK[cik] = r.ticker
-                rows.append({"ticker": r.ticker, "name": r.name, "sector": r.sector, "industry": "", "cik": cik,
-                             "idx": ["DAX"], "form": "YAHOO"})
-        if rows:
-            sp = pd.concat([sp, pd.DataFrame(rows)], ignore_index=True)
-    except Exception as e:
-        missing.append(f"DAX-Liste ({type(e).__name__}: {str(e)[:60]})")
+                if form == "20-F":
+                    cik = DAX_SEC[r.ticker][1]
+                else:
+                    cik = YAHOO_BASE + zlib.crc32(t.encode()) % 100_000_000   # fest je Ticker (Zwischenspeicher)
+                    YAHOO_CIK[cik] = t
+                rows.append({"ticker": t, "name": r.name, "sector": r.sector, "industry": "", "cik": cik,
+                             "idx": [idx], "form": form})
+            if rows:
+                sp = pd.concat([sp, pd.DataFrame(rows)], ignore_index=True)
+        except Exception as e:
+            missing.append(f"{label} ({type(e).__name__}: {str(e)[:60]})")
     return sp, missing
 
 
@@ -699,7 +813,10 @@ def _yahoo_tables(ticker: str, refresh: bool = False) -> dict:
     """Jahres- und Quartalstabellen von Yahoo (Zwischenspeicher 6 Tage; ohne Netz der letzte Stand)."""
     YAHOO_DIR.mkdir(parents=True, exist_ok=True)
     path = YAHOO_DIR / f"{ticker}.json"
-    if path.exists() and not refresh and time.time() - path.stat().st_mtime < SEC_MAX_AGE_DAYS * 86400:
+    # Alter gestaffelt 4-6 Tage je Ticker: nach einem Erstabruf vieler Firmen am selben Tag verteilt sich das Neuladen
+    # auf mehrere Tage (Laufzeit der Tagesrechnung, Yahoo-Abfragegrenzen)
+    max_age = (SEC_MAX_AGE_DAYS - zlib.crc32(ticker.encode()) % 3) * 86400
+    if path.exists() and not refresh and time.time() - path.stat().st_mtime < max_age:
         return json.loads(path.read_text())
     try:
         import yfinance as yf
@@ -1185,15 +1302,16 @@ def prices(tickers: list[str]) -> tuple[pd.DataFrame, pd.DataFrame, pd.Series, p
     dly = yf.download(yt, period="10d", interval="1d", auto_adjust=False, progress=False, threads=True, group_by="column")["Close"]
     last = dly.ffill().iloc[-1]
     last_d = dly.apply(lambda c: c.last_valid_index())
+    back = {yahoo_sym(t): t for t in tickers}   # Yahoo-Ticker -> eigener (BRK-B -> BRK.B, NDA-FI.HE bleibt)
     for f in (close, splits):
-        f.columns = [c.replace("-", ".") for c in f.columns]
+        f.columns = [back.get(c, c.replace("-", ".")) for c in f.columns]
         f.index = pd.DatetimeIndex(f.index).tz_localize(None) if getattr(f.index, "tz", None) else pd.DatetimeIndex(f.index)
-    last.index = [c.replace("-", ".") for c in last.index]
-    last_d.index = [c.replace("-", ".") for c in last_d.index]
+    last.index = [back.get(c, c.replace("-", ".")) for c in last.index]
+    last_d.index = [back.get(c, c.replace("-", ".")) for c in last_d.index]
     return close, splits, last, last_d
 
 
-PX_CUR = {"DE": "EUR", "PA": "EUR", "AS": "EUR", "MI": "EUR", "MC": "EUR"}   # Handelswaehrung nach Boersenkuerzel
+PX_CUR = EXCH_CUR   # Handelswaehrung nach Boersenkuerzel
 
 
 def prices_usd(close: pd.DataFrame, last: pd.Series, last_d: pd.Series) -> list[str]:
@@ -1204,9 +1322,9 @@ def prices_usd(close: pd.DataFrame, last: pd.Series, last_d: pd.Series) -> list[
     notes = []
     by_cur: dict[str, list[str]] = {}
     for t in close.columns:
-        m = re.search(r"\.([A-Z]{2})$", t)
-        if m and PX_CUR.get(m.group(1), "USD") != "USD":
-            by_cur.setdefault(PX_CUR[m.group(1)], []).append(t)
+        x = exch(t)
+        if x and PX_CUR.get(x, "USD") != "USD":
+            by_cur.setdefault(PX_CUR[x], []).append(t)
     for cur, ts in by_cur.items():
         sym = f"{cur}USD=X"
         fm = yf.download(sym, period="max", interval="1mo", auto_adjust=False, progress=False)["Close"]

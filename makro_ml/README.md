@@ -97,6 +97,14 @@ Jahresbericht) bleibt die Firma leer.
 DAX (Liste: Wikipedia-Tabelle „constituents“, 38–40 Werte nötig, sonst Hinweis): Firmen mit eigenen SEC-Berichten
 (SAP, Fresenius Medical Care, Qiagen; Tabelle `DAX_SEC`) laufen über die SEC wie oben; alle übrigen über Yahoo
 (Gewinn- und Verlustrechnung, Bilanz, Cashflow; Zwischenspeicher `cache/yahoo_fin/`, 6 Tage, Formular „YAHOO“).
+Euro Stoxx 50 (Wikipedia „constituents“, 48–50 Werte), Nikkei 225 (Wikipedia-Abschnitt „Components“, je Branche
+„Name (TYO: Kode)“ → `7203.T`, 220–225 Werte, Branche über `N225_GICS`) und Hang Seng (Wikipedia „constituents“,
+„SEHK: 5“ → `0005.HK`, 70–100 Werte; Teilindex „Commerce & Industry“ → Sektor laut Yahoo, `cache/yahoo_sector.json`)
+laufen genauso über Yahoo; eine Firma in mehreren Indizes (z. B. SIE.DE in DAX und Euro Stoxx 50) erscheint einmal.
+Beträge in Berichtswährung (EUR, JPY, CNY, HKD, USD) mit FRED-Kursen in Dollar; Kurse in Heimatwährung
+(`EXCH_CUR`), für die Kennzahlen mit Yahoo-Devisenkursen in Dollar. Kurscharts: eigene Zeitachse je Börsengruppe
+(US, Europa, Tokio, Hongkong; `kurse.GROUPS`, Feld „g“ je Firma, `kurse_index.json` „groups“). Historie bei Yahoo:
+4–5 Geschäftsjahre.
 Stichprobe gegen die geprüften 20-F-Berichte (dieselben Abschlüsse wie auf den IR-Seiten): SAP und FME 2023–2025 auf
 den Euro gleich, Deutsche Bank Bilanzsumme innerhalb 0,3 % (Rundung); daher keine regelmäßige Abfrage der IR-Seiten.
 Yahoo liefert nur ca. 5 Jahre; als Einreichungsdatum gilt die gesetzliche Frist (Jahr 120, Quartal 90 Tage, höchstens

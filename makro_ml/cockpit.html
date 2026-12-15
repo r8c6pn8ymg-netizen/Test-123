@@ -355,7 +355,7 @@ textarea { width: 100%; resize: vertical; }
         <button type="button" data-m="rohstoffe" aria-pressed="false" title="Gold und Silber: Realzins, Dollar, Liquidität, Terminmarkt-Positionierung, ETF-Bestände, Minen – wo stehen wir im historischen Vergleich">Rohstoffe</button>
         <button type="button" data-m="sentiment" aria-pressed="false" title="Stimmung am US-Aktienmarkt aus 6 Quellen: Gesamtwert, Zonen, Backtest">Sentiment Overall</button>
         <button type="button" data-m="krypto" aria-pressed="false" title="Krypto-Konsens (Bitcoin, Ethereum, Solana und weitere) aus 6 Indikatoren: Sentiment, Momentum, Crash-Warnung, HMM, ATR Flux, MS-AR">Krypto</button>
-        <button type="button" data-m="firmen" aria-pressed="false" title="Kennzahlen und Bewertung der Firmen aus S&amp;P 500, Nasdaq 100, Dow Jones und DAX (SEC-Jahresberichte, DAX teils Yahoo)">Unternehmensbewertung (Mikro)</button>
+        <button type="button" data-m="firmen" aria-pressed="false" title="Kennzahlen und Bewertung der Firmen aus S&amp;P 500, Nasdaq 100, Dow Jones, DAX, Euro Stoxx 50, Nikkei 225 und Hang Seng (SEC-Jahresberichte, außerhalb der USA meist Yahoo)">Unternehmensbewertung (Mikro)</button>
       </div>
       <div class="stamp" id="stamp"><span class="pill">Lade Daten …</span></div>
     </div>
@@ -1921,7 +1921,10 @@ window.renderFirmen = async function () {
   // ---- Kurschart (Yahoo, Tagesaktualisierung): Zeiteinheiten 1 Min bis 12 Monate, x-Achse nach Kerzen (ohne Nacht/Wochenende)
   let KIDX = null, PX = null;
   const kChunks = new Map();
-  let PXCUR = '$';   // Waehrung des Kurscharts (Euro bei Heimatboerse DE/PA ...)
+  let PXCUR = '$', PXTZ = 'America/New_York';   // Waehrung und Zeitzone des Kurscharts (Heimatboerse)
+  const pxCur = t => { const m = /\.([A-Z]{1,2})$/.exec(t), x = m ? m[1] : ''; return ['DE', 'PA', 'AS', 'MI', 'MC', 'BR', 'HE'].includes(x) ? ['€', 'Euro'] : x === 'T' ? ['¥', 'Yen'] : x === 'HK' ? ['HK$', 'Hongkong-Dollar'] : ['$', 'US-Dollar']; };
+  const TZN = { 'America/New_York': 'New-Yorker', 'Europe/Berlin': 'mitteleuropäischer', 'Asia/Tokyo': 'Tokioter', 'Asia/Hong_Kong': 'Hongkonger' };
+  const pxIvs = rec => (rec && rec.g && KIDX.groups && KIDX.groups[rec.g]) ? KIDX.groups[rec.g].intervals : KIDX.intervals;   // Zeitachse der Boersengruppe
   const kChunk = c => { if (!kChunks.has(c)) kChunks.set(c, fetch(`kurse/${c}.json`, { cache: 'no-store' }).then(r => r.ok ? r.json() : {}).catch(() => ({}))); return kChunks.get(c); };
   async function renderPrice(t, c) {
     const box = $('#fiPrice');
@@ -1930,14 +1933,15 @@ window.renderFirmen = async function () {
     const rec = (await kChunk(c))[t];
     if (CUR.t !== t) return;                               // inzwischen andere Firma gewaehlt
     if (!rec) { box.innerHTML = '<section class="panel"><div class="pb note">Für diese Aktie liegen keine Kursdaten vor.</div></section>'; PX = null; return; }
-    if (!ST.iv || !rec[ST.iv]) ST.iv = rec['1D'] ? '1D' : Object.keys(rec)[0];
-    box.innerHTML = `<section class="panel"><div class="ph"><span>Kurschart ${esc(t)}</span><span class="eyebrow">Stand ${KIDX.generated.slice(0, 10).split('-').reverse().join('.')} · Yahoo${(PXCUR = /\.(DE|PA|AS|MI|MC)$/.test(t) ? '€' : '$') === '€' ? ' · Kurse in Euro (Heimatbörse), Kennzahlen unten in Dollar' : ''}</span></div><div class="pb">
+    if (!ST.iv || !rec[ST.iv] || ST.iv === 'g') ST.iv = rec['1D'] ? '1D' : Object.keys(rec).find(k => k !== 'g');
+    const [cSym, cName] = pxCur(t); PXCUR = cSym; PXTZ = rec.g && KIDX.groups && KIDX.groups[rec.g] ? KIDX.groups[rec.g].tz : 'America/New_York';
+    box.innerHTML = `<section class="panel"><div class="ph"><span>Kurschart ${esc(t)}</span><span class="eyebrow">Stand ${KIDX.generated.slice(0, 10).split('-').reverse().join('.')} · Yahoo${PXCUR !== '$' ? ` · Kurse in ${cName} (Heimatbörse), Kennzahlen unten in Dollar` : ''}</span></div><div class="pb">
       ${STALE.kurse ? `<div class="fi-stale"><b>Alt vom ${dmy(STALE.kurse.seit || KIDX.generated)}</b> – heute keine aktuellen Kurse (Yahoo nicht erreichbar). Der Chart zeigt den letzten Stand.</div>` : ''}
-      <div class="seg fi-iv" id="fiIv">${KIDX.intervals.filter(iv => rec[iv.id]).map(iv => `<button type="button" data-v="${iv.id}" aria-pressed="${iv.id === ST.iv}">${esc(iv.label)}</button>`).join('')}</div>
+      <div class="seg fi-iv" id="fiIv">${pxIvs(rec).filter(iv => rec[iv.id]).map(iv => `<button type="button" data-v="${iv.id}" aria-pressed="${iv.id === ST.iv}">${esc(iv.label)}</button>`).join('')}</div>
       <div class="seg fi-iv" id="fiSc"><button type="button" data-v="lin" aria-pressed="${!ST.lg}">Linear</button><button type="button" data-v="log" aria-pressed="${!!ST.lg}" title="Gleiche prozentuale Bewegung = gleiche Höhe (sinnvoll für lange Zeiträume)">Logarithmisch</button></div>
       <div class="fi-px" id="fiPxHead"></div>
       <div class="chartbox" id="fi_px" data-fipx="1"></div>
-      <div class="note">Schlusskurs je Kerze in US-Dollar, reguläre Handelszeit, split-bereinigt (wie bei TradingView ohne Dividendenbereinigung). Uhrzeiten in New-Yorker Börsenzeit. Nächte und Wochenenden sind ausgelassen. Aktualisiert jeden Morgen mit dem US-Schlusskurs des Vortags – kein Echtzeitkurs.</div>
+      <div class="note">Schlusskurs je Kerze in ${cName}, reguläre Handelszeit, split-bereinigt (wie bei TradingView ohne Dividendenbereinigung). Uhrzeiten in ${TZN[PXTZ] || ''} Börsenzeit. Nächte und Wochenenden sind ausgelassen. Aktualisiert jeden Morgen mit dem letzten Schlusskurs – kein Echtzeitkurs.</div>
     </div></section>`;
     PX = { t, rec };
     box.querySelectorAll('#fiSc button').forEach(b => b.addEventListener('click', () => {
@@ -1954,10 +1958,10 @@ window.renderFirmen = async function () {
     const d = new Date(sec * 1000);
     if (daily) {
       const o = { timeZone: 'UTC' };
-      return span > 6 * 365 * 864e2 ? d.toLocaleDateString('de-DE', { ...o, year: 'numeric' }) : span > 150 * 864e2 ? d.toLocaleDateString('de-DE', { ...o, month: '2-digit', year: '2-digit' }) : d.toLocaleDateString('de-DE', { ...o, day: '2-digit', month: '2-digit' }) + '.';
+      return span > 6 * 365 * 864e2 ? d.toLocaleDateString('de-DE', { ...o, year: 'numeric' }) : span > 150 * 864e2 ? d.toLocaleDateString('de-DE', { ...o, month: '2-digit', year: '2-digit' }) : d.toLocaleDateString('de-DE', { ...o, day: '2-digit', month: '2-digit' });
     }
-    const o = { timeZone: 'America/New_York' };
-    return span > 2 * 864e2 ? d.toLocaleDateString('de-DE', { ...o, day: '2-digit', month: '2-digit' }) + '.' : d.toLocaleTimeString('de-DE', { ...o, hour: '2-digit', minute: '2-digit' });
+    const o = { timeZone: PXTZ };
+    return span > 2 * 864e2 ? d.toLocaleDateString('de-DE', { ...o, day: '2-digit', month: '2-digit' }) : d.toLocaleTimeString('de-DE', { ...o, hour: '2-digit', minute: '2-digit' });
   };
   const fmtFull = (sec, daily, id) => {
     const d = new Date(sec * 1000);
@@ -1970,12 +1974,12 @@ window.renderFirmen = async function () {
       if (id === '1M') return d.toLocaleDateString('de-DE', { ...o, month: 'long', year: 'numeric' });
       return (id === '1W' ? 'Woche ab ' : '') + d.toLocaleDateString('de-DE', { ...o, weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric' });
     }
-    return d.toLocaleString('de-DE', { timeZone: 'America/New_York', weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) + ' New York';
+    return d.toLocaleString('de-DE', { timeZone: PXTZ, weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' }) + ' ' + ({ 'America/New_York': 'New York', 'Europe/Berlin': 'MEZ', 'Asia/Tokyo': 'Tokio', 'Asia/Hong_Kong': 'Hongkong' }[PXTZ] || '');
   };
   function drawPrice() {
     if (!PX || !KIDX) return;
     const box = $('#fi_px'); if (!box) return;
-    const iv = KIDX.intervals.find(x => x.id === ST.iv), e = PX.rec[ST.iv]; if (!iv || !e) return;
+    const iv = pxIvs(PX.rec).find(x => x.id === ST.iv), e = PX.rec[ST.iv]; if (!iv || !e) return;
     const u = 10 ** (e.p || 2); let q = e.a; const v = [q / u]; for (const d of e.d) { q += d; v.push(q / u); }   // ganzzahlig summieren: keine Rundungsdrift
     const ts = iv.t.slice(e.o, e.o + v.length), n = v.length;
     const W = Math.max(320, Math.min(1300, Math.round(box.clientWidth || 900))), H = W < 520 ? 300 : 400;
@@ -2007,7 +2011,7 @@ window.renderFirmen = async function () {
     g += `<g class="fi-x" pointer-events="none"></g>`;
     box.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Kurschart">${g}</svg><div class="tip fi-tip" hidden></div>`;
     const ch = v[n - 1] - v[0], pc = ch / v[0] * 100;
-    $('#fiPxHead').innerHTML = `<span class="big">${nf(v[n - 1], 2)} $</span><span class="${up ? 'fi-up' : 'fi-dn'}">${ch >= 0 ? '+' : ''}${nf(ch, 2)} $ (${pc >= 0 ? '+' : ''}${nf(pc, 2)} %)</span><span class="dim">im gezeigten Zeitraum · ${n} Kerzen à ${esc(iv.label)} · ${esc(fmtFull(ts[0], iv.daily, iv.id))} bis ${esc(fmtFull(ts[n - 1], iv.daily, iv.id))}</span>`;
+    $('#fiPxHead').innerHTML = `<span class="big">${nf(v[n - 1], 2)} ${PXCUR}</span><span class="${up ? 'fi-up' : 'fi-dn'}">${ch >= 0 ? '+' : ''}${nf(ch, 2)} ${PXCUR} (${pc >= 0 ? '+' : ''}${nf(pc, 2)} %)</span><span class="dim">im gezeigten Zeitraum · ${n} Kerzen à ${esc(iv.label)} · ${esc(fmtFull(ts[0], iv.daily, iv.id))} bis ${esc(fmtFull(ts[n - 1], iv.daily, iv.id))}</span>`;
     PX.view = { v, ts, X, Y, W, H, lo, hi, n, Lp, Rp, Tp, Bp, iv, fi };
   }
   function hoverPrice(ev) {

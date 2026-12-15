@@ -24,6 +24,14 @@ import firmen
 
 OUT = firmen.OUT
 NY = "America/New_York"
+# Boersengruppen mit eigener Zeitachse (Handelszeiten verschieden): Zeitzone und Handelsbeginn (Stunde, Minute)
+GROUPS = {"US": (NY, 9, 30), "EU": ("Europe/Berlin", 9, 0), "JP": ("Asia/Tokyo", 9, 0), "HK": ("Asia/Hong_Kong", 9, 30)}
+
+
+def group(t: str) -> str:
+    """Boersengruppe eines Tickers: US (ohne Heimatboersen-Endung), JP (.T), HK (.HK), sonst EU."""
+    x = firmen.exch(t)
+    return "US" if x is None else {"T": "JP", "HK": "HK"}.get(x, "EU")
 
 # Zeiteinheit: (id, Beschriftung, Quelle, Buendelung, Anzahl Kerzen)
 # Quelle: Yahoo-Intervall und Zeitraum; Buendelung: Minuten ab Handelsbeginn 9:30 (Intraday) bzw. Kalender-Regel
@@ -78,15 +86,16 @@ def download(tickers: list[str], interval: str, period: str, chunk: int = 100) -
                 c[t] = d[t].reindex(c.index)
         except Exception:
             pass
-    c.columns = [x.replace("-", ".") for x in c.columns]
+    back = {firmen.yahoo_sym(t): t for t in tickers}
+    c.columns = [back.get(x, x.replace("-", ".")) for x in c.columns]
     return c
 
 
-def bundle_intraday(c: pd.DataFrame, minutes: int) -> pd.DataFrame:
-    """Intraday-Kerzen zu groesseren buendeln, verankert am Handelsbeginn 9:30 New York (wie bei Aktien ueblich).
-    Zeitstempel = Beginn der Kerze, Kurs = letzter Kurs darin."""
-    idx = c.index.tz_convert(NY)
-    mins = (idx.hour * 60 + idx.minute) - (9 * 60 + 30)
+def bundle_intraday(c: pd.DataFrame, minutes: int, tz: str = NY, h0: int = 9, m0: int = 30) -> pd.DataFrame:
+    """Intraday-Kerzen zu groesseren buendeln, verankert am Handelsbeginn der Boerse (New York 9:30, wie bei Aktien
+    ueblich). Zeitstempel = Beginn der Kerze, Kurs = letzter Kurs darin."""
+    idx = c.index.tz_convert(tz)
+    mins = (idx.hour * 60 + idx.minute) - (h0 * 60 + m0)
     key = pd.Index([f"{d}_{m // minutes}" for d, m in zip(idx.date, mins)])
     g = c.groupby(key, sort=False)
     out = g.last()
@@ -134,16 +143,23 @@ def decode(e: dict) -> list[float]:
     return list((np.cumsum([e["a"], *e["d"]]) / 10 ** p).round(p))
 
 
-def main() -> int:
-    t0 = time.time()
-    tickers = firmen.universe(False)[0]["ticker"].tolist()   # S&P 500 plus Nasdaq-100-Firmen ausserhalb
+def axes_for(tickers: list[str], g: str, per_ticker: dict, t0: float) -> list[dict]:
+    """Zeitachsen einer Boersengruppe je Zeiteinheit; Kursreihen der Ticker in per_ticker eintragen."""
+    tz, h0, m0 = GROUPS[g]
     raw = {}
     for src in sorted({iv[2] for iv in INTERVALS}):
-        raw[src] = download(tickers, *src)
-        raw[src] = raw[src].dropna(how="all")
-        print(f"  Yahoo {src[0]:>3} {src[1]:>4}: {raw[src].shape[0]} Zeilen, {raw[src].shape[1]} Ticker · {time.time() - t0:.0f} s", flush=True)
-    axes, per_ticker = {}, {t: {} for t in tickers}
+        try:
+            raw[src] = download(tickers, *src).dropna(how="all")
+        except Exception as e:   # auslaendische Gruppe faellt aus: die anderen bleiben (US wie bisher: Abbruch)
+            if g == "US":
+                raise
+            print(f"  {g} Yahoo {src[0]}: {type(e).__name__}", flush=True)
+            continue
+        print(f"  {g} Yahoo {src[0]:>3} {src[1]:>4}: {raw[src].shape[0]} Zeilen, {raw[src].shape[1]} Ticker · {time.time() - t0:.0f} s", flush=True)
+    out = []
     for iv_id, label, src, rule, n in INTERVALS:
+        if src not in raw:
+            continue
         c = raw[src]
         if src[0] == "1d":
             c = c.copy()
@@ -151,18 +167,34 @@ def main() -> int:
             if rule:
                 c = bundle_calendar(c, rule)
         elif rule:
-            c = bundle_intraday(c, rule)
+            c = bundle_intraday(c, rule, tz, h0, m0)
         c = c.iloc[-n:]
         if c.index.tz is not None:
             ts = (c.index.tz_convert("UTC").tz_localize(None) - pd.Timestamp("1970-01-01")) // pd.Timedelta("1s")
         else:  # Tageswerte: Mitternacht UTC des Handelstags
             ts = (c.index - pd.Timestamp("1970-01-01")) // pd.Timedelta("1s")
-        axes[iv_id] = {"label": label, "t": [int(x) for x in ts], "daily": src[0] == "1d"}
+        out.append({"id": iv_id, "label": label, "t": [int(x) for x in ts], "daily": src[0] == "1d"})
         for t in tickers:
             if t in c.columns:
                 e = encode(c[t], len(c))
                 if e:
                     per_ticker[t][iv_id] = e
+    return out
+
+
+def main() -> int:
+    t0 = time.time()
+    tickers = firmen.universe(False)[0]["ticker"].tolist()   # alle Firmen des Reiters (alle Indizes)
+    per_ticker: dict = {t: {} for t in tickers}
+    groups = {}
+    for g in GROUPS:
+        ts_g = [t for t in tickers if group(t) == g]
+        if ts_g:
+            groups[g] = axes_for(ts_g, g, per_ticker, t0)
+            if g != "US":
+                for t in ts_g:
+                    if per_ticker[t]:
+                        per_ticker[t]["g"] = g   # Zeitachse der Gruppe (Seite: kurse_index.json "groups")
     n_ok = sum(1 for d in per_ticker.values() if d)
     if n_ok < 450:   # zu wenige Firmen: alten Stand NICHT ueberschreiben
         print(f"FEHLER: nur {n_ok} Firmen mit Kursen – Dateien nicht geschrieben")
@@ -176,7 +208,9 @@ def main() -> int:
         (OUT / "kurse" / f"{ch}.json").write_text(json.dumps(recs, separators=(",", ":")), encoding="utf-8")
     missing = [t for t, d in per_ticker.items() if not d]
     meta = {"generated": pd.Timestamp.now(tz="UTC").strftime("%Y-%m-%dT%H:%MZ"),
-            "intervals": [{"id": i, **axes[i]} for i, *_ in INTERVALS], "missing": missing,
+            "intervals": groups.get("US", []),   # US-Zeitachse (Firmen ohne "g")
+            "groups": {g: {"tz": GROUPS[g][0], "intervals": v} for g, v in groups.items() if g != "US"},
+            "missing": missing,
             "source": "Yahoo Finance (regulaere Handelszeit, split-bereinigt, nicht dividendenbereinigt)"}
     (OUT / "kurse_index.json").write_text(ds.to_json(meta), encoding="utf-8")
     print(f"Kurscharts: {n_ok} Firmen, ohne Kurse: {', '.join(missing) or 'keine'} · {time.time() - t0:.0f} s")

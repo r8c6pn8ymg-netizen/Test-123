@@ -53,8 +53,8 @@ def test_universe_ohne_listen_bleibt_sp500(monkeypatch):
     monkeypatch.setattr(firmen, "_cached_page", lambda *a, **k: (_ for _ in ()).throw(OSError("offline")))
     u, missing = firmen.universe(False)
     assert u["ticker"].tolist() == ["AAA", "BBB"] and all(x == ["SPX"] for x in u["idx"])
-    assert len(missing) == 3 and missing[0].startswith("Dow-Jones-Liste") and missing[1].startswith("Nasdaq-100-Liste")
-    assert missing[2].startswith("DAX-Liste")
+    assert len(missing) == 6 and missing[0].startswith("Dow-Jones-Liste") and missing[1].startswith("Nasdaq-100-Liste")
+    assert [m.split(" (")[0] for m in missing[2:]] == ["DAX-Liste", "Euro-Stoxx-50-Liste", "Nikkei-225-Liste", "Hang-Seng-Liste"]
 
 
 def _fx(v):
@@ -135,3 +135,60 @@ def test_yahoo_tabellen_in_sec_form():
     assert {(x["end"], x["val"]) for x in sh} == {("2025-12-31", 2.0), ("2026-09-30", 1.9)}
     ytd = [x for x in rev if x["end"] == "2026-09-30" and x["start"] == "2026-01-01"]
     assert ytd and ytd[0]["val"] == 36.0   # aufgelaufen seit Geschäftsjahresbeginn
+
+
+SX5E_HTML = """<table id="constituents"><tbody><tr><th>Ticker</th><th>Main listing</th><th>Name</th><th>Form</th><th>Office</th><th>Sector</th><th>Founded</th></tr>
+<tr><td>ASML.AS</td><td>Euronext Amsterdam: ASML</td><td>ASML Holding</td><td>NV</td><td>Netherlands</td><td>Information Technology</td><td>1984</td></tr>
+<tr><td>NDA-FI.HE</td><td>Nasdaq Helsinki</td><td>Nordea</td><td>Oyj</td><td>Finland</td><td>Financials</td><td>2000</td></tr>
+<tr><td>DTE.DE</td><td>FWB</td><td>Deutsche Telekom</td><td>AG</td><td>Germany</td><td>Communication</td><td>1995</td></tr></tbody></table>"""
+N225_HTML = """<h2 id="Components">Components</h2><ul><li>Energy (0.30%)</li></ul>
+<h3 id="Air_transport">Air transport</h3><ul><li><a href="x">ANA Holdings</a> Inc. (<a href="y">TYO</a><span>: </span><a href="z">9202</a>)</li></ul>
+<h3 id="Banking">Banking</h3><ul><li>Kioxia Holdings Corp. (TYO: 285A)</li><li>Mitsubishi UFJ (TYO: 8306)</li></ul>
+<h3 id="Glass_&amp;_ceramics">Glass &amp; ceramics</h3><ul><li>AGC Inc. (TYO: 5201)</li></ul><h2 id="See_also">See also</h2><ul><li>X (TYO: 1111)</li></ul>"""
+HSI_HTML = """<table id="constituents"><tbody><tr><th>Ticker</th><th>Name</th><th>Sub-index</th></tr>
+<tr><td>SEHK: 5</td><td>HSBC Holdings plc</td><td>Finance</td></tr>
+<tr><td>SEHK: 700</td><td>Tencent</td><td>Commerce &amp; Industry</td></tr></tbody></table>"""
+
+
+def test_euro_stoxx_nikkei_hang_seng_listen():
+    d = firmen.sx5e_members(SX5E_HTML)
+    assert d["ticker"].tolist() == ["ASML.AS", "NDA-FI.HE", "DTE.DE"]
+    assert d["sector"].tolist() == ["Information Technology", "Financials", "Communication Services"]
+    n = firmen.n225_members(N225_HTML)
+    assert n.values.tolist() == [["9202.T", "ANA Holdings Inc.", "Industrials"], ["285A.T", "Kioxia Holdings Corp.", "Financials"],
+                                 ["8306.T", "Mitsubishi UFJ", "Financials"], ["5201.T", "AGC Inc.", "Materials"]]
+    h = firmen.hsi_members(HSI_HTML)
+    assert h.values.tolist() == [["0005.HK", "HSBC Holdings plc", "Financials"], ["0700.HK", "Tencent", ""]]
+
+
+def test_heimatboerse_und_yahoo_ticker():
+    assert [firmen.exch(t) for t in ("SIE.DE", "7203.T", "0700.HK", "NDA-FI.HE", "BRK.B", "AAPL")] == ["DE", "T", "HK", "HE", None, None]
+    assert [firmen.yahoo_sym(t) for t in ("7203.T", "0700.HK", "NDA-FI.HE", "BRK.B", "BF.B")] == ["7203.T", "0700.HK", "NDA-FI.HE", "BRK-B", "BF-B"]
+    import kurse
+    assert [kurse.group(t) for t in ("AAPL", "BRK.B", "SIE.DE", "NOKIA.HE", "7203.T", "0700.HK")] == ["US", "US", "EU", "EU", "JP", "HK"]
+
+
+def test_universe_firma_in_mehreren_auslandsindizes(monkeypatch):
+    """SIE.DE in DAX und Euro Stoxx 50 nur einmal (beide Indizes), SAP.DE ueber den US-Ticker SAP mit SEC-Bericht."""
+    sp = pd.DataFrame({"ticker": ["AAA"], "name": ["A"], "sector": ["x"], "industry": [""], "cik": [1]})
+    monkeypatch.setattr(firmen, "sp500", lambda refresh: sp.copy())
+    dax = "".join(f"<tr><td>D{i:02d}.DE</td><td></td><td>D{i}</td><td>Industrials</td></tr>" for i in range(37))
+    dax_html = ('<table id="constituents"><tr><th>T</th></tr><tr><td>SIE.DE</td><td></td><td>Siemens</td><td>Industrials</td></tr>'
+                '<tr><td>SAP.DE</td><td></td><td>SAP</td><td>Technology</td></tr>' + dax + "</table>")
+    sx = "".join(f"<tr><td>E{i:02d}.PA</td><td></td><td>E{i}</td><td></td><td></td><td>Energy</td></tr>" for i in range(47))
+    sx_html = ('<table id="constituents"><tr><th>T</th></tr><tr><td>SIE.DE</td><td></td><td>Siemens AG</td><td></td><td></td><td>Industrials</td></tr>'
+               '<tr><td>SAP.DE</td><td></td><td>SAP</td><td></td><td></td><td>Information Technology</td></tr>' + sx + "</table>")
+    pages = {"dax_wiki.html": dax_html, "sx5e_wiki.html": sx_html}
+
+    def page(name, *a, **k):
+        if name in pages:
+            return pages[name]
+        raise OSError("offline")
+    monkeypatch.setattr(firmen, "_cached_page", page)
+    u, missing = firmen.universe(False)
+    sie = u[u["ticker"] == "SIE.DE"]
+    assert len(sie) == 1 and sie.iloc[0]["idx"] == ["DAX", "SX5E"] and sie.iloc[0]["form"] == "YAHOO"
+    sap = u[u["ticker"] == "SAP"]
+    assert len(sap) == 1 and sap.iloc[0]["idx"] == ["DAX", "SX5E"] and sap.iloc[0]["form"] == "20-F"
+    assert (u["idx"].map(lambda x: "SX5E" in x)).sum() == 49 and not u["ticker"].duplicated().any()
+    assert [m.split(" (")[0] for m in missing] == ["Dow-Jones-Liste", "Nasdaq-100-Liste", "Nikkei-225-Liste", "Hang-Seng-Liste"]
