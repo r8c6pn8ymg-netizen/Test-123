@@ -227,3 +227,43 @@ def test_echte_firmen_gegen_python():
         pytest.skip("Firmen fehlen")
     j = js("backtest", o={"firms": F, "reserve": 0.2, "costBp": 10, "rebMonth": 5, "lag": 4})
     _cmp(j, PR.backtest(F, reserve=0.2, cost_bp=10))
+
+
+# ---------------------------------------------------------------- Rendite und Risiko
+def test_rendite_risiko_gegen_numpy():
+    rng = np.random.default_rng(31)
+    F = [_firm("A", rng), _firm("B", rng, m0="2012-03", n=150), _firm("C", rng, dy=False)]
+    w = [0.5, 0.3, 0.2]
+    j = js("risk", o={"firms": F, "nMax": 60, "weights": {"own": w}})["rr"]
+    assert len(j["months"]) == 60 and j["months"][-1] == "2024-08"   # Ende der kuerzesten Reihe (B)
+    R = []
+    for f in F:
+        px = PR._series(f["px"])
+        dy = PR._series(f.get("dy"))
+        mi = [PR._mi(m) for m in j["months"]]
+        R.append(np.array([px[m] / px[m - 1] - 1 + dy.get(m - 1, 0.0) / 1200 for m in mi]))
+    for k, r in enumerate(R):
+        g = j["firms"][k]
+        assert g["vol"] == pytest.approx(r.std(ddof=1) * np.sqrt(12), rel=1e-10)
+        assert g["cagr"] == pytest.approx(np.prod(1 + r) ** (12 / len(r)) - 1, rel=1e-10)
+        v = np.cumprod(1 + r)
+        assert g["mdd"] == pytest.approx((v / np.maximum.accumulate(np.maximum(v, 1)) - 1).min(), abs=1e-12)
+    rp = sum(wk * r for wk, r in zip(w, R))
+    assert j["port"]["own"]["vol"] == pytest.approx(rp.std(ddof=1) * np.sqrt(12), rel=1e-10)
+    # Streuung senkt das Risiko: Portfolio-Schwankung hoechstens das gewichtete Mittel der Einzelschwankungen
+    assert j["port"]["own"]["vol"] <= sum(wk * g["vol"] for wk, g in zip(w, j["firms"])) + 1e-12
+
+
+def test_histogramm_und_normalverteilung():
+    from scipy import stats as st
+    rng = np.random.default_rng(4)
+    r = rng.standard_t(4, 400) * 0.04
+    F = [_firm("A", rng), _firm("B", rng)]
+    out = js("risk", o={"firms": F}, r=r.tolist(), bins=20, z=[-2, -1, 0, 0.5, 1.96])
+    h = out["hist"]
+    assert sum(b["c"] for b in h["bins"]) == 400
+    assert h["tail"] == int((r < r.mean() - 2 * r.std(ddof=1)).sum())
+    assert h["tailExp"] == pytest.approx(400 * st.norm.cdf(-2), abs=1e-4)
+    assert h["skew"] == pytest.approx(st.skew(r), rel=1e-9)
+    assert h["exkurt"] == pytest.approx(st.kurtosis(r), rel=1e-9)
+    assert np.allclose(out["cdf"], st.norm.cdf([-2, -1, 0, 0.5, 1.96]), atol=2e-7)

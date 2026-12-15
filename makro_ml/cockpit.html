@@ -3153,7 +3153,7 @@ window.renderPortfolio = async function () {
   function niceTicks(lo, hi, n) {
     const span = hi - lo || 1, s0 = span / n, mag = 10 ** Math.floor(Math.log10(s0)), e = s0 / mag;
     const st = (e < 1.5 ? 1 : e < 3 ? 2 : e < 7 ? 5 : 10) * mag, out = [];
-    for (let v = Math.ceil(lo / st) * st; v <= hi + st * 1e-9; v += st) out.push(+v.toFixed(10));
+    for (let v = Math.ceil(lo / st) * st; v <= hi + st * 1e-9; v += st) out.push(+v.toFixed(10) || 0);   // || 0: keine -0
     return out;
   }
   const legend = ids => `<div class="pf-leg">${ids.map(id => `<span><i style="background:${ST_DEF[id].col}"></i>${esc(ST_DEF[id].lab)}</span>`).join('')}</div>`;
@@ -3265,6 +3265,68 @@ window.renderPortfolio = async function () {
     return out;
   }
 
+
+  // Rendite-Risiko-Diagramm (x = Schwankung, y = Rendite pro Jahr) und Haeufigkeit der Monatsrenditen
+  function drawRisk(F, W8) {
+    const ids = ['own', 'gew', 'div', 'mkt', 'eq'].filter(id => W8[id]);
+    const RR = P.riskReturn({ firms: F.map(f => ({ t: f.t, px: f.r.fv && f.r.fv.px, dy: f.r.m.dy })), nMax: 60, weights: Object.fromEntries(ids.map(id => [id, W8[id]])) });
+    $('#pfRrStamp').textContent = `${RR.months.length} Monate · ${mon(RR.months[0])} bis ${mon(RR.months[RR.months.length - 1])}`;
+    const box = $('#pfRr'), W = Math.max(320, Math.round(box.clientWidth || 760)), narrow = W < 560, H = narrow ? 300 : 400, L = 54, R = 16, T = 14, B = 40;
+    const pts = [...RR.firms.map((g, k) => ({ kind: 'f', id: null, lab: F[k].t, name: F[k].n, g })), ...[...ids].reverse().map(id => ({ kind: 'p', id, lab: ST_DEF[id].lab, name: 'Portfolio: ' + ST_DEF[id].lab, g: RR.port[id] }))];
+    const xs = pts.map(p => p.g.vol), ys = pts.map(p => p.g.cagr);
+    const xHi = Math.max(...xs) * 1.08, yLo = Math.min(0, ...ys), yHi = Math.max(0, ...ys);
+    const yPad = (yHi - yLo) * 0.08 || 0.05, y0 = yLo - yPad, y1 = yHi + yPad;
+    const X = v => L + (W - L - R) * v / xHi, Y = v => T + (H - T - B) * (1 - (v - y0) / (y1 - y0));
+    let g = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Rendite und Risiko">`;
+    for (const v of niceTicks(0, xHi, narrow ? 4 : 6)) g += `<line x1="${X(v).toFixed(1)}" x2="${X(v).toFixed(1)}" y1="${T}" y2="${H - B}" stroke="${C('line')}"/><text x="${X(v).toFixed(1)}" y="${H - B + 16}" text-anchor="middle" fill="${C('muted')}" font-size="11" font-family="${C('mono')}">${nf(v * 100, 0)} %</text>`;
+    for (const v of niceTicks(y0, y1, 5)) g += `<line x1="${L}" x2="${W - R}" y1="${Y(v).toFixed(1)}" y2="${Y(v).toFixed(1)}" stroke="${v === 0 ? C('fg-2') : C('line')}"${v === 0 ? ' opacity=".5"' : ''}/><text x="${L - 6}" y="${(Y(v) + 4).toFixed(1)}" text-anchor="end" fill="${C('muted')}" font-size="11" font-family="${C('mono')}">${nf(v * 100, 0)} %</text>`;
+    g += `<text x="${(L + W - R) / 2}" y="${H - 4}" text-anchor="middle" fill="${C('fg-2')}" font-size="11.5" font-family="${C('sans')}">Risiko: Schwankung pro Jahr →</text>`;
+    g += `<text x="12" y="${T + (H - T - B) / 2}" text-anchor="middle" fill="${C('fg-2')}" font-size="11.5" font-family="${C('sans')}" transform="rotate(-90 12 ${T + (H - T - B) / 2})">Rendite pro Jahr →</text>`;
+    const po = RR.port.own;
+    if (po && po.vol > 0) {   // Linie von 0 durch Ihr Portfolio (gleiche Rendite je Risiko)
+      const sl = po.cagr / po.vol, xe = xHi, ye = Math.max(y0, Math.min(y1, sl * xe)), xe2 = sl ? ye / sl : xe;
+      g += `<line x1="${X(0)}" y1="${Y(0).toFixed(1)}" x2="${X(Math.min(xe, Math.abs(xe2))).toFixed(1)}" y2="${Y(ye).toFixed(1)}" stroke="${ST_DEF.own.col}" stroke-dasharray="5 4" opacity=".7"/>`;
+    }
+    pts.forEach((p, i) => {
+      const cx = X(p.g.vol).toFixed(1), cy = Y(p.g.cagr).toFixed(1);
+      g += p.kind === 'f'
+        ? `<circle cx="${cx}" cy="${cy}" r="5" fill="${C('fg-2')}" stroke="${C('panel')}" stroke-width="2"/>` + (pts.filter(q => q.kind === 'f').length <= 30 ? `<text x="${(+cx + 8).toFixed(1)}" y="${(+cy + 4).toFixed(1)}" fill="${C('fg-2')}" font-size="10.5" font-family="${C('mono')}">${esc(p.lab)}</text>` : '')
+        : `<rect x="${(+cx - 6).toFixed(1)}" y="${(+cy - 6).toFixed(1)}" width="12" height="12" rx="3" transform="rotate(45 ${cx} ${cy})" fill="${ST_DEF[p.id].col}" stroke="${C('panel')}" stroke-width="2"/>`;
+      g += `<circle cx="${cx}" cy="${cy}" r="14" fill="transparent" class="pf-pt" data-i="${i}" style="cursor:pointer"/>`;
+    });
+    box.innerHTML = g + '</svg><div class="tip" hidden></div>';
+    const tip = box.querySelector('.tip');
+    const info = p => `<div class="t">${p.kind === 'p' ? `<span style="color:${ST_DEF[p.id].col}">◆</span>` : ''} ${esc(p.kind === 'f' ? p.lab + ' · ' + p.name : p.name)}</div><div class="r"><span>Rendite pro Jahr</span><b>${pc(p.g.cagr)}</b></div><div class="r"><span>Risiko (Schwankung pro Jahr)</span><b>${pc(p.g.vol)}</b></div><div class="r"><span>Sharpe (ohne Zins)</span><b>${nf(p.g.sharpe, 2)}</b></div><div class="r"><span>Größter Verlust</span><b>${pc(p.g.mdd)}</b></div>`;
+    const show = (el, keep) => {
+      const p = pts[+el.dataset.i], r = box.getBoundingClientRect(), b = el.getBoundingClientRect();
+      tip.innerHTML = info(p); tip.hidden = false;
+      const x = b.left - r.left + b.width / 2, y = b.top - r.top;
+      tip.style.left = Math.max(0, Math.min(x + 12, r.width - 250)) + 'px'; tip.style.top = Math.max(0, y - 10) + 'px';
+      if (keep) $('#pfRrInfo').innerHTML = `<span class="pill">Gewählt: <b>${esc(p.kind === 'f' ? p.lab : p.name)}</b></span><span class="pill">Rendite <b>${pc(p.g.cagr)}</b></span><span class="pill">Risiko <b>${pc(p.g.vol)}</b></span><span class="pill">Sharpe <b>${nf(p.g.sharpe, 2)}</b></span><span class="pill">Größter Verlust <b>${pc(p.g.mdd)}</b></span>`;
+    };
+    box.querySelectorAll('.pf-pt').forEach(el => {
+      el.addEventListener('pointerenter', () => show(el, false));
+      el.addEventListener('click', () => show(el, true));
+      el.addEventListener('pointerleave', () => { tip.hidden = true; });
+    });
+    // Haeufigkeit der Monatsrenditen Ihres Portfolios mit Normalverteilung gleicher Mitte und Schwankung
+    const Hh = P.histogram(po.r), hb = $('#pfHist'), W2 = Math.max(320, Math.round(hb.clientWidth || 760)), H2 = 260, L2 = 40, B2 = 30, T2 = 12;
+    const lo = Math.min(Hh.bins[0].a, Hh.mu - 3.5 * Hh.sd), hi = Math.max(Hh.bins[Hh.bins.length - 1].b, Hh.mu + 3.5 * Hh.sd);
+    const peak = Math.max(...Hh.bins.map(b => b.c), Hh.n * Hh.w * P.normPdf(Hh.mu, Hh.mu, Hh.sd)) * 1.1;
+    const X2 = v => L2 + (W2 - L2 - 12) * (v - lo) / (hi - lo), Y2 = c => T2 + (H2 - T2 - B2) * (1 - c / peak);
+    let g2 = `<svg viewBox="0 0 ${W2} ${H2}" role="img" aria-label="Häufigkeit der Monatsrenditen">`;
+    for (const v of niceTicks(lo, hi, W2 < 560 ? 4 : 8)) g2 += `<line x1="${X2(v).toFixed(1)}" x2="${X2(v).toFixed(1)}" y1="${T2}" y2="${H2 - B2}" stroke="${C('line')}"/><text x="${X2(v).toFixed(1)}" y="${H2 - B2 + 16}" text-anchor="middle" fill="${C('muted')}" font-size="11" font-family="${C('mono')}">${nf(v * 100, 0)} %</text>`;
+    for (const v of niceTicks(0, peak, 4)) g2 += `<text x="${L2 - 6}" y="${(Y2(v) + 4).toFixed(1)}" text-anchor="end" fill="${C('muted')}" font-size="11" font-family="${C('mono')}">${nf(v, 0)}</text>`;
+    for (const b of Hh.bins) g2 += `<rect x="${(X2(b.a) + 1).toFixed(1)}" y="${Y2(b.c).toFixed(1)}" width="${Math.max(0, X2(b.b) - X2(b.a) - 2).toFixed(1)}" height="${(Y2(0) - Y2(b.c)).toFixed(1)}" rx="2" fill="${ST_DEF.own.col}" opacity=".85"><title>${nf(b.a * 100, 1)} % bis ${nf(b.b * 100, 1)} %: ${b.c} Monate</title></rect>`;
+    let d = '';
+    for (let i = 0; i <= 120; i++) { const v = lo + (hi - lo) * i / 120; d += (i ? 'L' : 'M') + X2(v).toFixed(1) + ' ' + Y2(Hh.n * Hh.w * P.normPdf(v, Hh.mu, Hh.sd)).toFixed(1); }
+    g2 += `<path d="${d}" fill="none" stroke="${C('warn')}" stroke-width="2"/>`;
+    g2 += `<line x1="${X2(Hh.mu - 2 * Hh.sd).toFixed(1)}" x2="${X2(Hh.mu - 2 * Hh.sd).toFixed(1)}" y1="${T2}" y2="${H2 - B2}" stroke="${C('bear')}" stroke-dasharray="4 3"/><text x="${(X2(Hh.mu - 2 * Hh.sd) - 4).toFixed(1)}" y="${T2 + 10}" text-anchor="end" fill="${C('bear')}" font-size="11" font-family="${C('mono')}">−2 σ</text>`;
+    hb.innerHTML = g2 + '</svg>';
+    $('#pfHistTxt').innerHTML = `<div class="pf-leg"><span><i style="background:${ST_DEF.own.col}"></i>Ihre Monatsrenditen (${Hh.n} Monate)</span><span><i style="background:${C('warn')}"></i>Normalverteilung mit gleichem Mittel (${nf(Hh.mu * 100, 2)} %) und gleicher Schwankung (${nf(Hh.sd * 100, 2)} % je Monat)</span></div>
+      <p style="margin:6px 0 0"><b>Starke Verlustmonate</b> (schlechter als Mittel − 2 Schwankungen, rote Linie): beobachtet ${Hh.tail}, nach der Normalverteilung zu erwarten ${nf(Hh.tailExp, 1)}. ${Hh.tail > Hh.tailExp * 1.5 && Hh.tail >= 2 ? 'Es gab also deutlich mehr starke Verluste, als die Glockenkurve sagt.' : 'Das passt in diesem Zeitraum ungefähr zur Glockenkurve.'} Schiefe ${nf(Hh.skew, 2)} (negativ = große Verluste häufiger als große Gewinne), Überschuss-Wölbung ${nf(Hh.exkurt, 2)} (über 0 = mehr Extremmonate als bei der Normalverteilung). Aktienrenditen sind meist nicht normalverteilt; Risikomaße, die eine Normalverteilung annehmen, unterschätzen dann Crashs. Zu wenige Monate machen diese Zahlen unsicher.</p>`;
+  }
+
   let timer = null, run = 0;
   const schedule = () => { clearTimeout(timer); timer = setTimeout(analyse, 150); };
   async function analyse() {
@@ -3350,6 +3412,13 @@ window.renderPortfolio = async function () {
     h += `<div class="grid2b"><section class="panel"><div class="ph"><span>Sektoren</span><span class="eyebrow">gestrichelt: 30 % (Faustregel)</span></div><div class="pb">${legend(['own', ref, 'mkt'].filter(id => W8[id]))}<div class="pf-chart" id="pfSec"></div></div></section>
       <section class="panel"><div class="ph"><span>Länder (Börsenplatz)</span></div><div class="pb">${legend(['own', ref, 'mkt'].filter(id => W8[id]))}<div class="pf-chart" id="pfCty"></div><div class="note">Land = Börsenplatz des Tickers (z. B. .DE = Deutschland, .T = Japan). Ein US-Konzern mit Weltgeschäft zählt als USA.</div></div></section></div>`;
 
+    // ---------- Rendite und Risiko
+    h += `<section class="panel"><div class="ph"><span>Rendite und Risiko je Aktie</span><span class="eyebrow" id="pfRrStamp"></span></div><div class="pb">
+      <div class="pf-leg"><span><i style="background:${C('fg-2')}"></i>einzelne Aktie</span>${['own', 'gew', 'div', 'mkt', 'eq'].filter(id => W8[id]).map(id => `<span><i style="background:${ST_DEF[id].col}"></i>${esc(ST_DEF[id].lab)} (Portfolio)</span>`).join('')}</div>
+      <div class="pf-chart" id="pfRr"></div><div id="pfRrInfo" class="fi-kv"></div>
+      <div class="note" style="max-width:none"><b>So lesen.</b> Jeder Punkt ist eine Aktie: rechts = mehr Risiko (Schwankung pro Jahr), oben = mehr Rendite pro Jahr (Kurs plus Dividende, echte Monatskurse in Dollar). Die farbigen Punkte sind Portfolios aus Ihren Aktien (monatlich auf die Gewichte zurückgesetzt). Die gestrichelte Linie geht von 0 durch Ihr Portfolio: Punkte <b>über</b> der Linie brachten mehr Rendite je Risiko als Ihr Portfolio, Punkte <b>darunter</b> weniger. Meist liegt das Portfolio weiter links als die meisten Einzelaktien: Streuung senkt das Risiko. Punkt antippen oder mit der Maus darauf: Name, Rendite, Risiko, Sharpe, größter Verlust. Vergangene Werte, keine Prognose.</div></div></section>
+      <section class="panel"><div class="ph"><span>Monatsrenditen Ihres Portfolios gegen die Normalverteilung</span></div><div class="pb"><div class="pf-chart" id="pfHist"></div><div id="pfHistTxt" class="note" style="max-width:none"></div></div></section>`;
+
     // ---------- Reserve und Rebalancing
     const reb = F.map((f, i) => ({ f, d: lamRef ? (lamRef[i] - W8.own[i]) : 0 })).filter(x => Math.abs(x.d) > 0.0005).sort((a, b) => Math.abs(b.d) - Math.abs(a.d)).slice(0, 12);
     h += `<section class="panel"><div class="ph"><span>Reserve und Rebalancing</span><span class="eyebrow">GPO: 20 % Anleihen als Reserve</span></div><div class="pb">
@@ -3381,6 +3450,7 @@ window.renderPortfolio = async function () {
     const sg = grp(F.map(f => sek(f.s))), cg = grp(F.map(f => f.cty));
     groupBars($('#pfSec'), sg.rows, sg.ids, 0.30);
     groupBars($('#pfCty'), cg.rows, cg.ids, null);
+    try { drawRisk(F, W8); } catch (e) { $('#pfRr').innerHTML = `<div class="note">Rendite und Risiko nicht berechenbar: ${esc(e.message || e)}</div>`; $('#pfHist').innerHTML = ''; }
     $('#pfRef').querySelectorAll('button').forEach(b => b.addEventListener('click', () => { ST.ref = b.dataset.v; save(); analyse(); }));
     $('#pfRes').addEventListener('input', e => { $('#pfResV').textContent = e.target.value + ' %'; });
     $('#pfRes').addEventListener('change', e => { ST.reserve = +e.target.value; save(); analyse(); });

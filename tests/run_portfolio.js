@@ -11,6 +11,7 @@ process.stdin.on('end', () => {
     else if (inp.op === 'ehsh') out = P.ehsh(inp.D, inp.S, inp.lambda0);
     else if (inp.op === 'simulate') out = P.simulate(inp.o);
     else if (inp.op === 'backtest') out = P.backtest(inp.o);
+    else if (inp.op === 'risk') out = { rr: P.riskReturn(inp.o), hist: inp.r ? P.histogram(inp.r, inp.bins) : null, cdf: (inp.z || []).map(P.normCdf) };
     else if (inp.op === 'stats') out = { as: P.activeShare(inp.a, inp.b), corr: P.corr(inp.a, inp.b), hhi: P.hhi(inp.a), effN: P.effN(inp.a),
       country: inp.t.map(([t, x]) => P.country(t, x)), groups: P.groupShares(inp.a, inp.keys), checks: inp.c ? P.checks(inp.c) : null };
     else throw new Error('op');

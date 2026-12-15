@@ -36,7 +36,7 @@ Eigene Auswahl (bis 100 Aktien aus den 7 Indizes, auch mit „Ins Portfolio“ i
 Browser unter `mlc_pf`). Gezeigt werden erst nach der Auswahl: Prüfkarten (Streuung, Positionen, Sektoren, Länder, Fundamental,
 Kontrazyklisch, Nähe zum Marktgewicht; Schwellen = eigene Faustregeln, so gekennzeichnet), Gewichte je Aktie (Ihre, Markt,
 1/K, λ* Gewinn-Regel = Eigenkapitalrendite × Börsenwert nach Hens & Schenk-Hoppé 2026 S. 11, λ* Dividenden = heutige
-Dividendensumme), Sektoren/Länder, Reserve (Standard 20 % wie GPO) und Rebalancing, Simulation wie Abbildung 2 (EHSH-Modell
+Dividendensumme), Sektoren/Länder, Rendite-Risiko-Diagramm je Aktie (60 Monate, antippbar, Linie von 0 durch Ihr Portfolio) mit Häufigkeit der Monatsrenditen gegen die Normalverteilung, Reserve (Standard 20 % wie GPO) und Rebalancing, Simulation wie Abbildung 2 (EHSH-Modell
 Gl. 16–25, 30 Läufe × 100 Jahre, Dividenden oder Gewinne zufällig aus den echten Jahreswerten der Firmen, Konsumrate 5 %)
 und Rückblick (Monatskurse + Dividendenrendite/12, jährlich im Mai umgeschichtet, Jahreszahlen erst 4 Monate nach Stichtag,
 Kosten 0,1 % je gehandeltem Betrag, Reserve 0 % Zins, mit Warnung Backtest-Illusion/Überlebende/Rückschau).

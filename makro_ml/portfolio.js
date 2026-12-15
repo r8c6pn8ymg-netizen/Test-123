@@ -286,6 +286,56 @@
     return { months, start, end: m1, res: out, flags: { ...flags, gewZero: [...flags.gewZero] } };
   }
 
+  // ---------------------------------------------------------------- 4b. Rendite und Risiko je Aktie und Portfolio
+  // Monatsrendite = Kursaenderung + Dividendenrendite/12 (wie im Rueckblick). Fenster: die letzten n gemeinsamen Monate
+  // (hoechstens nMax), in denen alle Firmen einen Kurs haben. Portfolio: jeden Monat auf die Gewichte zurueck (feste Mischung).
+  function stats(r) {
+    const n = r.length, mu = sum(r) / n, sd = Math.sqrt(sum(r.map(x => (x - mu) ** 2)) / (n - 1));
+    let v = 1, peak = 1, mdd = 0;
+    for (const x of r) { v *= 1 + x; peak = Math.max(peak, v); mdd = Math.min(mdd, v / peak - 1); }
+    return { n, mean: mu, sd, cagr: v ** (12 / n) - 1, vol: sd * Math.sqrt(12), sharpe: sd > 0 ? mu * 12 / (sd * Math.sqrt(12)) : null, mdd };
+  }
+  function riskReturn(o) {
+    const F = o.firms, nMax = o.nMax || 60;
+    const PX = F.map(f => monthMap(f.px)), DY = F.map(f => monthMap(f.dy));
+    const end = F.map((f, k) => [...PX[k].keys()].sort().pop()).reduce((a, b) => (a < b ? a : b));
+    // rueckwaerts, solange alle Firmen im Monat und im Vormonat einen Kurs haben
+    const months = [];
+    for (let m = end; months.length < nMax; m = addM(m, -1)) {
+      const p = addM(m, -1);
+      if (!F.every((f, k) => PX[k].has(m) && PX[k].has(p))) break;
+      months.unshift(m);
+    }
+    if (months.length < 24) throw new Error('weniger als 24 gemeinsame Monate mit Kurs');
+    const R = F.map((f, k) => months.map(m => { const p = addM(m, -1), dy = DY[k].get(p); return PX[k].get(m) / PX[k].get(p) - 1 + (ok(dy) ? dy / 1200 : 0); }));
+    const firms = F.map((f, k) => ({ t: f.t, ...stats(R[k]) }));
+    const port = {};
+    for (const [id, w] of Object.entries(o.weights || {})) {
+      if (!w) continue;
+      port[id] = { ...stats(months.map((m, i) => sum(w.map((x, k) => x * R[k][i])))), r: null };
+    }
+    if (port.own) port.own.r = months.map((m, i) => sum(o.weights.own.map((x, k) => x * R[k][i])));
+    return { months, firms, port };
+  }
+  // Haeufigkeiten der Monatsrenditen gegen die Normalverteilung mit gleichem Mittel und gleicher Schwankung
+  function normPdf(x, mu, sd) { return Math.exp(-0.5 * ((x - mu) / sd) ** 2) / (sd * Math.sqrt(2 * Math.PI)); }
+  function normCdf(z) {   // Abramowitz-Stegun 7.1.26 ueber erf, Fehler < 1.5e-7
+    const t = 1 / (1 + 0.3275911 * Math.abs(z) / Math.SQRT2);
+    const e = 1 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-(z * z) / 2);
+    return z >= 0 ? 0.5 * (1 + e) : 0.5 * (1 - e);
+  }
+  function histogram(r, nBins) {
+    const n = r.length, mu = sum(r) / n, sd = Math.sqrt(sum(r.map(x => (x - mu) ** 2)) / (n - 1));
+    const lo = Math.min(...r), hi = Math.max(...r), k = nBins || Math.max(8, Math.min(24, Math.round(Math.sqrt(n) * 2)));
+    const w = (hi - lo) / k || 1e-6, bins = Array.from({ length: k }, (_, i) => ({ a: lo + i * w, b: lo + (i + 1) * w, c: 0 }));
+    for (const x of r) bins[Math.min(k - 1, Math.floor((x - lo) / w))].c++;
+    // Monate unter Mittel - 2 Schwankungen: beobachtet gegen erwartet bei Normalverteilung (2,28 %)
+    const tail = r.filter(x => x < mu - 2 * sd).length;
+    const s0 = Math.sqrt(sum(r.map(x => (x - mu) ** 2)) / n);   // Momente wie ueblich mit der Populations-Schwankung
+    const m3 = sum(r.map(x => ((x - mu) / s0) ** 3)) / n, m4 = sum(r.map(x => ((x - mu) / s0) ** 4)) / n;
+    return { bins, mu, sd, n, w, tail, tailExp: n * normCdf(-2), skew: m3, exkurt: m4 - 3 };
+  }
+
   // ---------------------------------------------------------------- 5. Pruefungen (eigene Faustregeln, im Reiter so gekennzeichnet)
   // w: eigene Gewichte; sectors, countries: je Firma; lam: lambda* (GPO-Regel); mkt: Marktgewichte; ret12: Rendite 12 Monate je Firma
   function checks(o) {
@@ -300,7 +350,7 @@
   }
 
   const API = { sum, norm, country, addM, monthMap, weights, hhi, effN, activeShare, groupShares, corr, solve, ehsh, rng, expRel,
-    simulate, usable, divVolume, backtest, checks };
+    simulate, usable, divVolume, backtest, checks, stats, riskReturn, normPdf, normCdf, histogram };
   if (typeof module !== 'undefined' && module.exports) module.exports = API;
   else root.Portfolio = API;
 })(typeof window !== 'undefined' ? window : this);
