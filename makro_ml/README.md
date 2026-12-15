@@ -295,7 +295,10 @@ nur eine Gruppe. SerpApi: rund 100 Abrufe im Monat zusätzlich (Free Plan 250).
 ## Kurzinfos (`firmenprofil.py` → `output/profile.json`)
 
 Unter dem Namen jeder Firma der Unternehmensbewertung steht eine Kurzinfo: Sektor, Branche (deutsch), Gründungsjahr,
-Sitz, Mitarbeiter und die Firmenbeschreibung aus dem Firmenprofil bei Yahoo Finance (Originaltext Englisch). Das
+Sitz, Mitarbeiter und eine deutsche Kurzbeschreibung (übersetzter erster Satz der Yahoo-Beschreibung, gekennzeichnet
+als übersetzt; der englische Originaltext ist aufklappbar). Die Übersetzungen stehen in `firmen_de.json` zusammen mit
+dem englischen Originalsatz; ändert Yahoo diesen Satz, zeigt das Cockpit wieder den englischen Text und die Firma
+steht in `profile.json` unter `de_veraltet` (dann den Eintrag in `firmen_de.json` neu übersetzen). Das
 Gründungsjahr wird nur übernommen, wenn die Beschreibung es ausdrücklich nennt („was founded in …“); „was
 incorporated in …“ wird getrennt als „Eingetragen“ gezeigt, weil das oft das Jahr der heutigen Rechtsform ist (z. B.
 Holding) und nicht der Beginn des Geschäfts. Fehlt eine Angabe, bleibt sie leer. Zwischenspeicher je Firma 30 Tage

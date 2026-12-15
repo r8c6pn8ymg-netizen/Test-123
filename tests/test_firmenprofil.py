@@ -84,3 +84,41 @@ def test_text_fuer_jede_anleihe():
     ids = {k[0] for k in anleihen.KORP} | {"etf_" + e[0].lower() for e in anleihen.ETFS}
     assert ids <= set(TEXTE["anleihen"]), ids - set(TEXTE["anleihen"])
     assert all(len(t["text"]) > 40 for t in [*TEXTE["anleihen_land"].values(), *TEXTE["anleihen"].values()])
+
+
+DE = json.loads((ML / "firmen_de.json").read_text(encoding="utf-8"))["firmen"]
+
+
+@pytest.mark.parametrize("text,satz", [
+    ("Apple Inc. designs smartphones. It was founded in 1976.", "Apple Inc. designs smartphones."),
+    ("A. O. Smith Corporation makes water heaters in the U.S. and internationally. More text.",
+     "A. O. Smith Corporation makes water heaters in the U.S. and internationally."),
+    ("Arthur J. Gallagher & Co. provides insurance brokerage. The company was founded in 1927.",
+     "Arthur J. Gallagher & Co. provides insurance brokerage."),
+    ("Nur ein Satz ohne Punkt", "Nur ein Satz ohne Punkt"),
+])
+def test_erster_satz(text, satz):
+    assert fp.erster_satz(text) == satz
+
+
+def test_deutsch_nur_bei_passendem_originalsatz():
+    p = {"text": "X Corp. makes widgets. It was founded in 1990."}
+    assert not fp.deutsch(p, {"en": "X Corp. makes gadgets.", "de": "Stellt Geräte her."}) and "text_de" not in p
+    assert not fp.deutsch(p, None) and "text_de" not in p
+    assert fp.deutsch(p, {"en": "X Corp. makes widgets.", "de": "Stellt Widgets her."})
+    assert p["text_de"] == "Stellt Widgets her."
+
+
+def test_uebersetzungen_vollstaendig_und_nicht_leer():
+    assert len(DE) >= 900
+    for t, e in DE.items():
+        assert e["en"].strip() and 15 <= len(e["de"]) <= 200 and e["de"] != e["en"], t
+
+
+def test_jede_firma_mit_profil_hat_deutschen_text():
+    out = ML / "output" / "profile.json"
+    if not out.exists():
+        pytest.skip("output/ fehlt")
+    P = json.loads(out.read_text(encoding="utf-8"))
+    ohne = [t for t, p in P["firmen"].items() if p.get("text") and "text_de" not in p]
+    assert ohne == P.get("de_veraltet", []) and len(ohne) <= 20, ohne[:20]

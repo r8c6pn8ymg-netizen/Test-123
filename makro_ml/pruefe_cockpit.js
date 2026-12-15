@@ -149,7 +149,7 @@ const ROOT = __dirname + path.sep;
           const fi = await p.evaluate(() => { const b = document.querySelector('#fiInfo .info-box'), t = (document.querySelector('#fiSearch') || {}).value;
             return { t, txt: b ? b.textContent : '', pills: b ? b.querySelectorAll('.pill').length : 0, oben: b ? b.getBoundingClientRect().top - document.querySelector('#fiHead').getBoundingClientRect().top : 1e9 }; });
           const pr = PROF.firmen[fi.t];
-          if (pr && (fi.pills < 3 || !fi.txt.includes(pr.branche) || !fi.txt.includes((pr.text || '').slice(0, 40)) || fi.oben > 200))
+          if (pr && (fi.pills < 3 || !fi.txt.includes(pr.branche) || !fi.txt.includes((pr.text_de || pr.text || '').slice(0, 40)) || (pr.text_de && !fi.txt.includes('übersetzt')) || fi.oben > 200))
             errs.push(`Unternehmen ${fi.t}: Kurzinfo fehlt oder unvollständig (${fi.pills} Felder)`);
         }
         // Fairer Wert: Uebersicht aller Firmen (Zeilen = Firmen im Index) und Band-Chart der gewaehlten Firma

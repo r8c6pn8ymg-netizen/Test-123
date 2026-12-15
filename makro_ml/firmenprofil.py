@@ -7,6 +7,10 @@ Gruendungsjahr: nur, wenn die Beschreibung es ausdruecklich nennt ("was founded 
 das Gruendungsjahr des Geschaefts (z. B. Holding-Gruendung) und wird deshalb getrennt als "eingetragen" ausgewiesen.
 Nichts geschaetzt: fehlt die Angabe, bleibt das Feld leer.
 
+Deutsche Kurzbeschreibung (text_de): Uebersetzung des ersten Satzes aus firmen_de.json; nur, solange der dort
+hinterlegte englische Satz (en) genau dem heutigen ersten Satz bei Yahoo entspricht - aendert Yahoo den Text, faellt
+die Anzeige auf das Englische zurueck und die Firma steht unter "de_veraltet".
+
 Zwischenspeicher je Firma 30 Tage (cache/yahoo_profil.json); ohne Netz bleibt der letzte Stand.
 
 Aufruf: python3 -W ignore firmenprofil.py [--cache] -> output/profile.json
@@ -23,6 +27,7 @@ HIER = Path(__file__).resolve().parent
 CACHE = HIER / "cache" / "yahoo_profil.json"
 OUT = HIER / "output" / "profile.json"
 TEXTE = HIER / "info_texte.json"
+DEUTSCH = HIER / "firmen_de.json"
 FELDER = ("sector", "industry", "longBusinessSummary", "fullTimeEmployees", "city", "country", "website")
 MAX_ALTER = 30 * 86400
 
@@ -35,6 +40,23 @@ SEKTOR_DE = {"Technology": "Informationstechnologie", "Communication Services": 
 _GRUEND = re.compile(r"\b(?:was|were|is)\s+(?:originally\s+)?(founded|established|incorporated|formed)\s+"
                      r"(?:in|on)\s+(?:[A-Z][a-z]+\s+)?(?:\d{1,2}(?:st|nd|rd|th)?,?\s+)?(?:[A-Z][a-z]+,?\s+)?(\d{4})\b")
 _SITZ = re.compile(r"\b(?:headquartered|based)\s+in\s+([^.]+?)\.?\s*$")
+# Satzende: Punkt nach Kleinbuchstabe/Ziffer/Klammer (nicht nach Initialen wie "A. O. Smith" oder "Inc."), dann Grossbuchstabe
+_SATZ = re.compile(r"(?<=[a-z0-9)\]])(?<!\bInc)(?<!\bCo)(?<!\bCorp)(?<!\bLtd)(?<!\bLtda)(?<!\bBhd)(?<!\bsp)(?<!\bno)(?<!\bvs)"
+                   r"\.\s+(?=[A-Z])")
+
+
+def erster_satz(text: str) -> str:
+    t = (text or "").strip()
+    m = _SATZ.search(t)
+    return t[:m.start() + 1] if m else t
+
+
+def deutsch(p: dict, eintrag: dict | None) -> bool:
+    """Setzt p['text_de'], wenn die Uebersetzung zum heutigen ersten Satz passt; True = passt."""
+    if not eintrag or not p.get("text") or eintrag.get("en") != erster_satz(p["text"]):
+        return False
+    p["text_de"] = eintrag["de"]
+    return True
 
 
 def gruendung(text: str) -> dict:
@@ -106,12 +128,15 @@ def main() -> int:
     texte = json.loads(TEXTE.read_text(encoding="utf-8"))
     fi = {t: profil(roh[t], texte.get("_branchen_de", {})) for t in ticker if t in roh}
     fehlend = [t for t in ticker if t not in fi]
+    de = json.loads(DEUTSCH.read_text(encoding="utf-8"))["firmen"] if DEUTSCH.exists() else {}
+    veraltet = [t for t, p in fi.items() if p.get("text") and not deutsch(p, de.get(t))]
     out = {"stand": time.strftime("%Y-%m-%d"), "quelle": "Yahoo Finance (Firmenprofil)", "firmen": fi,
-           "fehlend": fehlend, **{k: v for k, v in texte.items() if not k.startswith("_")}}
+           "fehlend": fehlend, "de_veraltet": veraltet, **{k: v for k, v in texte.items() if not k.startswith("_")}}
     OUT.write_text(json.dumps(out, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     mit_jahr = sum("gruendung" in p for p in fi.values())
     print(f"Profile: {len(fi)} von {len(ticker)} Firmen, mit Gründungsjahr {mit_jahr}, ohne Profil {len(fehlend)}"
-          f" {fehlend[:20]}")
+          f" {fehlend[:20]}; deutsch {sum('text_de' in p for p in fi.values())}, ohne passende Übersetzung"
+          f" {len(veraltet)} {veraltet[:20]}")
     return 0
 
 

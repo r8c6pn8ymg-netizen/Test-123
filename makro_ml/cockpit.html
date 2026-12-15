@@ -2382,14 +2382,16 @@ window.renderFirmen = async function () {
     window.infoP().then(P => {   // Kurzinfo: was macht die Firma, Sektor, Branche, Gruendung
       const el = $('#fiInfo'), p = P && P.firmen && P.firmen[F.t];
       if (!el || CUR !== F || !p) return;
-      const txt = p.text || '', cut = txt.length > 320 ? txt.indexOf('. ', 200) + 1 : 0;
+      const txt = p.text || '', de = p.text_de, cut = !de && txt.length > 320 ? txt.indexOf('. ', 200) + 1 : 0;
       const alter = p.gruendung ? new Date().getFullYear() - p.gruendung : null;
       el.innerHTML = window.infoHTML({ titel: 'Kurzinfo', kv: [['Sektor', p.sektor], ['Branche', p.branche],
         [p.gruendung_art === 'eingetragen' ? 'Eingetragen' : 'Gegründet', p.gruendung ? `${p.gruendung} (vor ${alter} Jahren)` : null,
           p.gruendung_art === 'eingetragen' ? 'Jahr der Eintragung in der heutigen Rechtsform laut Yahoo – oft später als der Beginn des Geschäfts (z. B. Holding-Gründung)' : 'Gründungsjahr laut Firmenbeschreibung bei Yahoo'],
         ['Sitz', p.sitz], ['Mitarbeiter', p.mitarbeiter != null ? Number(p.mitarbeiter).toLocaleString('de-DE') : null]],
-        text: cut > 0 ? txt.slice(0, cut) : txt, mehr: cut > 0 ? txt.slice(cut).trim() : '', mehrLab: 'Ganze Beschreibung',
-        quelle: `Beschreibung: Firmenprofil bei Yahoo Finance (Originaltext Englisch), Stand ${(P.stand || '').split('-').reverse().join('.')}.` });
+        text: de || (cut > 0 ? txt.slice(0, cut) : txt), mehr: de ? txt : (cut > 0 ? txt.slice(cut).trim() : ''),
+        mehrLab: de ? 'Originaltext (Englisch)' : 'Ganze Beschreibung',
+        quelle: (de ? 'Kurzbeschreibung übersetzt und gekürzt aus dem Firmenprofil bei Yahoo Finance' : 'Beschreibung: Firmenprofil bei Yahoo Finance (Originaltext Englisch)')
+          + `, Stand ${(P.stand || '').split('-').reverse().join('.')}.` });
     });
     {   // Auswahl fuer den Reiter "Portfolio-Zusammensetzung" (gemeinsamer Speicher mlc_pf)
       const pfGet = () => { try { return JSON.parse(localStorage.getItem('mlc_pf') || '{}') || {}; } catch (e) { return {}; } };
