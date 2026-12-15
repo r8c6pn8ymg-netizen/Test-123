@@ -113,3 +113,38 @@ def test_assets_eindeutig():
     ids = [a["id"] for a in krypto.ASSETS]
     assert len(ids) == len(set(ids)) and ids[0] == "btc"
     assert all(a["yahoo"].endswith("-USD") and a["deribit"].endswith("PERPETUAL") for a in krypto.ASSETS)
+
+
+# ---------------------------------------------------------------- Rohstoffe (gleiche Formeln, Handelstage)
+def test_skala_krypto_unveraendert_rohstoffe_umgerechnet():
+    k = krypto.skala(365)
+    assert [k(n) for n in (3, 7, 14, 30, 90, 180, 365, 1500)] == [3, 7, 14, 30, 90, 180, 365, 1500]
+    r = krypto.skala(252)
+    assert [r(n) for n in (3, 7, 14, 30, 365)] == [2, 5, 10, 21, 252]
+
+
+def test_rohstoff_ohne_blick_in_die_zukunft_und_ohne_krypto_quellen():
+    """Rohstoffe: nur Werktage, kein Fear & Greed, kein Funding, kein Volumen; Werte am Tag t nur aus Daten bis t."""
+    px, _, _, gt = _synth(n=1500, seed=5)
+    px = px[px.index.dayofweek < 5].copy()
+    px["Volume"] = np.nan
+    leer = pd.Series(dtype=float)
+    o = krypto.berechne(px, leer, leer, gt, tage=252)
+    cut = px.index[800]
+    o2 = krypto.berechne(px[px.index <= cut], leer, leer, gt, tage=252)
+    cols = list(krypto.IND) + ["n_bull"]
+    assert o2[["hmm", "msar"]].notna().sum().min() > 30
+    pd.testing.assert_frame_equal(o.loc[:cut, cols], o2[cols], check_exact=False, rtol=1e-6, atol=1e-6)
+    v = o.dropna(subset=list(krypto.IND))
+    assert len(v) > 100 and all(v[c].between(0, 100).all() for c in krypto.IND)
+    bt = krypto.backtest(o, shifts=20, tage=252)
+    x = o["close"].pct_change()["2022":].dropna()
+    # Rendite p. a. von "nur halten" mit 252 Handelstagen je Jahr
+    assert bt["rows"][0]["oos_bh"]["cagr"] == pytest.approx(round(float((1 + x).prod() ** (252 / len(x)) - 1) * 100, 1), abs=0.05)
+
+
+def test_rohstoffliste():
+    ids = [a["id"] for a in krypto.ALLE]
+    assert len(ids) == len(set(ids)) and len(krypto.ROHSTOFFE) == 21
+    assert all(a["yahoo"].endswith("=F") and a["tage"] == 252 and a["einheit"] for a in krypto.ROHSTOFFE)
+    assert not any(a["yahoo"] == "ZNC=F" for a in krypto.ROHSTOFFE)   # Zink: Yahoo-Kurs meist unveraendert

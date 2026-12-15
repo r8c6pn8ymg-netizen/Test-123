@@ -267,3 +267,32 @@ def test_histogramm_und_normalverteilung():
     assert h["skew"] == pytest.approx(st.skew(r), rel=1e-9)
     assert h["exkurt"] == pytest.approx(st.kurtosis(r), rel=1e-9)
     assert np.allclose(out["cdf"], st.norm.cdf([-2, -1, 0, 0.5, 1.96]), atol=2e-7)
+
+
+# ---------------------------------------------------------------- Krypto und Rohstoffe (keine Zahlungen)
+def test_gewichte_mit_krypto_und_rohstoffen():
+    F = FIRMS[:2] + [{"t": "BTC-USD", "kind": "krypto", "mcap": None, "roe": None, "dy": 0},
+                     {"t": "GC=F", "kind": "rohstoff", "mcap": None, "roe": None, "dy": 0}]
+    j = js("weights", firms=F, own=[1, 1, 1, 1])
+    p = PR.weights(F, [1, 1, 1, 1])
+    for k in ("own", "eq", "mkt", "gew", "div"):
+        assert np.allclose(j[k], p[k], atol=1e-12), k
+    # Hand: lambda* und Markt nur aus den Aktien; Krypto und Gold 0 % (keine Zahlungen, kein Boersenwert)
+    assert np.allclose(j["gew"], [1, 0, 0, 0]) and np.allclose(j["div"], [5 / 20, 15 / 20, 0, 0])
+    assert np.allclose(j["mkt"], [2 / 3, 1 / 3, 0, 0])
+    f = j["flags"]
+    assert f["noPay"] == ["BTC-USD", "GC=F"] and f["mktNA"] == [] and f["gewNA"] == [] and f["divNA"] == []
+
+
+def test_rueckblick_mit_krypto_gegen_python():
+    rng = np.random.default_rng(33)
+    A, B = _firm("A", rng, m0="2014-01", n=130), _firm("B", rng, m0="2014-01", n=130, fy_month=3)
+    px = (300 * np.exp(np.cumsum(rng.normal(0.02, 0.2, 100)))).round(4).tolist()
+    K = {"t": "BTC-USD", "kind": "krypto", "px": {"m0": "2016-03", "v": px}, "mcap": None, "pxNow": px[-1]}
+    F = [A, B, K]
+    o = {"firms": F, "own": [1, 1, 2], "reserve": 0.2, "costBp": 10, "rebMonth": 5, "lag": 4}
+    j = js("backtest", o=o)
+    _cmp(j, PR.backtest(F, own=[1, 1, 2], reserve=0.2, cost_bp=10))
+    # Start begrenzt durch den Kursbeginn der Krypto (kein Jahresbericht noetig), nicht durch fehlende Berichte
+    assert j["start"] == "2016-05" and j["flags"]["lim"] == ["BTC-USD"]
+    assert "BTC-USD" not in j["flags"]["mktApprox"] and "BTC-USD" not in j["flags"]["gewZero"]

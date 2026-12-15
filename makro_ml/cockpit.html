@@ -380,7 +380,7 @@ textarea { width: 100%; resize: vertical; }
         <button type="button" data-m="makrodaten" aria-pressed="false" title="Lange Historie: Inflation, Leitzins, Realzins, 10-jährige Renditen, Arbeitslosenquote je Währungsraum">Makrodaten</button>
         <button type="button" data-m="rohstoffe" aria-pressed="false" title="Gold und Silber: Realzins, Dollar, Liquidität, Terminmarkt-Positionierung, ETF-Bestände, Minen – wo stehen wir im historischen Vergleich">Rohstoffe</button>
         <button type="button" data-m="sentiment" aria-pressed="false" title="Stimmung am US-Aktienmarkt aus 6 Quellen: Gesamtwert, Zonen, Backtest">Sentiment Overall</button>
-        <button type="button" data-m="krypto" aria-pressed="false" title="Krypto-Konsens (Bitcoin, Ethereum, Solana und weitere) aus 6 Indikatoren: Sentiment, Momentum, Crash-Warnung, HMM, ATR Flux, MS-AR">Krypto</button>
+        <button type="button" data-m="krypto" aria-pressed="false" title="Konsens aus 6 Indikatoren (Sentiment, Momentum, Crash-Warnung, HMM, ATR Flux, MS-AR) für 10 Kryptos und 21 Rohstoffe (Edelmetalle, Industriemetalle, Energie, Agrar)">Krypto / Rohstoffe</button>
         <button type="button" data-m="portfolio" aria-pressed="false" title="Eigenes Portfolio aus den 7 Indizes zusammenstellen: Gewichte nach Markt, 1/K und λ* (evolutionäre Finanzmarkttheorie), Prüfung, Reserve, Simulation, Rückblick">Portfolio-Zusammensetzung</button>
         <button type="button" data-m="firmen" aria-pressed="false" title="Kennzahlen und Bewertung der Firmen aus S&amp;P 500, Nasdaq 100, Dow Jones, DAX, Euro Stoxx 50, Nikkei 225 und Hang Seng (SEC-Jahresberichte, außerhalb der USA meist Yahoo)">Unternehmensbewertung (Mikro)</button>
       </div>
@@ -679,9 +679,9 @@ textarea { width: 100%; resize: vertical; }
     <section class="panel">
       <div class="ph"><span>Portfolio-Zusammensetzung</span><span class="eyebrow" id="pfStamp"></span></div>
       <div class="pb">
-        <div class="note" style="max-width:none">Aktien aus S&amp;P 500, Nasdaq 100, Dow Jones, DAX, Euro Stoxx 50, Nikkei 225 und Hang Seng frei wählen (auch im Reiter Unternehmensbewertung mit „Ins Portfolio“). Sobald eine Aktie gewählt ist, erscheinen darunter Prüfung, Gewichte (Ihre, Markt, 1/K, λ*), Sektoren und Länder, Reserve und Rebalancing, die Simulation wie Abbildung 2 des Papers und der Rückblick mit echten Kursen. Grundlage: Hens &amp; Schenk-Hoppé (2026), „Evolutionäre Finanzmarktforschung“, und das Gespräch Beck/Hens. Keine Anlageberatung.</div>
+        <div class="note" style="max-width:none">Aktien aus S&amp;P 500, Nasdaq 100, Dow Jones, DAX, Euro Stoxx 50, Nikkei 225 und Hang Seng sowie 10 Kryptos und 21 Rohstoffe frei wählen (auch in den Reitern Unternehmensbewertung und Krypto / Rohstoffe mit „Ins Portfolio“). Sobald eine Aktie gewählt ist, erscheinen darunter Prüfung, Gewichte (Ihre, Markt, 1/K, λ*), Sektoren und Länder, Reserve und Rebalancing, die Simulation wie Abbildung 2 des Papers und der Rückblick mit echten Kursen. Grundlage: Hens &amp; Schenk-Hoppé (2026), „Evolutionäre Finanzmarktforschung“, und das Gespräch Beck/Hens. Keine Anlageberatung.</div>
         <div class="pf-ctl">
-          <div class="fld"><label for="pfSearch">Aktie hinzufügen (alle 7 Indizes)</label><input id="pfSearch" class="fi-search" list="pfList" autocomplete="off" placeholder="Ticker oder Name, z. B. SAP"><datalist id="pfList"></datalist></div>
+          <div class="fld"><label for="pfSearch">Hinzufügen (7 Indizes, Krypto, Rohstoffe)</label><input id="pfSearch" class="fi-search" list="pfList" autocomplete="off" placeholder="Ticker oder Name, z. B. SAP, Bitcoin, Gold"><datalist id="pfList"></datalist></div>
           <div class="pf-btns"><button type="button" class="pf-btn pri" id="pfAdd">Hinzufügen</button></div>
         </div>
         <div class="pf-ctl">
@@ -2647,20 +2647,26 @@ window.mdChartsView = async function (cfg) {
 
 // Reiter "Rohstoffe": Gold und Silber (rohstoffe.json) mit derselben Grafik-Ansicht wie die Makrodaten
 // Reiter "Krypto": Bitcoin-Konsens aus sechs Indikatoren (krypto/bitcoin.json, erzeugt von krypto.py)
-window.renderKrypto = async function (aid) {
+window.renderKrypto = async function (aid, grp) {
   const $ = s => document.querySelector(s);
   const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const nf = (v, d = 0) => v == null || !isFinite(v) ? '–' : Number(v).toLocaleString('de-DE', { minimumFractionDigits: d, maximumFractionDigits: d });
   const fd = s => s ? s.slice(0, 10).split('-').reverse().join('.') : '–';
   let IX = null;
   try { const r = await fetch('krypto/index.json', { cache: 'no-store' }); if (r.ok) IX = await r.json(); } catch (e) {}
-  const AS = IX && IX.assets && IX.assets.length ? IX.assets : [{ id: 'btc', name: 'Bitcoin' }];
-  if (!aid) { try { aid = localStorage.getItem('mlc_kr_a'); } catch (e) {} }
+  const ALL = IX && IX.assets && IX.assets.length ? IX.assets : [{ id: 'btc', name: 'Bitcoin' }];
+  ALL.forEach(a => { if (!a.gruppe) a.gruppe = 'krypto'; });
+  const HAT_R = ALL.some(a => a.gruppe === 'rohstoffe');
+  if (!grp) { try { grp = localStorage.getItem('mlc_kr_g'); } catch (e) {} }
+  if (grp !== 'rohstoffe' || !HAT_R) grp = 'krypto';
+  const AS = ALL.filter(a => a.gruppe === grp);
+  if (!aid) { try { aid = localStorage.getItem(grp === 'krypto' ? 'mlc_kr_a' : 'mlc_kr_r'); } catch (e) {} }
   if (!AS.some(a => a.id === aid)) aid = AS[0].id;
   const D = await (await fetch(IX ? `krypto/${aid}.json` : 'krypto/bitcoin.json', { cache: 'no-store' })).json();
-  const AN = D.name || 'Bitcoin';
-  const fp = v => v == null || !isFinite(v) ? '–' : '$' + (v >= 1000 ? nf(Math.round(v / 100) * 100) : v >= 10 ? nf(v) : v >= 1 ? nf(v, 2) : nf(v, v >= 0.1 ? 3 : 4));
-  const fpx = v => v == null || !isFinite(v) ? '–' : '$' + (v >= 100 ? nf(v) : v >= 1 ? nf(v, 2) : nf(v, v >= 0.1 ? 4 : 6));
+  const AN = D.name || 'Bitcoin', RS = grp === 'rohstoffe', TG = RS ? 'Handelstage' : 'Tage';
+  const CUR = RS ? '' : '$';
+  const fp = v => v == null || !isFinite(v) ? '–' : CUR + (v >= 1000 ? nf(Math.round(v / 100) * 100) : v >= 10 ? nf(v) : v >= 1 ? nf(v, 2) : nf(v, v >= 0.1 ? 3 : 4));
+  const fpx = v => v == null || !isFinite(v) ? '–' : CUR + (v >= 100 ? nf(v) : v >= 1 ? nf(v, 2) : nf(v, v >= 0.1 ? 4 : 6));
   const css = getComputedStyle(document.documentElement);
   const G = css.getPropertyValue('--bull').trim() || '#34d399', R = css.getPropertyValue('--bear').trim() || '#f2626b', Y = css.getPropertyValue('--warn').trim() || '#e0a83a';
   const IND = [
@@ -2680,26 +2686,39 @@ window.renderKrypto = async function (aid) {
   const vonDatum = m => { if (!m) return '0000'; const c = new Date(D.t[N1] + 'T00:00:00Z'); c.setUTCMonth(c.getUTCMonth() - m); return c.toISOString().slice(0, 10); };
   const slice = () => { const i0 = D.t.findIndex(t => t >= vonDatum(mon)); return [Math.max(0, Math.min(N1 - 1, i0)), N1]; };
   const word = reg === 'g' ? 'grün · bullisch' : reg === 'r' ? 'rot · bärisch' : 'gelb · unentschieden';
-  const ch30 = (D.close[N1] / D.close[N1 - 30] - 1) * 100;
-  const qs = D.quellen_stand || {}, NQ = { kurs: 'Kurs', fng: 'Fear & Greed', funding: 'Funding', gt_woche: 'Google Trends', trends: 'Google Trends' };
+  // 30 Kalendertage zurueck (Rohstoffe haben nur Handelstage)
+  const d30 = (() => { const c = new Date(D.t[N1] + 'T00:00:00Z'); c.setUTCDate(c.getUTCDate() - 30); return c.toISOString().slice(0, 10); })();
+  let i30 = N1; while (i30 > 0 && D.t[i30] > d30) i30--;
+  const ch30 = (D.close[N1] / D.close[i30] - 1) * 100;
+  const qs = D.quellen_stand || {}, NQ = RS ? { kurs: 'Kurs (Yahoo-Future)', gt_woche: 'Google Trends', cftc: 'CFTC' } : { kurs: 'Kurs', fng: 'Fear & Greed', funding: 'Funding', gt_woche: 'Google Trends', trends: 'Google Trends' };
   const pv = v => v == null ? 'zu kurze Historie' : v < 0.05 ? `signifikant (p = ${nf(v, 3)})` : `nicht signifikant (p = ${nf(v, 2)})`;
   const NM = { sent: 'Sentiment', mom: 'Momentum', crash: 'Crash-Warnung', hmm: 'HMM', atrf: 'ATR Flux', msar: 'MS-AR', konsens: 'Konsens (4 von 6)' };
   const kz = o => o ? `<td>${nf(o.cagr, 1)} %</td><td>${nf(o.sharpe, 2)}</td><td>${nf(o.dd, 1)} %</td>` : '<td>–</td><td>–</td><td>–</td>';
   const segs = (id, opts, cur) => `<div class="seg" id="${id}">${opts.map(([v, l]) => `<button type="button" data-v="${v}" aria-pressed="${v === cur}">${l}</button>`).join('')}</div>`;
   const ZR = [[1, '1 M'], [3, '3 M'], [12, '1 J'], [60, '5 J'], [0, 'Max']];
   $('#krView').innerHTML = `<section class="panel">
-    <div class="ph"><span>Krypto · ${esc(AN)}-Konsens aus 6 Indikatoren</span><span class="eyebrow">Stand ${fd(D.stand)} · Yahoo, alternative.me, Deribit, Google Trends</span></div>
+    <div class="ph"><span>${RS ? 'Rohstoffe' : 'Krypto'} · ${esc(AN)}-Konsens aus 6 Indikatoren</span><span class="eyebrow">Stand ${fd(D.stand)} · ${RS ? 'Yahoo (Futures), Google Trends, CFTC' : 'Yahoo, alternative.me, Deribit, Google Trends'}</span></div>
     <div class="pb">
+      ${HAT_R ? `<div class="filters"><div class="fld"><label>Bereich</label>${segs('krGrp', [['krypto', 'Krypto'], ['rohstoffe', 'Rohstoffe']], grp)}</div></div>` : ''}
       <div class="kr-top">
         <div><div class="kr-h">Konsens ${word}: ${nf(D.n[N1])} von 6 bullisch</div>
           <div class="note">Sechs Indikatoren mit Schwelle 50; Hintergrund grün bei 4–6 bullisch, rot bei 0–2, gelb bei 3. Eigene Nachbildung nach einem Video-Vorbild (Original-Formeln nicht veröffentlicht).</div></div>
-        <div class="kr-figs"><div><b>${fpx(D.close[N1])}</b><span>${esc(AN)}, 30 Tage ${ch30 >= 0 ? '+' : ''}${nf(ch30, 1)} %</span></div>
-          <div><b>${nf(D.heute.fng)}</b><span>Crypto Fear &amp; Greed (${fd(D.heute.fng_d)})</span></div>
-          <div><b>${D.heute.funding8h_pct == null ? '–' : nf(D.heute.funding8h_pct, 4) + ' %'}</b><span>Funding je 8 Std. (Deribit${D.heute.funding_d ? ', ' + fd(D.heute.funding_d) : ''})</span></div></div>
+        <div class="kr-figs"><div><b>${fpx(D.close[N1])}</b><span>${esc(AN)}${RS ? ' (' + esc(D.einheit) + ')' : ''}, 30 Tage ${ch30 >= 0 ? '+' : ''}${nf(ch30, 1)} %</span></div>
+          ${RS ? (() => { const z = (D.zusatz || []).find(q => q.id === 'cftc_mm'), g = (D.zusatz || []).find(q => q.id === 'gt');
+            return `<div><b>${z ? nf(z.last, 1) + ' %' : '–'}</b><span>Spekulanten netto, CFTC${z ? ' (' + fd(z.last_d) + ', höher als ' + nf(z.pct) + ' %)' : ''}</span></div>
+          <div><b>${g ? nf(g.last) : '–'}</b><span>Google-Suche${g ? ' (' + fd(g.last_d) + ')' : ''}</span></div>`; })()
+          : `<div><b>${nf(D.heute.fng)}</b><span>Crypto Fear &amp; Greed (${fd(D.heute.fng_d)})</span></div>
+          <div><b>${D.heute.funding8h_pct == null ? '–' : nf(D.heute.funding8h_pct, 4) + ' %'}</b><span>Funding je 8 Std. (Deribit${D.heute.funding_d ? ', ' + fd(D.heute.funding_d) : ''})</span></div>`}</div>
       </div>
-      <div class="filters"><div class="fld"><label for="krAsset">Krypto</label><select id="krAsset">${AS.map(a => `<option value="${esc(a.id)}"${a.id === aid ? ' selected' : ''}>${esc(a.name)}${a.n == null ? '' : ' · ' + a.n + ' von 6'}${a.alt ? ' (alt)' : ''}</option>`).join('')}</select></div>
-        <div class="fld"><label>Zeitraum</label>${segs('krRange', [[1, '1 M'], [3, '3 M'], [12, '1 J'], [36, '3 J'], [60, '5 J'], [0, 'Max']], mon)}</div></div>
+      <div class="filters"><div class="fld"><label for="krAsset">${RS ? 'Rohstoff' : 'Krypto'}</label><select id="krAsset">${(() => {
+        const opt = a => `<option value="${esc(a.id)}"${a.id === aid ? ' selected' : ''}>${esc(a.name)}${a.n == null ? '' : ' · ' + a.n + ' von 6'}${a.alt ? ' (alt)' : ''}</option>`;
+        if (!RS) return AS.map(opt).join('');
+        return [...new Set(AS.map(a => a.sub))].map(g => `<optgroup label="${esc(g)}">${AS.filter(a => a.sub === g).map(opt).join('')}</optgroup>`).join(''); })()}</select></div>
+        <div class="fld"><label>Zeitraum</label>${segs('krRange', [[1, '1 M'], [3, '3 M'], [12, '1 J'], [36, '3 J'], [60, '5 J'], [0, 'Max']], mon)}</div>
+        ${D.yahoo ? '<div class="fld"><label>Portfolio</label><span class="pf-btns"><button type="button" class="pf-btn" id="krPf" aria-pressed="false">＋ Ins Portfolio</button><button type="button" class="linkbtn" id="krPfGo">Portfolio öffnen →</button></span></div>' : ''}</div>
       ${(D.fehlt || []).length ? `<div class="note">Für ${esc(AN)} nicht verfügbar: ${esc(D.fehlt.join(', '))}. Die Indikatoren rechnen dann mit den übrigen Bestandteilen.</div>` : ''}
+      ${RS ? `<div class="note">Kurs = vorderster Future bei Yahoo (${esc(D.yahoo)}, ${esc(D.einheit)}); beim Wechsel auf den nächsten Kontrakt kann der Kurs springen. Crypto Fear &amp; Greed, Funding und On-Chain-Daten gibt es für Rohstoffe nicht; die Indikatoren rechnen ohne sie. Zink fehlt (Yahoo-Kurs an den meisten Tagen unverändert).</div>` : ''}
+      ${(D.hinweis || []).map(h => `<div class="note">${esc(h)}.</div>`).join('')}
       <div class="kr-g1"><div class="kr-box"><div class="kr-t">Konsens <span>Regime-Farbe + ${esc(AN)}-Kurs (log)</span></div><div class="kr-fig kr-big" id="krC_kons"></div></div>
         <div class="kr-box"><div class="kr-t">Ausrichtung</div><div id="krDonut"></div></div></div>
       <div class="kr-g2">${IND.map(ind => { const v = D[ind.k][N1], b = bullOf(ind, v); return `<div class="kr-box"><div class="kr-t">${esc(ind.n)} <b class="kr-val" style="color:${b ? G : R}">${nf(v)} · ${b ? 'bullisch' : 'bärisch'}</b></div><div class="note">${esc(ind.s)} · Schwelle 50</div><div class="kr-fig" id="krC_${ind.k}"></div></div>`; }).join('')}</div>
@@ -2708,16 +2727,17 @@ window.renderKrypto = async function (aid) {
       <div class="kr-g3">${D.zusatz.map(z => `<div class="kr-box"><div class="kr-t">${esc(z.name)} <b class="kr-val">${nf(z.last, z.id === 'mvrv' ? 2 : z.id.startsWith('cftc') ? 1 : 0)}${z.unit.startsWith('%') ? ' %' : ''}</b></div>
         <div class="note">Stand ${fd(z.last_d)} · höher als ${nf(z.pct)} % der Werte seit ${fd(z.t[0])} · ${esc(z.unit)}</div><div class="kr-fig kr-small" id="krZ_${z.id}"></div><div class="note">${esc(z.expl)} Quelle: ${esc(z.src)}.</div></div>`).join('')}</div>` : ''}
       <details class="kr-det"><summary>Was die sechs Grafen messen</summary><div class="kr-ex">
-        <p><b>Sentiment (Risikotoleranz).</b> Crypto Fear &amp; Greed (gilt für den ganzen Kryptomarkt), Google-Suche nach „${esc(D.trend || 'bitcoin')}“ und Handelsvolumen gegenüber dem Halbjahr, je als Perzentil der letzten 365 Tage, gemittelt.</p>
+        <p><b>Sentiment (Risikotoleranz).</b> ${RS ? '' : 'Crypto Fear &amp; Greed (gilt für den ganzen Kryptomarkt), '}Google-Suche nach „${esc(D.trend || 'bitcoin')}“ und Handelsvolumen gegenüber dem Halbjahr, je als Perzentil der letzten 12 Monate, gemittelt${RS ? ' (Fear &amp; Greed gibt es für Rohstoffe nicht; fehlt das Volumen bei Yahoo, zählt nur die Google-Suche)' : ''}.</p>
         <p><b>Momentum.</b> Zur Hälfte Kursmomentum (14, 30, 90 Tage, Abstand zum 50-Tage-Schnitt), zur Hälfte Sentiment.</p>
-        <p><b>Crash-Warnung.</b> Volatilität, ihr Anstieg, Kurssprünge, schwaches Momentum, hohe Funding-Raten und Angst. Über 50 = rot.</p>
+        <p><b>Crash-Warnung.</b> Volatilität, ihr Anstieg, Kurssprünge, schwaches Momentum${RS ? '' : ', hohe Funding-Raten und Angst'}. Über 50 = rot.</p>
+        ${RS ? '<p><b>Zeitfenster.</b> Alle Fenster in Kalendertagen; Rohstoffe handeln nur an etwa 252 Tagen im Jahr, die Fenster sind entsprechend auf Handelstage umgerechnet (gleiche Formeln wie bei Krypto).</p>' : ''}
         <p><b>HMM.</b> Hidden-Markov-Modell mit zwei Zuständen aus den ersten drei Grafen und der 7-Tage-Rendite; jährlich nur mit Vergangenheit geschätzt; Wahrscheinlichkeit des Bullen-Zustands.</p>
         <p><b>ATR Flux.</b> Average True Range kurz gegen lang (Kompression/Expansion) mal Richtung; reagiert schneller.</p>
         <p><b>MS-AR.</b> Markov-Switching-Modell auf Tagesrenditen (ruhiges gegen wildes Regime), gemittelt mit ATR Flux.</p></div></details>
       <div class="kr-t" style="margin-top:14px">Backtest: nur long, wenn bullisch</div>
       <div style="overflow-x:auto"><table class="kr-bt"><thead><tr><th>Signal</th><th>2016–21 Rendite p. a.</th><th>Sharpe</th><th>Max. Verlust</th><th>ab 2022 Rendite p. a.</th><th>Sharpe</th><th>Max. Verlust</th></tr></thead><tbody>
         ${D.bt.map(b => `<tr${b.k === 'konsens' ? ' class="kr-k"' : ''}><td>${NM[b.k]}</td>${kz(b.is)}${kz(b.oos)}</tr>`).join('')}<tr class="kr-bh"><td>Nur halten</td>${kz(D.bt[0].is_bh)}${kz(D.bt[0].oos_bh)}</tr></tbody></table></div>
-      <div class="note">Signal am Tagesschluss, Position ab dem Folgetag, 0,1 % Kosten je Wechsel. Zufallstest (1000 verschobene Signale): 2016–2021 ${pv(D.p.is)}, ab 2022 ${pv(D.p.oos)}. 2016–2021 ist nicht echt außerhalb der Stichprobe. „–“ = weniger als 250 Handelstage im Zeitraum. Gleiche Formeln für alle Kryptos (nichts je Krypto angepasst); der Konsens vermeidet vor allem große Verluste, ist aber kein belastbares Renditesignal.</div>
+      <div class="note">Signal am Tagesschluss, Position ab dem Folgetag, 0,1 % Kosten je Wechsel. Zufallstest (1000 verschobene Signale): 2016–2021 ${pv(D.p.is)}, ab 2022 ${pv(D.p.oos)}. 2016–2021 ist nicht echt außerhalb der Stichprobe. „–“ = weniger als 250 ${TG} im Zeitraum. Gleiche Formeln für alle Kryptos und Rohstoffe (nichts je Wert angepasst); der Konsens vermeidet vor allem große Verluste, ist aber kein belastbares Renditesignal.</div>
       <div class="note">Quellen: ${Object.keys(NQ).filter(k => qs[k]).map(k => `${NQ[k]} ${qs[k] === 'heute' ? 'heute' : 'Stand ' + fd(qs[k])}`).join(' · ')}${(D.stale || []).length ? ' · heute nicht erreichbar: ' + esc(D.stale.map(x => x.split(':')[0]).join(', ')) : ''}. Google Trends wird höchstens wöchentlich neu geladen. Die unfertige Tageskerze von heute ist nicht enthalten.</div>
     </div></section>`;
 
@@ -2815,7 +2835,23 @@ window.renderKrypto = async function (aid) {
   const press = (id, v) => document.querySelectorAll(`#${id} button`).forEach(b => b.setAttribute('aria-pressed', +b.dataset.v === v));
   $('#krRange').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; mon = +b.dataset.v; try { localStorage.setItem('mlc_kr_m', mon); } catch (er) {} press('krRange', mon); draws.forEach(f => f()); });
   if ($('#krZRange')) $('#krZRange').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; zmon = +b.dataset.v; try { localStorage.setItem('mlc_kr_zm', zmon); } catch (er) {} press('krZRange', zmon); zdraws.forEach(f => f()); });
-  $('#krAsset').addEventListener('change', e => { try { localStorage.setItem('mlc_kr_a', e.target.value); } catch (er) {} window.renderKrypto(e.target.value); });
+  $('#krAsset').addEventListener('change', e => { try { localStorage.setItem(RS ? 'mlc_kr_r' : 'mlc_kr_a', e.target.value); } catch (er) {} window.renderKrypto(e.target.value, grp); });
+  if ($('#krPf')) {
+    const pfGet = () => { try { return JSON.parse(localStorage.getItem('mlc_pf') || '{}') || {}; } catch (e) { return {}; } };
+    const pfLab = () => { const on = (pfGet().sel || []).some(x => x.t === D.yahoo), b = $('#krPf'); b.textContent = on ? '✓ Im Portfolio (entfernen)' : '＋ Ins Portfolio'; b.setAttribute('aria-pressed', String(on)); };
+    pfLab();
+    $('#krPf').addEventListener('click', () => {
+      const st = pfGet(); st.sel = Array.isArray(st.sel) ? st.sel : [];
+      const k = st.sel.findIndex(x => x.t === D.yahoo);
+      if (k >= 0) st.sel.splice(k, 1); else if (st.sel.length < 100) st.sel.push({ t: D.yahoo, w: 1 });
+      try { localStorage.setItem('mlc_pf', JSON.stringify(st)); } catch (e) {}
+      pfLab();
+    });
+    $('#krPfGo').addEventListener('click', () => { try { localStorage.setItem('mlc_mode', 'portfolio'); } catch (e) {} location.hash = 'portfolio'; location.reload(); });
+  }
+  if ($('#krGrp')) $('#krGrp').addEventListener('click', e => { const b = e.target.closest('button'); if (!b || b.dataset.v === grp) return;
+    if (b.dataset.v === 'rohstoffe' && !HAT_R) return;
+    try { localStorage.setItem('mlc_kr_g', b.dataset.v); } catch (er) {} window.renderKrypto(null, b.dataset.v); });
 };
 
 window.renderSentiment = async function () {
@@ -3060,6 +3096,11 @@ window.renderPortfolio = async function () {
   const $ = s => document.querySelector(s);
   const P = window.Portfolio;
   const IDX = await (await fetch('firmen_index.json', { cache: 'no-store' })).json();
+  // Krypto und Rohstoffe aus dem Reiter "Krypto / Rohstoffe" (krypto/index.json); fehlt die Datei, nur Aktien
+  let KX = null;
+  try { const r = await fetch('krypto/index.json', { cache: 'no-store' }); if (r.ok) KX = await r.json(); } catch (e) {}
+  const XF = ((KX && KX.assets) || []).filter(a => a.yahoo).map(a => { const ro = a.gruppe === 'rohstoffe';
+    return { t: a.yahoo, n: a.name, s: ro ? 'Rohstoffe' : 'Krypto', sub: ro ? a.sub : 'Krypto', kind: ro ? 'rohstoff' : 'krypto', id: a.id, kn: a.n, x: [ro ? 'ROH' : 'KRY'], mcap: null, px: null }; });
   const css = getComputedStyle(document.documentElement);
   const C = n => css.getPropertyValue('--' + n).trim();
   const esc = v => String(v ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -3072,10 +3113,15 @@ window.renderPortfolio = async function () {
   const load = () => { try { return JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) { return {}; } };
   const ST = Object.assign({ sel: [], idx: 'SPX', reserve: 20, betrag: 100000, simD: 'div', seed: 1, ref: 'gew' }, load());
   const save = () => { try { localStorage.setItem(KEY, JSON.stringify(ST)); } catch (e) {} };
-  const byT = Object.fromEntries(IDX.firms.map(f => [f.t, f]));
+  const ALLF = [...IDX.firms, ...XF];
+  const byT = Object.fromEntries(ALLF.map(f => [f.t, f]));
   { const seen = new Set(); ST.sel = (Array.isArray(ST.sel) ? ST.sel : []).filter(s => s && byT[s.t] && isFinite(+s.w) && !seen.has(s.t) && seen.add(s.t)).slice(0, MAXN); }
-  const INDS = IDX.indices && IDX.indices.length ? IDX.indices : [{ id: 'SPX', n: 'S&P 500', count: IDX.firms.length }];
+  const INDS_A = IDX.indices && IDX.indices.length ? IDX.indices : [{ id: 'SPX', n: 'S&P 500', count: IDX.firms.length }];
+  const INDS = [...INDS_A, ...[['KRY', 'Krypto'], ['ROH', 'Rohstoffe']].map(([id, n]) => ({ id, n, count: XF.filter(f => f.x[0] === id).length, pseudo: true })).filter(i => i.count)];
   if (!INDS.some(i => i.id === ST.idx)) ST.idx = INDS[0].id;
+  const isPseudo = id => id === 'KRY' || id === 'ROH';
+  const AIDX = () => (isPseudo(ST.idx) ? INDS_A[0].id : ST.idx);   // Vergleichsindex fuer Sektoren: immer ein Aktienindex
+  const KONS = n => n == null ? '–' : `${n} von 6 · ${n >= 4 ? 'grün' : n <= 2 ? 'rot' : 'gelb'}`;
   const SEK = { 'Communication Services': 'Kommunikation', 'Consumer Discretionary': 'Zyklischer Konsum', 'Consumer Staples': 'Basiskonsum',
     'Energy': 'Energie', 'Financials': 'Finanzen', 'Health Care': 'Gesundheit', 'Industrials': 'Industrie', 'Information Technology': 'IT',
     'Materials': 'Grundstoffe', 'Real Estate': 'Immobilien', 'Utilities': 'Versorger' };
@@ -3097,24 +3143,31 @@ window.renderPortfolio = async function () {
 
   // ---------------------------------------------------------------- Auswahl
   $('#pfIdx').innerHTML = INDS.map(i => `<option value="${esc(i.id)}"${i.id === ST.idx ? ' selected' : ''}>${esc(i.n)} (${i.count})</option>`).join('');
-  $('#pfList').innerHTML = [...IDX.firms].sort((a, b) => a.t.localeCompare(b.t)).map(f => `<option value="${esc(f.t)}">${esc(f.n)}</option>`).join('');
+  $('#pfList').innerHTML = [...IDX.firms].sort((a, b) => a.t.localeCompare(b.t)).concat(XF).map(f => `<option value="${esc(f.t)}">${esc(f.n)}</option>`).join('');
   const inSel = t => ST.sel.some(s => s.t === t);
   const msg = (t, bad) => { $('#pfMsg').innerHTML = t ? `<div class="note" style="max-width:none;color:var(--${bad ? 'warn' : 'fg-2'})">${t}</div>` : ''; };
+  const listOf = id => isPseudo(id) ? XF.filter(f => f.x[0] === id) : IDX.firms.filter(f => (f.x || []).includes(id)).sort((a, b) => (b.mcap || 0) - (a.mcap || 0));
   function fillTable() {
-    const L = IDX.firms.filter(f => (f.x || []).includes(ST.idx)).sort((a, b) => (b.mcap || 0) - (a.mcap || 0));
+    const L = listOf(ST.idx);
+    if (isPseudo(ST.idx)) {
+      $('#pfTable').innerHTML = `<table class="rc pf-tbl" style="min-width:0"><thead><tr><th>Im Portfolio</th><th>Kürzel</th><th style="text-align:left">Name</th><th style="text-align:left">Gruppe</th><th>Konsens heute</th></tr></thead><tbody>
+        ${L.map(f => `<tr class="fi-row${inSel(f.t) ? ' sel' : ''}" data-t="${esc(f.t)}"><td><input type="checkbox" aria-label="${esc(f.n)} ins Portfolio"${inSel(f.t) ? ' checked' : ''}></td><td><b>${esc(f.t)}</b></td><td style="text-align:left">${esc(f.n)}</td><td style="text-align:left" class="dim">${esc(f.sub)}</td><td>${esc(KONS(f.kn))}</td></tr>`).join('')}</tbody></table>
+        <div class="note" style="max-width:none">Konsens aus 6 Indikatoren wie im Reiter „Krypto / Rohstoffe“. Kürzel = Yahoo-Symbol (Rohstoffe: vorderster Future).</div>`;
+      return;
+    }
     $('#pfTable').innerHTML = `<table class="rc pf-tbl" style="min-width:0"><thead><tr><th>Im Portfolio</th><th>Ticker</th><th style="text-align:left">Name</th><th style="text-align:left">Sektor</th><th style="text-align:left">Land</th><th>Börsenwert</th></tr></thead><tbody>
       ${L.map(f => `<tr class="fi-row${inSel(f.t) ? ' sel' : ''}" data-t="${esc(f.t)}"><td><input type="checkbox" aria-label="${esc(f.t)} ins Portfolio"${inSel(f.t) ? ' checked' : ''}></td><td><b>${esc(f.t)}</b></td><td style="text-align:left">${esc(f.n)}</td><td style="text-align:left" class="dim">${esc(sek(f.s))}</td><td style="text-align:left" class="dim">${esc(P.country(f.t, f.x))}</td><td>${f.mcap ? nf(f.mcap, 0) + ' Mrd. $' : '–'}</td></tr>`).join('')}</tbody></table>`;
   }
   const pick = q => {
     const s = String(q || '').trim().toUpperCase(); if (!s) return null;
     if (byT[s]) return s;
-    const F = IDX.firms;
+    const F = ALLF;
     const hit = F.find(f => f.n.toUpperCase() === s) || F.find(f => f.n.toUpperCase().startsWith(s)) || F.find(f => f.t.startsWith(s));
     return hit ? hit.t : null;
   };
   function add(t) {
     if (!t || inSel(t)) return false;
-    if (ST.sel.length >= MAXN) { msg(`Höchstens ${MAXN} Aktien (mehr ist für die Rechnung im Browser zu schwer).`, true); return false; }
+    if (ST.sel.length >= MAXN) { msg(`Höchstens ${MAXN} Werte (mehr ist für die Rechnung im Browser zu schwer).`, true); return false; }
     ST.sel.push({ t, w: 1 }); return true;
   }
   const changed = () => { save(); fillTable(); renderSel(); schedule(); };
@@ -3122,7 +3175,7 @@ window.renderPortfolio = async function () {
   const addSearch = () => { const t = pick($('#pfSearch').value); if (!t) { msg('Nicht gefunden. Bitte Ticker oder Namen aus der Liste wählen.', true); return; } msg(''); if (add(t)) { $('#pfSearch').value = ''; changed(); } else if (inSel(t)) msg(`${esc(t)} ist schon im Portfolio.`); };
   $('#pfAdd').addEventListener('click', addSearch);
   $('#pfSearch').addEventListener('keydown', e => { if (e.key === 'Enter') addSearch(); });
-  const top = n => { const L = IDX.firms.filter(f => (f.x || []).includes(ST.idx)).sort((a, b) => (b.mcap || 0) - (a.mcap || 0)).slice(0, n); let k = 0; for (const f of L) if (add(f.t)) k++; msg(`${k} Aktien hinzugefügt.`); changed(); };
+  const top = n => { const L = listOf(ST.idx).slice(0, n); let k = 0; for (const f of L) if (add(f.t)) k++; msg(`${k} ${isPseudo(ST.idx) ? 'Werte' : 'Aktien'} hinzugefügt.`); changed(); };
   $('#pfTop10').addEventListener('click', () => top(10));
   $('#pfTop20').addEventListener('click', () => top(20));
   $('#pfClear').addEventListener('click', () => { ST.sel = []; msg(''); changed(); });
@@ -3135,8 +3188,8 @@ window.renderPortfolio = async function () {
   function renderSel() {
     if (!ST.sel.length) { $('#pfSel').innerHTML = ''; return; }
     const tot = ST.sel.reduce((a, s) => a + Math.max(+s.w || 0, 0), 0);
-    $('#pfSel').innerHTML = `<div class="fld"><label>Ihr Portfolio (${ST.sel.length} Aktien)</label></div>
-      <div class="note" style="max-width:none">Eigenes Gewicht: eine Zahl je Aktie (Standard 1 = alle gleich viel; 2 = doppelt so viel wie eine 1). Die Seite rechnet in Prozent um. Ein Klick auf × entfernt die Aktie.</div>
+    $('#pfSel').innerHTML = `<div class="fld"><label>Ihr Portfolio (${ST.sel.length} Werte)</label></div>
+      <div class="note" style="max-width:none">Eigenes Gewicht: eine Zahl je Wert (Standard 1 = alle gleich viel; 2 = doppelt so viel wie eine 1). Die Seite rechnet in Prozent um. Ein Klick auf × entfernt den Wert.</div>
       <div class="pf-scroll"><table class="rc pf-tbl" style="min-width:0"><thead><tr><th>Ticker</th><th style="text-align:left">Name</th><th>Eigenes Gewicht</th><th>Anteil</th><th></th></tr></thead><tbody>
       ${ST.sel.map(s => { const f = byT[s.t]; return `<tr data-t="${esc(s.t)}"><td><b>${esc(s.t)}</b></td><td style="text-align:left" class="pf-nm" title="${esc(f.n)}">${esc(f.n)}</td><td><input class="pf-w" type="number" min="0" step="0.5" value="${esc(s.w)}" aria-label="Gewicht ${esc(s.t)}"></td><td>${tot > 0 ? pc(Math.max(+s.w || 0, 0) / tot) : '–'}</td><td><button type="button" class="linkbtn pf-x" aria-label="${esc(s.t)} entfernen">×</button></td></tr>`; }).join('')}
       </tbody></table></div>
@@ -3329,22 +3382,34 @@ window.renderPortfolio = async function () {
 
   let timer = null, run = 0;
   const schedule = () => { clearTimeout(timer); timer = setTimeout(analyse, 150); };
+  // Tageskurse (Krypto/Rohstoffe) -> Monatsschluss {m0, v} wie die Aktienkurse; keine Zahlungen
+  function xrec(D) {
+    const mm = new Map();
+    D.t.forEach((d, i) => { if (D.close[i] != null && D.close[i] > 0) mm.set(d.slice(0, 7), D.close[i]); });
+    const ks = [...mm.keys()].sort(), v = [];
+    for (let m = ks[0]; m <= ks[ks.length - 1]; m = P.addM(m, 1)) v.push(mm.has(m) ? mm.get(m) : null);
+    return { m: {}, now: { dy: 0 }, fv: { px: { m0: ks[0], v } }, kn: D.n[D.n.length - 1], stand: D.stand, last: D.close[D.close.length - 1], einheit: D.einheit };
+  }
   async function analyse() {
     const my = ++run, out = $('#pfOut');
     if (!ST.sel.length) {
-      out.innerHTML = `<section class="panel"><div class="pb"><div class="note" style="max-width:none">Noch keine Aktie gewählt. Oben eine Aktie suchen und „Hinzufügen“ drücken, im Index ankreuzen oder „Größte 10 des Index“ wählen. Danach erscheinen hier Gewichte, Prüfung, Reserve und Rebalancing, Simulation und Rückblick.</div></div></section>`;
+      out.innerHTML = `<section class="panel"><div class="pb"><div class="note" style="max-width:none">Noch keine Aktie gewählt. Oben eine Aktie suchen und „Hinzufügen“ drücken, im Index ankreuzen oder „Größte 10 des Index“ wählen. Krypto und Rohstoffe: in der Liste „Index“ den Eintrag „Krypto“ bzw. „Rohstoffe“ wählen und ankreuzen. Danach erscheinen hier Gewichte, Prüfung, Reserve und Rebalancing, Simulation und Rückblick.</div></div></section>`;
       return;
     }
     out.innerHTML = '<section class="panel"><div class="pb"><div class="note">Daten werden geladen …</div></div></section>';
     const sel = ST.sel.slice();
-    const recs = await Promise.all(sel.map(async s => { const f0 = byT[s.t]; try { const d = await chunk(f0.c); return d.firms.find(x => x.t === s.t) || null; } catch (e) { return null; } }));
+    const recs = await Promise.all(sel.map(async s => { const f0 = byT[s.t]; try {
+      if (f0.kind) return xrec(await (await fetch(`krypto/${f0.id}.json`, { cache: 'no-store' })).json());
+      const d = await chunk(f0.c); return d.firms.find(x => x.t === s.t) || null; } catch (e) { return null; } }));
     if (my !== run) return;
     const miss = sel.filter((s, i) => !recs[i]).map(s => s.t);
     const use = sel.map((s, i) => [s, recs[i]]).filter(([, r]) => r);
     if (!use.length) { out.innerHTML = `<section class="panel"><div class="pb"><div class="panel err">Für ${esc(miss.join(', '))} liegen keine Daten vor.</div></div></section>`; return; }
     const F = use.map(([s, r]) => {
       const f0 = byT[s.t], roe = last(r.m.roe);
-      return { t: s.t, n: f0.n, s: f0.s, x: f0.x, cty: P.country(s.t, f0.x), mcap: f0.mcap, px: f0.px, roe: roe ? roe.v : null, roeD: roe ? roe.d : null,
+      if (f0.kind) return { t: s.t, n: f0.n, s: f0.s, sub: f0.sub, kind: f0.kind, x: f0.x, cty: 'weltweit', mcap: null, px: r.last, roe: null, roeD: null, dy: 0,
+        kn: r.kn, ret12: ret12(r.fv.px), r, w: Math.max(+s.w || 0, 0) };
+      return { t: s.t, n: f0.n, s: f0.s, kind: 'aktie', x: f0.x, cty: P.country(s.t, f0.x), mcap: f0.mcap, px: f0.px, roe: roe ? roe.v : null, roeD: roe ? roe.d : null,
         dy: r.now && r.now.dy != null ? r.now.dy : (!r.m.payout || !(r.m.payout.d || []).length ? 0 : null), ret12: ret12(r.fv && r.fv.px), r, w: Math.max(+s.w || 0, 0) };
     });
     const K = F.length, W8 = P.weights(F, F.map(f => f.w));
@@ -3353,7 +3418,8 @@ window.renderPortfolio = async function () {
     const ck = P.checks({ w: W8.own, sectors: F.map(f => sek(f.s)), countries: F.map(f => f.cty), lam: lamRef, mkt: W8.mkt, ret12: F.map(f => f.ret12) });
     const res = Math.min(Math.max(+ST.reserve || 0, 0), 50) / 100, betrag = Math.max(+ST.betrag || 0, 0);
     // Index-Vergleich: Sektoranteile des gewaehlten Index nach Boersenwert
-    const IF = IDX.firms.filter(f => (f.x || []).includes(ST.idx) && f.mcap > 0), IN = INDS.find(i => i.id === ST.idx);
+    const IF = IDX.firms.filter(f => (f.x || []).includes(AIDX()) && f.mcap > 0), IN = INDS.find(i => i.id === AIDX());
+    const NP = F.map(f => f.kind !== 'aktie'), npW = F.reduce((a, f, i) => a + (NP[i] ? W8.own[i] : 0), 0);
     const idxSec = P.groupShares(P.norm(IF.map(f => f.mcap)), IF.map(f => sek(f.s)));
     const secW = k => (idxSec.find(x => x.k === k) || { w: 0 }).w;
 
@@ -3363,44 +3429,62 @@ window.renderPortfolio = async function () {
     {
       const few = K < 10, conc = ck.effN < 8;
       cards.push(card('Streuung', few || conc ? 'r1' : 'g1', few ? 'zu wenig gestreut' : conc ? 'konzentriert' : 'breit gestreut',
-        `${K} Aktien, effektiv ${nf(ck.effN, 1)} gleich große Positionen (1 ÷ Summe der quadrierten Gewichte). Faustregel: unter 10 Aktien oder effektiv unter 8 = zu wenig.`));
+        `${K} ${npW > 0 ? 'Werte' : 'Aktien'}, effektiv ${nf(ck.effN, 1)} gleich große Positionen (1 ÷ Summe der quadrierten Gewichte). Faustregel: unter 10 Aktien oder effektiv unter 8 = zu wenig.`));
       const bigBad = ck.maxW > 0.10, over40 = ck.big5 > 0.40;
       cards.push(card('Größte Positionen', bigBad ? 'r1' : over40 ? 'n0' : 'g1', bigBad ? 'Klumpen' : over40 ? 'über 5/10/40' : 'in Ordnung',
         `Größte Position ${pc(ck.maxW)}; alle Positionen über 5 % zusammen ${pc(ck.big5)}. Orientierung: die 5/10/40-Grenze der EU-Fondsrichtlinie (OGAW): einzeln höchstens 10 %, alles über 5 % zusammen höchstens 40 %.`));
       const s0 = ck.sec[0], secBad = s0.w > 0.30, fewSec = K >= 4 && ck.nSec < 4;
       cards.push(card('Sektoren', secBad || fewSec ? 'r1' : 'g1', secBad ? `zu viel ${s0.k}` : fewSec ? 'wenige Sektoren' : 'gestreut',
-        `${ck.nSec} von 11 Sektoren; größter: ${esc(s0.k)} ${pc(s0.w)} (im ${esc(IN ? IN.n : 'Index')} nach Börsenwert ${pc(secW(s0.k))}). Faustregel: über 30 % in einem Sektor oder unter 4 Sektoren = Klumpen.`));
+        `${ck.nSec} ${npW > 0 ? 'Sektoren und Anlagegruppen (Krypto, Rohstoffe zählen je als eine Gruppe)' : 'von 11 Sektoren'}; größter: ${esc(s0.k)} ${pc(s0.w)} (im ${esc(IN ? IN.n : 'Index')} nach Börsenwert ${pc(secW(s0.k))}). Faustregel: über 30 % in einem Sektor oder unter 4 Sektoren = Klumpen.`));
       const c0 = ck.cty[0], one = ck.nCty === 1;
       cards.push(card('Länder', one ? 'r1' : c0.w > 0.7 ? 'n0' : 'g1', one ? `nur ${c0.k}` : c0.w > 0.7 ? `${c0.k}-lastig` : 'international',
-        `${ck.nCty} ${ck.nCty === 1 ? 'Land' : 'Länder'} (Börsenplatz); größter Anteil ${esc(c0.k)} ${pc(c0.w)}. Die Quellen empfehlen, auch international zu streuen; eine Zahl nennen sie nicht (Faustregel: über 70 % in einem Land = einseitig).`));
+        `${ck.nCty} ${ck.nCty === 1 ? 'Land' : 'Länder'} (Börsenplatz); größter Anteil ${esc(c0.k)} ${pc(c0.w)}. Die Quellen empfehlen, auch international zu streuen; eine Zahl nennen sie nicht (Faustregel: über 70 % in einem Land = einseitig).${npW > 0 ? ' Krypto und Rohstoffe zählen als „weltweit“.' : ''}`));
       const as = ck.asLam, fund = as == null ? null : as <= 0.25 ? ['g2', 'nah an λ*'] : as <= 0.5 ? ['n0', 'teilweise'] : ['r1', 'weit weg von λ*'];
       const lossW = F.reduce((a, f, i) => a + (f.roe != null && f.roe <= 0 ? W8.own[i] : 0), 0);
       cards.push(card('Fundamental', fund ? fund[0] : 'n0', fund ? fund[1] : 'keine Daten',
-        `Abweichung Ihrer Gewichte von ${esc(REFLAB[ref])}: ${pc(as)} (Hälfte der Summe aller Unterschiede; 0 % = genau λ*, 100 % = nichts gemeinsam). Faustregel: bis 25 % nah, über 50 % weit.${lossW > 0 ? ` ${pc(lossW)} Ihres Geldes steckt in Firmen mit Verlust im letzten Geschäftsjahr (λ* gibt ihnen 0 %).` : ''}`));
+        `Abweichung Ihrer Gewichte von ${esc(REFLAB[ref])}: ${pc(as)} (Hälfte der Summe aller Unterschiede; 0 % = genau λ*, 100 % = nichts gemeinsam). Faustregel: bis 25 % nah, über 50 % weit.${lossW > 0 ? ` ${pc(lossW)} Ihres Geldes steckt in Firmen mit Verlust im letzten Geschäftsjahr (λ* gibt ihnen 0 %).` : ''}${npW > 0 ? ` ${pc(npW)} stecken in Krypto oder Rohstoffen: Sie zahlen nichts, λ* gibt ihnen 0 % (das Paper nennt λ* für Anlagen ohne Zahlungen wie Gold oder Bitcoin nicht anwendbar).` : ''}`));
       const cm = ck.cMom, kz = cm == null ? ['n0', 'zu wenig Daten'] : cm > 0.3 ? ['r1', 'prozyklisch'] : cm < -0.3 ? ['g1', 'kontrazyklisch'] : ['n0', 'neutral'];
       cards.push(card('Kontrazyklisch', kz[0], kz[1],
         `${cm == null ? 'Für die Rechnung braucht es mindestens 3 Aktien mit 12-Monats-Kurs.' : `Zusammenhang zwischen Ihren Übergewichten (gegenüber λ*) und der Kursentwicklung der letzten 12 Monate: ${nf(cm, 2)} (−1 bis +1). Positiv = Sie halten mehr von den Gewinnern (Trend folgen), negativ = mehr von den Verlierern (kontrazyklisch).`} Kontrazyklisch heißt in den Quellen vor allem: regelmäßig auf feste Zielgewichte zurück umschichten. Reserve ${nf(res * 100, 0)} %${res >= 0.1 ? ' vorhanden' : ': zu klein, um in Krisen nachzukaufen'}.`));
       const am = ck.asMkt, near = am != null && am < 0.2;
       cards.push(card('Nähe zum Marktgewicht', near ? 'n0' : 'g1', near ? 'fast Index-Gewichtung' : 'eigenständig',
-        `Abweichung vom Marktgewicht (nach Börsenwert) derselben Aktien: ${pc(am)}. Hens im Video: Wer nur nach Börsenwert kauft (z. B. MSCI World), kauft, was schon gestiegen ist, und folgt damit dem Trend. Faustregel: unter 20 % Abweichung = praktisch Index-Gewichtung.`));
+        `Abweichung vom Marktgewicht (nach Börsenwert) derselben Aktien: ${pc(am)}. Hens im Video: Wer nur nach Börsenwert kauft (z. B. MSCI World), kauft, was schon gestiegen ist, und folgt damit dem Trend. Faustregel: unter 20 % Abweichung = praktisch Index-Gewichtung.${npW > 0 ? ' Krypto und Rohstoffe haben hier kein Marktgewicht (kein Börsenwert im Datensatz).' : ''}`));
+      // Anlageklassen und Konsens der Nicht-Aktien
+      const shK = F.reduce((a, f, i) => a + (f.kind === 'krypto' ? W8.own[i] : 0), 0), shR = F.reduce((a, f, i) => a + (f.kind === 'rohstoff' ? W8.own[i] : 0), 0);
+      const xs = F.filter(f => f.kind !== 'aktie'), nBull = xs.filter(f => f.kn >= 4).length, nBear = xs.filter(f => f.kn != null && f.kn <= 2).length;
+      cards.push(card('Anlageklassen', shK > 0.2 ? 'r1' : npW > 0 ? 'g1' : 'n0', shK > 0.2 ? 'viel Krypto' : npW > 0 ? 'gemischt' : 'nur Aktien',
+        `Aktien ${pc(1 - npW)}, Krypto ${pc(shK)}, Rohstoffe ${pc(shR)} (Ihre Gewichte, ohne Reserve).${xs.length ? ` Konsens heute (6 Indikatoren): ${nBull} grün, ${nBear} rot, ${xs.length - nBull - nBear} gelb von ${xs.length}.` : ''} Die Quellen nennen Anlageklassen als Teil der Streuung, aber keine Anteile. Eigene Faustregel: über 20 % Krypto = sehr schwankungsanfällig.`));
     }
-    let h = `<section class="panel"><div class="ph"><span>Prüfung: breit, fundamental, kontrazyklisch?</span><span class="eyebrow">${K} Aktien${miss.length ? ' · ohne Daten: ' + esc(miss.join(', ')) : ''}</span></div><div class="pb">
+    let h = `<section class="panel"><div class="ph"><span>Prüfung: breit, fundamental, kontrazyklisch?</span><span class="eyebrow">${K} Werte${npW > 0 ? ` (${F.filter(f => f.kind === 'aktie').length} Aktien)` : ''}${miss.length ? ' · ohne Daten: ' + esc(miss.join(', ')) : ''}</span></div><div class="pb">
       <div class="pf-cards">${cards.join('')}</div>
       <div class="note" style="max-width:none"><b>Wichtig:</b> Die drei Regeln (breit streuen, fundamental gewichten, kontrazyklisch umschichten) stehen im Paper und im Video. Die Schwellen in den Karten sind <b>eigene Faustregeln</b>; die Quellen nennen dafür keine Zahlen. Einzige Zahl aus den Quellen: 20 % Anleihen-Reserve beim Global Portfolio One (GPO). Keine Anlageberatung.</div></div></section>`;
 
     // ---------- Gewichte je Firma
     const dev = F.map((f, i) => lamRef ? W8.own[i] - lamRef[i] : null);
-    const hint = f => [f.roe == null ? 'keine Eigenkapitalrendite' : f.roe <= 0 ? 'Verlust' : f.roe > 100 ? 'Eigenkapitalrendite über 100 % (kleines Eigenkapital, z. B. nach Aktienrückkäufen)' : '', f.dy == null ? 'Dividende unbekannt' : f.dy <= 0 ? 'keine Dividende' : ''].filter(Boolean).join(' · ');
+    const hint = f => f.kind !== 'aktie' ? `keine Zahlungen, λ* 0 % · Konsens ${KONS(f.kn)}` : [f.roe == null ? 'keine Eigenkapitalrendite' : f.roe <= 0 ? 'Verlust' : f.roe > 100 ? 'Eigenkapitalrendite über 100 % (kleines Eigenkapital, z. B. nach Aktienrückkäufen)' : '', f.dy == null ? 'Dividende unbekannt' : f.dy <= 0 ? 'keine Dividende' : ''].filter(Boolean).join(' · ');
     const chipDev = d => d == null ? '–' : `<span class="fv-chip ${d > 0.02 ? 'r1' : d < -0.02 ? 'g1' : 'n0'}">${d > 0 ? '+' : ''}${nf(d * 100, 1)} Pp.</span>`;
-    h += `<section class="panel"><div class="ph"><span>Gewichte je Aktie: Ihre, Markt, 1/K, λ*</span><span class="eyebrow">Bezug für Über-/Untergewicht</span></div><div class="pb">
+    h += `<section class="panel"><div class="ph"><span>Gewichte je ${npW > 0 ? 'Wert' : 'Aktie'}: Ihre, Markt, 1/K, λ*</span><span class="eyebrow">Bezug für Über-/Untergewicht</span></div><div class="pb">
       <div class="seg" id="pfRef">${['gew', 'div'].filter(k => W8[k]).map(k => `<button type="button" data-v="${k}" aria-pressed="${k === ref}">${esc(REFLAB[k])}</button>`).join('')}</div>
       ${legend(['own', 'mkt', 'eq', 'gew', 'div'].filter(id => W8[id]))}
       <div class="pf-chart" id="pfDots"></div>
       <div class="pf-scroll"><table class="rc pf-tbl" style="min-width:0"><thead><tr><th>Ticker</th><th style="text-align:left">Name</th><th style="text-align:left">Sektor</th><th style="text-align:left">Land</th><th>Ihre</th><th>Betrag</th><th>Markt</th><th>1/K</th><th>λ* Gewinn (GPO)</th><th>λ* Dividenden</th><th>Über/Unter zu λ*</th><th>Kurs 12 Monate</th><th style="text-align:left">Hinweis</th></tr></thead><tbody>
-      ${F.map((f, i) => `<tr><td><b>${esc(f.t)}</b></td><td style="text-align:left" class="pf-nm" title="${esc(f.n)}">${esc(f.n)}</td><td style="text-align:left" class="dim">${esc(sek(f.s))}</td><td style="text-align:left" class="dim">${esc(f.cty)}</td><td><b>${pc(W8.own[i])}</b></td><td>${nf(W8.own[i] * (1 - res) * betrag, 0)}</td><td>${W8.mkt ? pc(W8.mkt[i]) : '–'}</td><td>${pc(W8.eq[i])}</td><td>${W8.gew && f.roe != null ? pc(W8.gew[i]) : '–'}</td><td>${W8.div && f.dy != null ? pc(W8.div[i]) : '–'}</td><td>${chipDev(dev[i])}</td><td class="${f.ret12 > 0 ? 'fi-up' : f.ret12 < 0 ? 'fi-dn' : ''}">${f.ret12 == null ? '–' : (f.ret12 > 0 ? '+' : '') + pc(f.ret12)}</td><td style="text-align:left" class="dim">${esc(hint(f))}</td></tr>`).join('')}
+      ${F.map((f, i) => `<tr><td><b>${esc(f.t)}</b></td><td style="text-align:left" class="pf-nm" title="${esc(f.n)}">${esc(f.n)}</td><td style="text-align:left" class="dim">${esc(f.kind === 'rohstoff' ? 'Rohstoffe · ' + f.sub : sek(f.s))}</td><td style="text-align:left" class="dim">${esc(f.cty)}</td><td><b>${pc(W8.own[i])}</b></td><td>${nf(W8.own[i] * (1 - res) * betrag, 0)}</td><td>${W8.mkt && NP[i] === false ? pc(W8.mkt[i]) : '–'}</td><td>${pc(W8.eq[i])}</td><td>${W8.gew && (f.roe != null || NP[i]) ? pc(W8.gew[i]) : '–'}</td><td>${W8.div && f.dy != null ? pc(W8.div[i]) : '–'}</td><td>${chipDev(dev[i])}</td><td class="${f.ret12 > 0 ? 'fi-up' : f.ret12 < 0 ? 'fi-dn' : ''}">${f.ret12 == null ? '–' : (f.ret12 > 0 ? '+' : '') + pc(f.ret12)}</td><td style="text-align:left" class="dim">${esc(hint(f))}</td></tr>`).join('')}
       </tbody></table></div>
-      <div class="note" style="max-width:none"><b>So gerechnet.</b> <b>Ihre</b> = Ihre Zahlen in Prozent; Betrag = Anteil × Anlagebetrag × (1 − Reserve). <b>Markt</b> = Börsenwert ÷ Summe (wie ein Indexfonds). <b>1/K</b> = jede Aktie gleich (im Paper „illusionäre Diversifikation“). <b>λ* Gewinn (GPO)</b> = Eigenkapitalrendite des letzten Geschäftsjahres × Börsenwert, auf 100 % gerechnet; das ist die Regel, die das Paper (S. 11) für den GPO herleitet: λ* = erwarteter Anteil am Gewinnvolumen. Firmen mit Verlust bekommen 0 %. <b>λ* Dividenden</b> = heutige Dividendensumme (Dividendenrendite 12 Monate × Börsenwert), auf 100 % gerechnet: die relative Dividende, nach der λ* im Modell definiert ist. <b>Über/Unter</b> = Ihr Gewicht minus λ* in Prozentpunkten (rot = mehr als λ*, grün = weniger). Pp. = Prozentpunkte.${W8.flags.divNA.length ? ` <b>Dividende unbekannt</b> (in λ* Dividenden mit 0 % gerechnet): ${esc(W8.flags.divNA.join(', '))}.` : ''}${W8.flags.gewNA.length ? ` <b>Ohne Eigenkapitalrendite</b> (in der GPO-Regel mit 0 %): ${esc(W8.flags.gewNA.join(', '))}.` : ''}</div>
+      <div class="note" style="max-width:none"><b>So gerechnet.</b> <b>Ihre</b> = Ihre Zahlen in Prozent; Betrag = Anteil × Anlagebetrag × (1 − Reserve). <b>Markt</b> = Börsenwert ÷ Summe (wie ein Indexfonds). <b>1/K</b> = jede Aktie gleich (im Paper „illusionäre Diversifikation“). <b>λ* Gewinn (GPO)</b> = Eigenkapitalrendite des letzten Geschäftsjahres × Börsenwert, auf 100 % gerechnet; das ist die Regel, die das Paper (S. 11) für den GPO herleitet: λ* = erwarteter Anteil am Gewinnvolumen. Firmen mit Verlust bekommen 0 %. <b>λ* Dividenden</b> = heutige Dividendensumme (Dividendenrendite 12 Monate × Börsenwert), auf 100 % gerechnet: die relative Dividende, nach der λ* im Modell definiert ist. <b>Über/Unter</b> = Ihr Gewicht minus λ* in Prozentpunkten (rot = mehr als λ*, grün = weniger). Pp. = Prozentpunkte.${W8.flags.divNA.length ? ` <b>Dividende unbekannt</b> (in λ* Dividenden mit 0 % gerechnet): ${esc(W8.flags.divNA.join(', '))}.` : ''}${W8.flags.gewNA.length ? ` <b>Ohne Eigenkapitalrendite</b> (in der GPO-Regel mit 0 %): ${esc(W8.flags.gewNA.join(', '))}.` : ''}${W8.flags.noPay.length ? ` <b>Krypto und Rohstoffe</b> (${esc(W8.flags.noPay.join(', '))}) zahlen weder Dividende noch Gewinn: λ* gibt ihnen 0 %; ein Marktgewicht haben sie hier nicht (Markt = nur die Aktien).` : ''}</div>
     </div></section>`;
+
+    // ---------- Krypto und Rohstoffe: Kennzahlen
+    const XS = F.map((f, i) => [f, i]).filter(([f]) => f.kind !== 'aktie');
+    if (XS.length) {
+      const kz = f => { const pm = P.monthMap(f.r.fv.px), ks = [...pm.keys()].sort().slice(-61), r = ks.slice(1).map((m, j) => pm.get(m) / pm.get(ks[j]) - 1);
+        return r.length >= 12 ? { ...P.stats(r), von: ks[0], bis: ks[ks.length - 1] } : null; };
+      h += `<section class="panel"><div class="ph"><span>Krypto und Rohstoffe: Kennzahlen</span><span class="eyebrow">Konsens wie im Reiter „Krypto / Rohstoffe“</span></div><div class="pb">
+        <div class="pf-scroll"><table class="rc pf-tbl" style="min-width:0"><thead><tr><th style="text-align:left">Name</th><th style="text-align:left">Gruppe</th><th>Ihre</th><th>Konsens heute</th><th>Kurs</th><th>12 Monate</th><th>Rendite pro Jahr</th><th>Schwankung pro Jahr</th><th>Größter Verlust</th></tr></thead><tbody>
+        ${XS.map(([f, i]) => { const k = kz(f), n = f.kn, cls = n == null ? 'n0' : n >= 4 ? 'g1' : n <= 2 ? 'r1' : 'n0';
+          return `<tr><td style="text-align:left"><b>${esc(f.n)}</b> <span class="dim">${esc(f.t)}</span></td><td style="text-align:left" class="dim">${esc(f.sub)}</td><td><b>${pc(W8.own[i])}</b></td><td><span class="fv-chip ${cls}">${esc(KONS(n))}</span></td><td>${nf(f.px, f.px >= 100 ? 0 : f.px >= 1 ? 2 : 4)}${f.r.einheit && f.kind === 'rohstoff' ? ' <span class="dim">' + esc(f.r.einheit) + '</span>' : ''}</td><td class="${f.ret12 > 0 ? 'fi-up' : f.ret12 < 0 ? 'fi-dn' : ''}">${f.ret12 == null ? '–' : (f.ret12 > 0 ? '+' : '') + pc(f.ret12)}</td><td>${k ? pc(k.cagr) : '–'}</td><td>${k ? pc(k.vol) : '–'}</td><td class="fi-dn" title="${k ? mon(k.von) + '–' + mon(k.bis) : ''}">${k ? pc(k.mdd) : '–'}</td></tr>`; }).join('')}
+        </tbody></table></div>
+        <div class="note" style="max-width:none"><b>So gerechnet.</b> Konsens: 6 Indikatoren (Sentiment, Momentum, Crash-Warnung, HMM, ATR Flux, MS-AR), grün bei 4–6 bullisch, rot bei 0–2; Verlauf und Backtest im Reiter „Krypto / Rohstoffe“. Rendite, Schwankung und größter Verlust aus Monatsschlusskursen der letzten bis zu 5 Jahre (${(() => { const k = XS.map(([f]) => kz(f)).filter(Boolean); return k.length ? mon(k.map(x => x.von).sort().pop()) + ' bis ' + mon(k[0].bis) + ', ' : ''; })()}Kurs in Dollar, Rohstoffe: vorderster Future bei Yahoo, beim Kontraktwechsel kann der Kurs springen). Vergangene Werte, keine Prognose.</div></div></section>`;
+    }
 
     // ---------- Sektoren und Laender
     const grp = keys => {
@@ -3413,8 +3497,8 @@ window.renderPortfolio = async function () {
       <section class="panel"><div class="ph"><span>Länder (Börsenplatz)</span></div><div class="pb">${legend(['own', ref, 'mkt'].filter(id => W8[id]))}<div class="pf-chart" id="pfCty"></div><div class="note">Land = Börsenplatz des Tickers (z. B. .DE = Deutschland, .T = Japan). Ein US-Konzern mit Weltgeschäft zählt als USA.</div></div></section></div>`;
 
     // ---------- Rendite und Risiko
-    h += `<section class="panel"><div class="ph"><span>Rendite und Risiko je Aktie</span><span class="eyebrow" id="pfRrStamp"></span></div><div class="pb">
-      <div class="pf-leg"><span><i style="background:${C('fg-2')}"></i>einzelne Aktie</span>${['own', 'gew', 'div', 'mkt', 'eq'].filter(id => W8[id]).map(id => `<span><i style="background:${ST_DEF[id].col}"></i>${esc(ST_DEF[id].lab)} (Portfolio)</span>`).join('')}</div>
+    h += `<section class="panel"><div class="ph"><span>Rendite und Risiko je ${npW > 0 ? 'Wert' : 'Aktie'}</span><span class="eyebrow" id="pfRrStamp"></span></div><div class="pb">
+      <div class="pf-leg"><span><i style="background:${C('fg-2')}"></i>${npW > 0 ? 'einzelner Wert' : 'einzelne Aktie'}</span>${['own', 'gew', 'div', 'mkt', 'eq'].filter(id => W8[id]).map(id => `<span><i style="background:${ST_DEF[id].col}"></i>${esc(ST_DEF[id].lab)} (Portfolio)</span>`).join('')}</div>
       <div class="pf-chart" id="pfRr"></div><div id="pfRrInfo" class="fi-kv"></div>
       <div class="note" style="max-width:none"><b>So lesen.</b> Jeder Punkt ist eine Aktie: rechts = mehr Risiko (Schwankung pro Jahr), oben = mehr Rendite pro Jahr (Kurs plus Dividende, echte Monatskurse in Dollar). Die farbigen Punkte sind Portfolios aus Ihren Aktien (monatlich auf die Gewichte zurückgesetzt). Die gestrichelte Linie geht von 0 durch Ihr Portfolio: Punkte <b>über</b> der Linie brachten mehr Rendite je Risiko als Ihr Portfolio, Punkte <b>darunter</b> weniger. Meist liegt das Portfolio weiter links als die meisten Einzelaktien: Streuung senkt das Risiko. Punkt antippen oder mit der Maus darauf: Name, Rendite, Risiko, Sharpe, größter Verlust. Vergangene Werte, keine Prognose.</div></div></section>
       <section class="panel"><div class="ph"><span>Monatsrenditen Ihres Portfolios gegen die Normalverteilung</span></div><div class="pb"><div class="pf-chart" id="pfHist"></div><div id="pfHistTxt" class="note" style="max-width:none"></div></div></section>`;
@@ -3461,26 +3545,28 @@ window.renderPortfolio = async function () {
     // Simulation
     const sb = $('#pfSimBox');
     try {
-      if (K < 2) throw new Error('Für die Simulation braucht es mindestens 2 Aktien.');
-      const maps = F.map(f => annual(f.r, ST.simD));
-      const yrs = [...maps[0].keys()].filter(y => maps.every(m => m.has(y))).sort((a, b) => a - b);
+      if (K < 2) throw new Error('Für die Simulation braucht es mindestens 2 Werte.');
+      // Krypto/Rohstoffe zahlen nichts: im Modell Zahlung 0 in jedem Jahr; gemeinsame Jahre nur aus den Aktien
+      const maps = F.map(f => (f.kind !== 'aktie' ? null : annual(f.r, ST.simD))), SM = maps.filter(Boolean);
+      if (!SM.length) throw new Error('Die Simulation braucht Aktien: Krypto und Rohstoffe zahlen nichts, im Modell hätten alle Werte den Preis 0.');
+      const yrs = [...SM[0].keys()].filter(y => SM.every(m => m.has(y))).sort((a, b) => a - b);
       const joint = yrs.length >= 5;
       const o = { T: 100, runs: 30, seed: ST.seed, lambda0: 0.05,
         fixed: [{ id: 'own', w: W8.own }, ...(W8.gew ? [{ id: 'gew', w: W8.gew }] : []), { id: 'eq', w: W8.eq }] };
-      if (joint) { o.mode = 'joint'; o.hist = yrs.map(y => maps.map(m => m.get(y))); }
-      else { o.mode = 'indep'; o.perFirm = maps.map(m => [...m.values()]); }
-      const noData = F.filter((f, i) => !maps[i].size).map(f => f.t);
+      if (joint) { o.mode = 'joint'; o.hist = yrs.map(y => maps.map(m => (m ? m.get(y) : 0))); }
+      else { o.mode = 'indep'; o.perFirm = maps.map(m => (m ? [...m.values()] : [0])); }
+      const noData = F.filter((f, i) => maps[i] && !maps[i].size).map(f => f.t), noPayT = F.filter((f, i) => !maps[i]).map(f => f.t);
       const S = P.simulate(o);
       const ids = S.ids;
       const order = ['lam', 'own', 'gew', 'eq', 'mkt', 'mom'].filter(id => ids.includes(id));
-      const short = F.map((f, i) => [f.t, maps[i].size]).sort((a, b) => a[1] - b[1]).slice(0, 3).map(([t, n]) => `${t} ${n}`).join(', ');
+      const short = F.map((f, i) => [f.t, maps[i] ? maps[i].size : Infinity]).filter(x => isFinite(x[1])).sort((a, b) => a[1] - b[1]).slice(0, 3).map(([t, n]) => `${t} ${n}`).join(', ');
       const yrTxt = joint ? `${yrs.length} gemeinsame Geschäftsjahre ${yrs[0]}–${yrs[yrs.length - 1]}` : `je Firma die eigenen Jahre, weil nur ${yrs.length} Jahre für alle Firmen zugleich vorliegen (kürzeste Reihen in Jahren: ${short})`;
       const fin = S.mean[S.mean.length - 1];
       sb.innerHTML = `${legend(order)}<div class="pf-chart" id="pfSim"></div>
         <div class="pf-scroll"><table class="rc pf-tbl" style="min-width:0"><thead><tr><th style="text-align:left">Strategie</th><th>Anteil am Vermögen nach 100 Jahren (Mittel)</th><th>Vorne in … von 30 Läufen</th></tr></thead><tbody>
         ${order.map(id => { const i = ids.indexOf(id); return `<tr><td style="text-align:left"><span style="color:${ST_DEF[id].col}">●</span> ${esc(ST_DEF[id].lab)}</td><td><b>${pc(fin[i])}</b></td><td>${S.wins[i]}</td></tr>`; }).join('')}
         </tbody></table></div>
-        <div class="note" style="max-width:none"><b>Was hier läuft.</b> Wie in Abbildung 2: Sechs Strategien starten mit gleich viel Vermögen und handeln nur Ihre ${K} Aktien. Jedes Jahr zahlt jede Firma eine ${ST.simD === 'div' ? 'Dividende (Gewinn × Ausschüttungsquote)' : 'Zahlung in Höhe ihres Gewinns (Verlust = 0; Paper S. 11: Dividenden folgen den Gewinnen)'}, zufällig gezogen aus den echten Werten der Firmen (${esc(yrTxt)}${joint ? '; immer ein ganzes Jahr für alle Firmen zugleich, wie im Paper mit dem SMI 1989–2001' : '; je Firma einzeln gezogen'}). Die Preise bilden sich jedes Jahr aus Angebot und Nachfrage (Gl. 19, 25), alle Strategien haben dieselbe Konsumrate von 5 % (wie im Skript ehsh_simulation.py). Die Linien zeigen den Anteil jeder Strategie am Gesamtvermögen, gemittelt über 30 Läufe. <b>λ*</b> = Durchschnitt der relativen Zahlungen in denselben Jahren (aus der Stichprobe geschätzt, also mit Wissen über diese Jahre). <b>Marktgewicht</b> = Gewichte nach den Preisen der Vorperiode; <b>Momentum</b> = übergewichtet, was zuletzt gestiegen ist. Ihre Gewichte, 1/K und die GPO-Regel bleiben fest auf dem heutigen Stand.${noData.length ? ` Ohne Gewinnhistorie (zahlt hier nichts): ${esc(noData.join(', '))}.` : ''} Das Modell zeigt, wer im Wettbewerb um die Zahlungen langfristig Vermögen gewinnt; es ist keine Kursprognose.</div>`;
+        <div class="note" style="max-width:none"><b>Was hier läuft.</b> Wie in Abbildung 2: Sechs Strategien starten mit gleich viel Vermögen und handeln nur Ihre ${K} Werte. Jedes Jahr zahlt jede Firma eine ${ST.simD === 'div' ? 'Dividende (Gewinn × Ausschüttungsquote)' : 'Zahlung in Höhe ihres Gewinns (Verlust = 0; Paper S. 11: Dividenden folgen den Gewinnen)'}, zufällig gezogen aus den echten Werten der Firmen (${esc(yrTxt)}${joint ? '; immer ein ganzes Jahr für alle Firmen zugleich, wie im Paper mit dem SMI 1989–2001' : '; je Firma einzeln gezogen'}). Die Preise bilden sich jedes Jahr aus Angebot und Nachfrage (Gl. 19, 25), alle Strategien haben dieselbe Konsumrate von 5 % (wie im Skript ehsh_simulation.py). Die Linien zeigen den Anteil jeder Strategie am Gesamtvermögen, gemittelt über 30 Läufe. <b>λ*</b> = Durchschnitt der relativen Zahlungen in denselben Jahren (aus der Stichprobe geschätzt, also mit Wissen über diese Jahre). <b>Marktgewicht</b> = Gewichte nach den Preisen der Vorperiode; <b>Momentum</b> = übergewichtet, was zuletzt gestiegen ist. Ihre Gewichte, 1/K und die GPO-Regel bleiben fest auf dem heutigen Stand.${noData.length ? ` Ohne Gewinnhistorie (zahlt hier nichts): ${esc(noData.join(', '))}.` : ''}${noPayT.length ? ` Krypto und Rohstoffe (${esc(noPayT.join(', '))}) zahlen im Modell nichts; Strategien, die sie halten, verlieren dadurch Anteile (das Modell kennt nur Zahlungen, keine Kursfantasie).` : ''} Das Modell zeigt, wer im Wettbewerb um die Zahlungen langfristig Vermögen gewinnt; es ist keine Kursprognose.</div>`;
       lineChart($('#pfSim'), { x: S.mean.map((_, t) => t), xFmt: (t, s) => s ? String(t) : `Jahr ${t}`, series: order.map(id => ({ id, v: S.mean.map(r => r[ids.indexOf(id)]) })),
         yFmt: v => nf(v * 100, 0) + ' %', y0: 0, h: 330, aria: 'Relative Vermögen der Strategien' });
     } catch (e) {
@@ -3491,7 +3577,7 @@ window.renderPortfolio = async function () {
     // Rueckblick
     const bb = $('#pfBtBox');
     try {
-      const firms = F.map(f => ({ t: f.t, px: f.r.fv && f.r.fv.px, dy: f.r.m.dy, roe: f.r.m.roe, ni: f.r.m.ni, payout: f.r.m.payout, shares: f.r.m.shares, mcap: f.mcap, pxNow: f.px }));
+      const firms = F.map(f => ({ t: f.t, kind: f.kind, px: f.r.fv && f.r.fv.px, dy: f.r.m.dy, roe: f.r.m.roe, ni: f.r.m.ni, payout: f.r.m.payout, shares: f.r.m.shares, mcap: f.mcap, pxNow: f.px }));
       const noPx = firms.filter(f => !f.px || !f.px.v || !f.px.v.length).map(f => f.t);
       if (noPx.length) throw new Error(`Kursreihe fehlt für ${noPx.join(', ')}.`);
       const B = P.backtest({ firms, own: W8.own, reserve: res, costBp: 10, rebMonth: 5, lag: 4, ids: ['own', 'eq', 'mkt', 'gew', 'div'] });
@@ -3501,7 +3587,7 @@ window.renderPortfolio = async function () {
         <div class="pf-scroll"><table class="rc pf-tbl" style="min-width:0"><thead><tr><th style="text-align:left">Strategie</th><th>Rendite pro Jahr</th><th>Schwankung pro Jahr</th><th>Sharpe (ohne Zins)</th><th>Größter Verlust</th><th>Aus 100 wurden</th><th>Umschichtung je Jahr</th></tr></thead><tbody>
         ${ids.map(id => { const m = B.res[id].metrics; return `<tr><td style="text-align:left"><span style="color:${ST_DEF[id].col}">●</span> ${esc(ST_DEF[id].lab)}</td><td><b>${pc(m.cagr)}</b></td><td>${pc(m.vol)}</td><td>${nf(m.sharpe, 2)}</td><td class="fi-dn">${pc(m.mdd)}</td><td>${nf(m.end, 0)}</td><td>${pc(m.turn, 0)}</td></tr>`; }).join('')}
         </tbody></table></div>
-        <div class="pf-warn"><b>Vorsicht, Rückblick ist kein Beweis (Backtest-Illusion).</b> Hens, Schenk-Hoppé und Woesthoff (2020) zeigen: Ein guter Rückblick sagt wenig über die Zukunft. Hier kommen weitere Verzerrungen dazu: <b>(1) Überlebende:</b> Sie wählen aus heutigen Indexmitgliedern; Firmen, die gefallen, übernommen oder pleite gegangen sind, fehlen. Das schönt jede Strategie. <b>(2) Rückschau:</b> Ihre eigenen Gewichte wählen Sie heute, mit dem Wissen von heute. <b>(3) Kurze Zeit:</b> ${nf(yrs, 1)} Jahre (${mon(B.start)} bis ${mon(B.end)}); begrenzt durch die kürzeste Kurs- oder Berichtsreihe (${esc(B.flags.lim.join(', '))}; ohne diese Aktie(n) reicht der Rückblick weiter zurück). Außerhalb der USA gibt es meist nur rund 5 Jahre Berichte.</div>
+        <div class="pf-warn"><b>Vorsicht, Rückblick ist kein Beweis (Backtest-Illusion).</b> Hens, Schenk-Hoppé und Woesthoff (2020) zeigen: Ein guter Rückblick sagt wenig über die Zukunft. Hier kommen weitere Verzerrungen dazu: <b>(1) Überlebende:</b> Sie wählen aus heutigen Indexmitgliedern; Firmen, die gefallen, übernommen oder pleite gegangen sind, fehlen. Das schönt jede Strategie. <b>(2) Rückschau:</b> Ihre eigenen Gewichte wählen Sie heute, mit dem Wissen von heute. <b>(3) Kurze Zeit:</b> ${nf(yrs, 1)} Jahre (${mon(B.start)} bis ${mon(B.end)}); begrenzt durch die kürzeste Kurs- oder Berichtsreihe (${esc(B.flags.lim.join(', '))}; ohne diese(n) Wert(e) reicht der Rückblick weiter zurück). Außerhalb der USA gibt es meist nur rund 5 Jahre Berichte.</div>
         <div class="note" style="max-width:none"><b>So gerechnet.</b> Monatskurse in Dollar plus Dividende als Näherung (Dividendenrendite der letzten 12 Monate ÷ 12, wieder angelegt). Jedes Jahr im Mai zurück auf die Zielgewichte; die Reserve (${nf(res * 100, 0)} %) bringt 0 % Zins (vorsichtig gerechnet, Anleihen wären besser oder schlechter gelaufen). Kosten 0,1 % je gehandeltem Betrag (eigene Annahme). <b>Kein Blick in die Zukunft:</b> Zahlen eines Geschäftsjahres gelten erst 4 Monate nach dessen Ende (gesetzliche Frist für den Jahresbericht). Marktgewicht = Aktienzahl laut letztem Bericht × damaliger Kurs${B.flags.mktApprox.length ? ` (ohne Aktienzahl genähert mit heutigem Börsenwert: ${esc(B.flags.mktApprox.join(', '))})` : ''}. λ* Gewinn = damalige Eigenkapitalrendite × damaliger Börsenwert${B.flags.gewZero.length ? ` (zeitweise 0 % wegen Verlust oder fehlender Zahl: ${esc(B.flags.gewZero.join(', '))})` : ''}. λ* Dividenden = mittlere Dividendensumme der letzten bis zu 3 veröffentlichten Jahre.${!B.res.div ? ' λ* Dividenden fehlt: zum Start zahlte keine der Firmen eine Dividende.' : ''} Sharpe ohne Zins = Rendite ÷ Schwankung.</div>`;
       lineChart($('#pfBt'), { x: B.months, xFmt: (m, s) => s ? (B.months.length < 72 ? m.slice(5, 7) + '/' + m.slice(2, 4) : m.slice(0, 4)) : mon(m), series: ids.map(id => ({ id, v: B.res[id].V })), log: true,
         yFmt: v => nf(v, v < 10 ? 1 : 0), h: 330, aria: 'Wertentwicklung im Rückblick' });
@@ -3549,7 +3635,7 @@ window.renderPortfolio = async function () {
   }
   if (MODE === 'krypto') {
     $('#macroView').hidden = true; $('#krView').hidden = false;
-    document.querySelector('.brand .sub').textContent = 'Krypto-Konsens · 10 Kryptos · 6 Indikatoren · Backtest';
+    document.querySelector('.brand .sub').textContent = 'Krypto- und Rohstoff-Konsens · 10 Kryptos · 21 Rohstoffe · 6 Indikatoren · Backtest';
     try { await window.renderKrypto(); }
     catch (e) { $('#krView').innerHTML = '<div class="panel err">Die Krypto-Daten (krypto/bitcoin.json) konnten nicht geladen werden. Bitte die Seite neu laden.</div>'; console.error(e); }
     return;

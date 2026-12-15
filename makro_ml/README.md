@@ -30,7 +30,7 @@ Reiter **Statistik** zusätzlich: `strategie.js` (aus `makro_ml/`), `stats_index
 (aus `output/`, 46 Dateien, zusammen ca. 50 MB). Tests: `python3 -m pytest tests/test_returns_stats.py tests/test_strategie.py -q`
 (offline; der Strategie-Test vergleicht `strategie.js` per Node mit der Python-Gegenrechnung `strategie_ref.py`).
 
-Reiter **Portfolio-Zusammensetzung**: keine eigene Datei in `output/`, nutzt `firmen_index.json` und `firmen/<Buchstabe>.json`
+Reiter **Portfolio-Zusammensetzung**: keine eigene Datei in `output/`, nutzt `firmen_index.json`, `firmen/<Buchstabe>.json` und für Krypto und Rohstoffe (Index-Liste „Krypto“ bzw. „Rohstoffe“, Kürzel = Yahoo-Symbol, Monatsschluss aus den Tageskursen) `krypto/index.json` und `krypto/<id>.json`; diese zahlen nichts, λ* und Marktgewicht geben ihnen 0 %, eigener Block mit Konsens, Rendite, Schwankung, größtem Verlust;
 der Unternehmensbewertung; Rechenkern `portfolio.js` (aus `makro_ml/`, beim Veröffentlichen mitgeben wie `strategie.js`).
 Eigene Auswahl (bis 100 Aktien aus den 7 Indizes, auch mit „Ins Portfolio“ im Reiter Unternehmensbewertung; gespeichert im
 Browser unter `mlc_pf`). Gezeigt werden erst nach der Auswahl: Prüfkarten (Streuung, Positionen, Sektoren, Länder, Fundamental,
@@ -275,3 +275,18 @@ CME-Bitcoin-Futures (Hedgefonds und Vermögensverwalter netto, Code 133741), MVR
 Community-API). ETF-Zuflüsse fehlen: Farside sperrt automatische Abrufe (Cloudflare), eine freie Quelle mit Historie gibt es nicht.
 Befund 14.12.2026 Bitcoin: 2016–2021 signifikant (p = 0,004, aber nicht echt außerhalb der Stichprobe), ab 2022 nicht (p = 0,20).
 Andere Kryptos ab 2022: nur BNB p = 0,03 (bei 10 getesteten Kryptos Zufall zu erwarten), alle übrigen nicht signifikant.
+
+**Rohstoffe** (seit 15.12.2026, Reiter heißt jetzt **Krypto / Rohstoffe**, Umschalter „Bereich“): 21 Rohstoffe (Liste
+`ROHSTOFFE`): Edelmetalle Gold, Silber, Platin, Palladium; Industriemetalle Kupfer, Aluminium, Stahl (HRC); Energie
+Rohöl WTI, Rohöl Brent, Erdgas, Heizöl, Benzin; Agrar Weizen, Mais, Sojabohnen, Kaffee, Kakao, Zucker, Baumwolle,
+Lebendrind, Orangensaft. Kurs = vorderster Future bei Yahoo (`GC=F` usw., Rollsprünge möglich; Getreide und
+Softs in US-Cent). Gleiche sechs Indikatoren und Konsens; es fehlen die kryptospezifischen Quellen (Fear & Greed,
+Funding, On-Chain), die Indikatoren rechnen mit den übrigen Teilen. Rohstoffe handeln nur an etwa 252 Tagen im Jahr:
+alle Fenster sind Kalendertage und werden mit `skala()` auf Handelstage umgerechnet (bei Krypto Faktor 1, Ergebnisse
+unverändert; Vorher-Nachher-Abgleich aller 11 Krypto-Dateien gleich). Volumen nur, wenn Yahoo es in den letzten
+500 Tagen an mindestens 80 % der Tage meldet (sonst fehlt es: Platin, Palladium, Aluminium); Tage mit Kurs ≤ 0
+(WTI 20.04.2020) ausgelassen; über 10 % unveränderte Schlusskurse = Hinweis „dünn gehandelt“ (Stahl, Aluminium).
+Zink fehlt (Yahoo `ZNC=F` an 73 % der Tage unverändert), Holz (`LBR=F`) erst ab 2022. Zusatzdaten: Google-Suche
+(englisches Suchwort, z. B. „gold price“) und CFTC Disaggregated (Spekulanten = Managed Money netto, Produzenten und
+Händler + Swap-Händler netto, je in % des offenen Interesses; Aluminium ohne CFTC). `--nur=krypto|rohstoffe` rechnet
+nur eine Gruppe. SerpApi: rund 100 Abrufe im Monat zusätzlich (Free Plan 250).

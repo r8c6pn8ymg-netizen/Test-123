@@ -241,9 +241,13 @@ const ROOT = __dirname + path.sep;
         // Krypto: Konsens-Chart, Ring, sechs Grafen, Backtest; Kopfzahl wie in der Datei
         const KI = fs.existsSync(ROOT + 'output/krypto/index.json') ? JSON.parse(fs.readFileSync(ROOT + 'output/krypto/index.json', 'utf8')).assets : [{ id: 'btc' }];
         // jede Krypto der Liste einmal waehlen (Desktop), auf dem Handy nur die erste
+        const iR = KI.findIndex(a => a.gruppe === 'rohstoffe');   // Handy: erste Krypto und erster Rohstoff
         for (const [ai, A] of KI.entries()) {
-        if (ai > 0 && name !== 'Desktop') break;
-        if (ai > 0) { await p.selectOption('#krAsset', A.id); await p.waitForFunction(id => document.querySelector('#krAsset') && document.querySelector('#krAsset').value === id && document.querySelector('#krC_kons svg'), A.id, { timeout: 10000 }).catch(() => errs.push(`Krypto ${A.id}: Auswahl laedt nicht`)); await p.waitForTimeout(300); }
+        if (ai > 0 && name !== 'Desktop' && ai !== iR) continue;
+        const grp = A.gruppe || 'krypto';
+        const cur = await p.evaluate(() => { const b = document.querySelector('#krGrp button[aria-pressed="true"]'); return b ? b.dataset.v : 'krypto'; });
+        if (grp !== cur) { await p.click(`#krGrp button[data-v="${grp}"]`); await p.waitForFunction(g => document.querySelector(`#krGrp button[data-v="${g}"]`)?.getAttribute('aria-pressed') === 'true' && document.querySelector('#krC_kons svg'), grp, { timeout: 10000 }).catch(() => errs.push(`Krypto/Rohstoffe: Umschalten auf ${grp} wirkt nicht`)); await p.waitForTimeout(300); }
+        if (ai > 0 && (await p.evaluate(() => document.querySelector('#krAsset').value)) !== A.id) { await p.selectOption('#krAsset', A.id); await p.waitForFunction(id => document.querySelector('#krAsset') && document.querySelector('#krAsset').value === id && document.querySelector('#krC_kons svg'), A.id, { timeout: 10000 }).catch(() => errs.push(`Krypto ${A.id}: Auswahl laedt nicht`)); await p.waitForTimeout(300); }
         const K = JSON.parse(fs.readFileSync(ROOT + `output/krypto/${fs.existsSync(ROOT + 'output/krypto/index.json') ? A.id : 'bitcoin'}.json`, 'utf8'));
         const kc = await p.evaluate(() => ({ kons: document.querySelectorAll('#krC_kons svg path').length, ring: document.querySelectorAll('#krDonut circle').length,
           six: [...document.querySelectorAll('.kr-g2 .kr-fig svg')].length, bt: document.querySelectorAll('.kr-bt tbody tr').length,
@@ -256,6 +260,15 @@ const ROOT = __dirname + path.sep;
         if (kc.six !== 6) errs.push(`Krypto ${A.id}: ${kc.six} statt 6 Einzelgrafen`);
         if (kc.bt !== 8) errs.push(`Krypto ${A.id}: Backtest-Tabelle mit ${kc.bt} statt 8 Zeilen`);
         if (!kc.h.includes(`${nb} von 6`)) errs.push(`Krypto ${A.id}: Kopfzeile "${kc.h}" passt nicht zu ${nb} von 6`);
+        const txt = await p.evaluate(() => document.querySelector('#krView').textContent);
+        if (grp === 'rohstoffe' && (!txt.includes('vorderster Future') || txt.includes('Crypto Fear & Greed (') || !txt.trim().startsWith('Rohstoffe'))) errs.push(`Rohstoff ${A.id}: Texte passen nicht zum Rohstoff`);
+        if (grp === 'krypto' && !txt.includes('Crypto Fear & Greed (')) errs.push(`Krypto ${A.id}: Fear & Greed fehlt`);
+        if (A.id === 'gold' || (name !== 'Desktop' && ai === iR)) {   // "Ins Portfolio" schreibt das Yahoo-Symbol
+          await p.click('#krPf'); await p.waitForTimeout(100);
+          const st = await p.evaluate(() => JSON.parse(localStorage.getItem('mlc_pf') || '{}'));
+          if (!(st.sel || []).some(x => x.t === K.yahoo)) errs.push(`Rohstoff ${A.id}: "Ins Portfolio" speichert nichts`);
+          await p.click('#krPf');
+        }
         await p.click('#krRange button[data-v="0"]'); await p.waitForTimeout(200);
         if (!(await p.evaluate(() => document.querySelector('#krRange button[data-v="0"]').getAttribute('aria-pressed') === 'true'))) errs.push(`Krypto ${A.id}: Zeitraum-Wahl wirkt nicht`);
         if ((K.zusatz || []).length) {
@@ -277,7 +290,7 @@ const ROOT = __dirname + path.sep;
           bt: document.querySelectorAll('#pfBt svg path[d^="M"]').length, warn: (document.querySelector('#pfBtBox .pf-warn') || {}).textContent || '',
           simTxt: document.querySelector('#pfSimBox').textContent, st: JSON.parse(localStorage.getItem('mlc_pf') || '{}') }));
         if (r.sel !== 10 || (r.st.sel || []).length !== 10) errs.push(`Portfolio: ${r.sel} statt 10 Aktien übernommen`);
-        if (r.cards !== 7) errs.push(`Portfolio: ${r.cards} statt 7 Prüfkarten`);
+        if (r.cards !== 8) errs.push(`Portfolio: ${r.cards} statt 8 Prüfkarten`);
         if (r.rows !== 10) errs.push(`Portfolio: Gewichtstabelle mit ${r.rows} statt 10 Zeilen`);
         if (r.dots < 40) errs.push(`Portfolio: Punktgrafik mit ${r.dots} Punkten`);
         if (r.sec < 3) errs.push('Portfolio: Sektorgrafik leer');
@@ -300,6 +313,25 @@ const ROOT = __dirname + path.sep;
           await p.locator('#pfSim svg').hover({ position: { x: bb.width * 0.4, y: bb.height / 2 } }); await p.waitForTimeout(150);
           if (await ev(() => document.querySelector('#pfSim .tip').hidden)) errs.push('Portfolio: Tooltip der Simulation fehlt');
         } else errs.push('Portfolio: Simulation fehlt');
+        // Krypto und Rohstoffe: eigene Liste, Kennzahlen, lambda* 0 %, Simulation und Rueckblick laufen weiter
+        if (fs.existsSync(ROOT + 'output/krypto/index.json') && JSON.parse(fs.readFileSync(ROOT + 'output/krypto/index.json', 'utf8')).assets.some(a => a.gruppe === 'rohstoffe')) {
+          await p.selectOption('#pfIdx', 'ROH'); await p.waitForTimeout(300);
+          const nR = await ev(() => document.querySelectorAll('#pfTable tbody tr').length);
+          if (nR !== 21) errs.push(`Portfolio: Rohstoff-Liste mit ${nR} statt 21 Einträgen`);
+          await ev(() => document.querySelector('#pfTable tr[data-t="GC=F"]').click()); await p.waitForTimeout(300);
+          await p.fill('#pfSearch', 'Bitcoin'); await p.click('#pfAdd'); await p.waitForTimeout(3000);
+          const x = await ev(() => { const pan = [...document.querySelectorAll('#pfOut .panel')].find(e => e.textContent.startsWith('Krypto und Rohstoffe: Kennzahlen'));
+            const wt = [...document.querySelectorAll('#pfOut .pf-tbl')][0], row = t => [...wt.querySelectorAll('tbody tr')].find(r => r.cells[0].textContent === t);
+            return { sel: document.querySelectorAll('#pfSel tbody tr').length, rows: pan ? pan.querySelectorAll('tbody tr').length : 0, kons: pan ? pan.textContent.includes('von 6') : false,
+              lam: row('BTC-USD') ? row('BTC-USD').cells[8].textContent : '', card: [...document.querySelectorAll('#pfOut .pf-card')].find(c => c.textContent.startsWith('Anlageklassen'))?.textContent || '',
+              sim: document.querySelectorAll('#pfSim svg path[d^="M"]').length, bt: document.querySelectorAll('#pfBt svg path[d^="M"]').length, btTxt: document.querySelector('#pfBtBox').textContent.slice(0, 120),
+              pts: [...document.querySelectorAll('#pfRr .pf-pt')].length }; });
+          if (x.sel !== 14 || x.rows !== 2 || !x.kons) errs.push(`Portfolio: Krypto/Rohstoffe nicht übernommen (${x.sel} Werte, ${x.rows} Kennzahl-Zeilen)`);
+          if (!/^0,0\s?%/.test(x.lam)) errs.push(`Portfolio: λ* für Bitcoin "${x.lam}" statt 0 %`);
+          if (!x.card.includes('Krypto') || !x.card.includes('Rohstoffe')) errs.push('Portfolio: Karte Anlageklassen fehlt');
+          if (x.sim < 6 || x.bt < 4) errs.push(`Portfolio mit Krypto/Gold: Simulation ${x.sim} oder Rückblick ${x.bt} Linien (${x.btTxt})`);
+          await p.selectOption('#pfIdx', 'SPX'); await p.waitForTimeout(200);
+        }
         const w2 = await ev(() => document.documentElement.scrollWidth);
         if (w2 > vp.width) errs.push(`Portfolio: mit Inhalt seitlich verschiebbar (${w2}px)`);
         await p.click('#pfClear'); await p.waitForTimeout(500);

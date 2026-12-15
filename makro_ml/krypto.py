@@ -11,7 +11,11 @@ Regeln:
   uebrigen Bestandteilen. Faellt eine Quelle aus, bleibt ihr letzter gespeicherter Stand ("stale"); nichts wird geschaetzt.
 - Crypto Fear & Greed gilt fuer den ganzen Kryptomarkt und wird fuer alle Kryptos genutzt.
 
-Aufruf: python3 -W ignore krypto.py -> output/krypto/index.json und output/krypto/<id>.json (bitcoin.json = btc).
+Rohstoffe (Liste ROHSTOFFE, Yahoo-Futures) mit denselben Formeln; dort fehlen die kryptospezifischen Quellen Fear & Greed,
+Funding und On-Chain, die Fenster gelten in Kalendertagen (252 Handelstage je Jahr, Funktion skala).
+
+Aufruf: python3 -W ignore krypto.py [--cache] [--nur=krypto|rohstoffe] -> output/krypto/index.json und
+output/krypto/<id>.json (bitcoin.json = btc).
 Google Trends (SerpApi) wird je Krypto hoechstens woechentlich (Wochenreihe) bzw. monatlich (Monatsreihe) neu geladen."""
 from __future__ import annotations
 
@@ -49,6 +53,34 @@ ASSETS = [
     {"id": "ltc", "name": "Litecoin", "yahoo": "LTC-USD", "deribit": "LTC_USDC-PERPETUAL", "trend": "litecoin", "cm": "ltc", "cftc": None},
     {"id": "avax", "name": "Avalanche", "yahoo": "AVAX-USD", "deribit": "AVAX_USDC-PERPETUAL", "trend": "avax", "cm": None, "cftc": None},
 ]
+for _a in ASSETS:
+    _a.update(gruppe="krypto", tage=365)
+# Rohstoffe: Yahoo-Endlos-Future (vorderster Kontrakt, Rollspruenge moeglich), Google-Suchwort, CFTC Disaggregated.
+# Zink fehlt: die Yahoo-Reihe ZNC=F ist an 73 % der Tage unveraendert (kein verlaesslicher Kurs). Holz (LBR=F) erst ab 2022.
+_R = [("gold", "Gold", "GC=F", "gold price", "088691", "Edelmetalle", "USD je Feinunze"),
+      ("silber", "Silber", "SI=F", "silver price", "084691", "Edelmetalle", "USD je Feinunze"),
+      ("platin", "Platin", "PL=F", "platinum price", "076651", "Edelmetalle", "USD je Feinunze"),
+      ("palladium", "Palladium", "PA=F", "palladium price", "075651", "Edelmetalle", "USD je Feinunze"),
+      ("kupfer", "Kupfer", "HG=F", "copper price", "085692", "Industriemetalle", "USD je Pfund"),
+      ("aluminium", "Aluminium", "ALI=F", "aluminum price", None, "Industriemetalle", "USD je Tonne"),
+      ("stahl", "Stahl (HRC)", "HRC=F", "steel price", "192651", "Industriemetalle", "USD je Short Ton"),
+      ("wti", "Rohöl WTI", "CL=F", "oil price", "067651", "Energie", "USD je Barrel"),
+      ("brent", "Rohöl Brent", "BZ=F", "brent oil", "06765T", "Energie", "USD je Barrel"),
+      ("erdgas", "Erdgas", "NG=F", "natural gas price", "023651", "Energie", "USD je MMBtu"),
+      ("heizoel", "Heizöl", "HO=F", "heating oil price", "022651", "Energie", "USD je Gallone"),
+      ("benzin", "Benzin", "RB=F", "gas prices", "111659", "Energie", "USD je Gallone"),
+      ("weizen", "Weizen", "ZW=F", "wheat price", "001602", "Agrar", "US-Cent je Bushel"),
+      ("mais", "Mais", "ZC=F", "corn price", "002602", "Agrar", "US-Cent je Bushel"),
+      ("soja", "Sojabohnen", "ZS=F", "soybean price", "005602", "Agrar", "US-Cent je Bushel"),
+      ("kaffee", "Kaffee", "KC=F", "coffee price", "083731", "Agrar", "US-Cent je Pfund"),
+      ("kakao", "Kakao", "CC=F", "cocoa price", "073732", "Agrar", "USD je Tonne"),
+      ("zucker", "Zucker", "SB=F", "sugar price", "080732", "Agrar", "US-Cent je Pfund"),
+      ("baumwolle", "Baumwolle", "CT=F", "cotton price", "033661", "Agrar", "US-Cent je Pfund"),
+      ("rind", "Lebendrind", "LE=F", "cattle prices", "057642", "Agrar", "US-Cent je Pfund"),
+      ("osaft", "Orangensaft", "OJ=F", "orange juice price", "040701", "Agrar", "US-Cent je Pfund")]
+ROHSTOFFE = [{"id": i, "name": n, "yahoo": y, "deribit": None, "trend": t, "cm": None, "cftc": c, "sub": g, "einheit": e,
+              "gruppe": "rohstoffe", "tage": 252} for i, n, y, t, c, g, e in _R]
+ALLE = ASSETS + ROHSTOFFE
 GT_TAGE = {"woche": 6, "monat": 27}   # Google Trends hoechstens so oft neu laden (SerpApi-Kontingent)
 
 
@@ -140,9 +172,10 @@ def daten(a: dict, refresh: bool, fng_status: tuple) -> tuple[dict, list[str], d
             raise RuntimeError(f"{a['id']} {nm}: weder heute geladen noch gespeichert")
 
     lade("kurs", lambda: lade_kurs(a["yahoo"]))
-    fp = d / "funding.csv"
-    fa = pd.read_csv(fp, index_col=0, parse_dates=True)["f8"] if fp.exists() else None
-    lade("funding", lambda: lade_funding(a["deribit"], fa).to_frame("f8"), pflicht=False)
+    if a["deribit"]:
+        fp = d / "funding.csv"
+        fa = pd.read_csv(fp, index_col=0, parse_dates=True)["f8"] if fp.exists() else None
+        lade("funding", lambda: lade_funding(a["deribit"], fa).to_frame("f8"), pflicht=False)
     for nm, date in (("gt_woche", "today 5-y"), ("gt_monat", "all")):
         p = d / f"{nm}.csv"
         if refresh and _alter_tage(p) >= GT_TAGE[nm.split("_")[1]]:
@@ -150,7 +183,7 @@ def daten(a: dict, refresh: bool, fng_status: tuple) -> tuple[dict, list[str], d
         elif p.exists():
             stand[nm] = _datum(p)
     if refresh and a["cftc"]:
-        lade("cftc", lambda: lade_cftc(a["cftc"]), pflicht=False)
+        lade("cftc", lambda: (lade_cftc if a["gruppe"] == "krypto" else lade_cftc_dis)(a["cftc"]), pflicht=False)
     if refresh and a["cm"]:
         lade("onchain", lambda: lade_onchain(a["cm"]), pflicht=False)
     raw = {}
@@ -163,16 +196,21 @@ def daten(a: dict, refresh: bool, fng_status: tuple) -> tuple[dict, list[str], d
 
 
 # ---------------------------------------------------------------- Rechnung
-def pct(s: pd.Series, win: int = WIN) -> pd.Series:
+def pct(s: pd.Series, win: int = WIN, mp: int = 180) -> pd.Series:
     """Rollendes Perzentil (0-100) des heutigen Werts unter den letzten win Tagen (nur Vergangenheit und heute)."""
-    return s.rolling(win, min_periods=180).rank(pct=True) * 100
+    return s.rolling(win, min_periods=mp).rank(pct=True) * 100
+
+
+def skala(tage: int):
+    """Kalendertage -> Handelstage: Krypto handelt 365 Tage im Jahr (Faktor 1, unveraendert), Rohstoffe etwa 252."""
+    return lambda n: n if tage == 365 else max(2, round(n * tage / 365))
 
 
 def ema(s: pd.Series, n: int) -> pd.Series:
     return s.ewm(span=n, adjust=False).mean()
 
 
-def trends_pct(idx: pd.DatetimeIndex, monat: pd.DataFrame, woche: pd.DataFrame) -> pd.Series:
+def trends_pct(idx: pd.DatetimeIndex, monat: pd.DataFrame, woche: pd.DataFrame, tage: int = 365) -> pd.Series:
     """Google-Suche als Perzentil. Woche erst nach Wochenende, Monat erst nach Monatsende nutzbar. Jede Reihe fuer sich
     als Perzentil (rangbasiert, daher unabhaengig von Googles Normierung auf 100 im Abrufzeitraum); Woche, wo sie
     mindestens 180 Tage Vorlauf hat, sonst Monat."""
@@ -182,7 +220,8 @@ def trends_pct(idx: pd.DatetimeIndex, monat: pd.DataFrame, woche: pd.DataFrame) 
     m.index = m.index + pd.offsets.MonthBegin(1)
     wd = w[~w.index.duplicated()].reindex(idx, method="ffill")
     md = m[~m.index.duplicated()].reindex(idx, method="ffill")
-    pw, pm = pct(wd), pct(md)
+    k = skala(tage)
+    pw, pm = pct(wd, k(WIN), k(180)), pct(md, k(WIN), k(180))
     return pw.where(pw.notna(), pm)
 
 
@@ -222,8 +261,16 @@ def hmm_forward(X, mu, var, A, pi) -> np.ndarray:
     return al
 
 
-def berechne(px: pd.DataFrame, fg: pd.Series, fu: pd.Series, gt: pd.Series) -> pd.DataFrame:
-    """Alle sechs Indikatoren, Zahl der bullischen und Regime. Eingaben auf den Tagesindex von px ausgerichtet."""
+def berechne(px: pd.DataFrame, fg: pd.Series, fu: pd.Series, gt: pd.Series, tage: int = 365) -> pd.DataFrame:
+    """Alle sechs Indikatoren, Zahl der bullischen und Regime. Eingaben auf den Tagesindex von px ausgerichtet.
+    Fenster in Kalendertagen; bei tage=252 (Rohstoffe, nur Handelstage) auf Handelstage umgerechnet (skala)."""
+    k = skala(tage)
+
+    def pct(s):  # noqa: E306
+        return globals()["pct"](s, k(WIN), k(180))
+
+    def ema(s, n):  # noqa: E306
+        return globals()["ema"](s, k(n))
     warnings.filterwarnings("ignore")
     c, h, lo, v = px["Close"], px["High"], px["Low"], px["Volume"]
     idx = px.index
@@ -232,31 +279,31 @@ def berechne(px: pd.DataFrame, fg: pd.Series, fu: pd.Series, gt: pd.Series) -> p
     # 1) Sentiment / Risikotoleranz: Fear & Greed, Google-Suche, Handelsvolumen (Nachfrage)
     sent = ema(pd.concat([pct(ema(fg, 7)), gt, pct(ema(v, 30) / ema(v, 180))], axis=1).mean(1, skipna=True), 5)
     # 2) Momentum: zur Haelfte Kursmomentum, zur Haelfte Risikotoleranz
-    mom_raw = pd.concat([pct(c.pct_change(14)), pct(c.pct_change(30)), pct(c.pct_change(90)), pct(c / ema(c, 50) - 1)], axis=1).mean(1)
+    mom_raw = pd.concat([pct(c.pct_change(k(14))), pct(c.pct_change(k(30))), pct(c.pct_change(k(90))), pct(c / ema(c, 50) - 1)], axis=1).mean(1)
     mom = ema(0.5 * mom_raw + 0.5 * sent, 5)
     # 3) Crash-Warnung: Volatilitaet, ihr Anstieg, Spitzen, schwaches Momentum, Funding, Angst
-    vol14, vol90 = r.rolling(14).std(), r.rolling(90).std()
-    crash = ema(pd.concat([pct(vol14), pct(vol14 / vol90), pct(r.abs().rolling(7).max()), 100 - pct(c.pct_change(30)),
+    vol14, vol90 = r.rolling(k(14)).std(), r.rolling(k(90)).std()
+    crash = ema(pd.concat([pct(vol14), pct(vol14 / vol90), pct(r.abs().rolling(k(7)).max()), 100 - pct(c.pct_change(k(30))),
                            pct(ema(fu, 7)), 100 - pct(ema(fg, 7))], axis=1).mean(1, skipna=True), 5)
     # 5) ATR Flux: ATR kurz/lang (Kompression/Expansion) mal Richtung
     tr = pd.concat([h - lo, (h - c.shift()).abs(), (lo - c.shift()).abs()], axis=1).max(1)
-    flux_raw = ((c - ema(c, 20)) / tr.ewm(span=14).mean()) * (tr.ewm(span=7).mean() / tr.ewm(span=50).mean())
+    flux_raw = ((c - ema(c, 20)) / tr.ewm(span=k(14)).mean()) * (tr.ewm(span=k(7)).mean() / tr.ewm(span=k(50)).mean())
     atrf = ema(pct(flux_raw), 3)
     out = pd.DataFrame({"close": c, "sent": sent, "mom": mom, "crash": crash, "atrf": atrf})
     # 4) HMM auf den drei ersten Grafen + 7-Tage-Rendite; jaehrlich neu geschaetzt nur mit Vergangenheit
-    feat = pd.concat([sent, mom, 100 - crash, r.rolling(7).sum() * 100], axis=1).dropna()
-    Z = ((feat - feat.expanding(180).mean()) / feat.expanding(180).std()).dropna()
+    feat = pd.concat([sent, mom, 100 - crash, r.rolling(k(7)).sum() * 100], axis=1).dropna()
+    Z = ((feat - feat.expanding(k(180)).mean()) / feat.expanding(k(180)).std()).dropna()
     hmm = pd.Series(np.nan, index=idx)
     years = sorted(set(Z.index.year))
     for y in years[1:]:
         y0 = pd.Timestamp(f"{y}-01-01")
         n_tr = Z.index.searchsorted(y0)
-        if n_tr < 365:
+        if n_tr < k(365):
             continue
         mu, var, A, pi = gauss_hmm_fit(Z.values[:n_tr])
         bull = int(np.argmax(mu[:, 3]))                       # Zustand mit hoeherer Rendite im Training
         seg = np.where((Z.index >= y0) & (Z.index < pd.Timestamp(f"{y + 1}-01-01")))[0]
-        st = max(0, n_tr - 60)                                 # Filter laeuft 60 Tage vor dem Jahr ein
+        st = max(0, n_tr - k(60))                                 # Filter laeuft 60 Tage vor dem Jahr ein
         al = hmm_forward(Z.values[st:seg[-1] + 1], mu, var, A, pi)
         hmm.iloc[idx.get_indexer(Z.index[seg])] = al[seg - st, bull] * 100
     out["hmm"] = hmm
@@ -267,9 +314,9 @@ def berechne(px: pd.DataFrame, fg: pd.Series, fu: pd.Series, gt: pd.Series) -> p
     for y in years[1:]:
         y0 = pd.Timestamp(f"{y}-01-01")
         trn = rr[rr.index < y0]
-        if len(trn) < 500:
+        if len(trn) < k(500):
             continue
-        mod = sm.tsa.MarkovAutoregression(trn.values[-1500:], k_regimes=2, order=1, switching_variance=True)
+        mod = sm.tsa.MarkovAutoregression(trn.values[-k(1500):], k_regimes=2, order=1, switching_variance=True)
         try:
             p = mod.fit(disp=False, maxiter=200).params
         except Exception:
@@ -288,16 +335,16 @@ def berechne(px: pd.DataFrame, fg: pd.Series, fu: pd.Series, gt: pd.Series) -> p
     return out
 
 
-def _kz(x: pd.Series) -> dict | None:
+def _kz(x: pd.Series, tage: int = 365) -> dict | None:
     if len(x) < 250:
         return None
     eq = (1 + x).cumprod()
-    return {"cagr": round(float(eq.iloc[-1] ** (365 / len(x)) - 1) * 100, 1),
-            "sharpe": round(float(x.mean() / x.std() * np.sqrt(365)), 2),
+    return {"cagr": round(float(eq.iloc[-1] ** (tage / len(x)) - 1) * 100, 1),
+            "sharpe": round(float(x.mean() / x.std() * np.sqrt(tage)), 2),
             "dd": round(float((eq / eq.cummax() - 1).min()) * 100, 1)}
 
 
-def backtest(o: pd.DataFrame, shifts: int = 1000) -> dict:
+def backtest(o: pd.DataFrame, shifts: int = 1000, tage: int = 365) -> dict:
     """Nur long, wenn bullisch; Signal am Schluss t, Position ab t+1, Kosten je Wechsel. Zufallstest per zirkulaerer
     Verschiebung des Konsens-Signals (erhaelt Laenge und Dauer der Phasen). Zeitraeume unter 250 Tagen: None."""
     r = o["close"].pct_change()
@@ -309,7 +356,7 @@ def backtest(o: pd.DataFrame, shifts: int = 1000) -> dict:
         row = {"k": k}
         for nm, a, z in perioden:
             x = s[a:z].dropna()
-            row[nm], row[nm + "_bh"] = _kz(x), _kz(r[x.index])
+            row[nm], row[nm + "_bh"] = _kz(x, tage), _kz(r[x.index], tage)
         rows.append(row)
     p = o["regime"].eq("gruen").astype(float).where(o["regime"].notna()).shift(1)
     rng = np.random.default_rng(1)
@@ -334,6 +381,21 @@ def lade_cftc(code: str) -> pd.DataFrame:
          "&$order=report_date_as_yyyy_mm_dd&$limit=50000")
     df = pd.read_csv(io.BytesIO(ds._download("https://publicreporting.cftc.gov/resource/gpe5-46if.csv?" + q)))
     df.columns = ["date", "oi", "lev_l", "lev_s", "am_l", "am_s"]
+    df["date"] = pd.to_datetime(df["date"]).dt.normalize()
+    df = df.set_index("date").sort_index().apply(pd.to_numeric, errors="coerce").dropna()
+    if len(df) < 20:
+        raise ValueError(f"CFTC {code}: nur {len(df)} Wochen")
+    return df[~df.index.duplicated(keep="last")]
+
+
+def lade_cftc_dis(code: str) -> pd.DataFrame:
+    """CFTC Disaggregated (Futures only) fuer Rohstoffe: Managed Money und Produzenten/Haendler + Swap-Haendler."""
+    cols = ["open_interest_all", "m_money_positions_long_all", "m_money_positions_short_all", "prod_merc_positions_long",
+            "prod_merc_positions_short", "swap_positions_long_all", "swap__positions_short_all"]
+    q = ("$select=report_date_as_yyyy_mm_dd," + ",".join(cols) + f"&$where=cftc_contract_market_code=%27{code}%27"
+         "&$order=report_date_as_yyyy_mm_dd&$limit=50000")
+    df = pd.read_csv(io.BytesIO(ds._download("https://publicreporting.cftc.gov/resource/72hh-3qpy.csv?" + q)))
+    df.columns = ["date", "oi", "mm_l", "mm_s", "pm_l", "pm_s", "sw_l", "sw_s"]
     df["date"] = pd.to_datetime(df["date"]).dt.normalize()
     df = df.set_index("date").sort_index().apply(pd.to_numeric, errors="coerce").dropna()
     if len(df) < 20:
@@ -383,7 +445,16 @@ def zusatz(a: dict, raw: dict) -> list[dict]:
         out.append(_reihe("gt_m", f"Google-Suche „{a['trend']}“ seit 2004 (monatlich)", "Index 0–100",
                           "Lange Historie je Monat, 100 = Höchstwert seit 2004 (eigene Skala, nicht mit der Wochenreihe vergleichbar).",
                           "Google Trends über SerpApi", m[m["partial"] == 0]["gt"].astype(float), 0, ab="2000-01-01"))
-    if "cftc" in raw:
+    if "cftc" in raw and "mm_l" in raw["cftc"]:
+        c = raw["cftc"]
+        out.append(_reihe("cftc_mm", f"CFTC Spekulanten netto ({a['name']}-Futures)", "% des offenen Interesses",
+                          "Managed Money (Hedgefonds, CTAs) long minus short. Hoch = Spekulanten stark long, oft nahe Hochs; tief = stark short.",
+                          "CFTC Commitments of Traders, Disaggregated, wöchentlich (Stichtag Dienstag)", 100 * (c["mm_l"] - c["mm_s"]) / c["oi"], 1))
+        out.append(_reihe("cftc_pm", f"CFTC Produzenten und Händler netto ({a['name']}-Futures)", "% des offenen Interesses",
+                          "Produzenten, Verarbeiter und Swap-Händler long minus short: meist netto short (Absicherung); weniger short = Absicherer erwarten eher steigende Preise.",
+                          "CFTC Commitments of Traders, Disaggregated, wöchentlich (Stichtag Dienstag)",
+                          100 * (c["pm_l"] + c["sw_l"] - c["pm_s"] - c["sw_s"]) / c["oi"], 1))
+    elif "cftc" in raw:
         c = raw["cftc"]
         out.append(_reihe("cftc_lev", f"CFTC Hedgefonds netto (CME-{a['name']}-Futures)", "% des offenen Interesses",
                           "Leveraged Funds long minus short. Hedgefonds sind hier oft netto short (Basis-Handel gegen Spot/ETF).",
@@ -407,24 +478,47 @@ def _ser(s: pd.Series, nd: int = 1) -> list:
 
 
 def rechne_asset(a: dict, refresh: bool, fg: pd.Series, fng_status: tuple) -> dict:
-    raw, stale, stand = daten(a, refresh, fng_status)
+    kr = a["gruppe"] == "krypto"
+    raw, stale, stand = daten(a, refresh, fng_status if kr else ([], None))
+    if not kr:
+        stand.pop("fng", None)
+        fg = pd.Series(dtype=float)                           # Crypto Fear & Greed gilt nur fuer Kryptos
     px = raw["kurs"]
     heute = pd.Timestamp.now("UTC").tz_localize(None).normalize()
     px = px[px.index < heute]                                 # laufende UTC-Tageskerze verwerfen
+    hinweis = []
+    if not kr:
+        neg = px.index[px["Close"] <= 0]
+        if len(neg):                                          # z. B. WTI am 20.04.2020: Rendite und Log-Skala nicht definiert
+            hinweis.append("Tage mit Schlusskurs ≤ 0 ausgelassen: " + ", ".join(d.strftime("%d.%m.%Y") for d in neg))
+            px = px[px["Close"] > 0]
+        px = px.copy()
+        px["Volume"] = px["Volume"].where(px["Volume"] > 0)
+        if px["Volume"].iloc[-500:].notna().mean() < 0.8:     # Umsatz bei Yahoo meist leer -> Volumen nicht nutzen
+            px["Volume"] = np.nan
+        flach = float((px["Close"].diff() == 0).mean())
+        if flach > 0.1:
+            hinweis.append(f"Dünn gehandelt: an {flach * 100:.0f} % der Tage unveränderter Schlusskurs; Volatilität eher unterschätzt")
     fu = raw["funding"]["f8"] if "funding" in raw else pd.Series(dtype=float)
     leer = pd.DataFrame({"gt": [], "partial": []}, index=pd.DatetimeIndex([]))
-    gt = trends_pct(px.index, raw.get("gt_monat", leer), raw.get("gt_woche", leer))
-    o = berechne(px, fg, fu, gt)
+    gt = trends_pct(px.index, raw.get("gt_monat", leer), raw.get("gt_woche", leer), a["tage"])
+    o = berechne(px, fg, fu, gt, a["tage"])
     o = o[o.index >= START]
     first = o["regime"].first_valid_index()
     o = o[o.index >= (first - pd.Timedelta(days=365) if first is not None else o.index[0])]
-    bt = backtest(o)
-    fehlt = [q for q, ok in (("Funding", "funding" in raw), ("Google Trends", "gt_woche" in raw),
-                             ("On-Chain", "onchain" in raw), ("CFTC", "cftc" in raw)) if not ok]
-    d = {"id": a["id"], "name": a["name"], "trend": a["trend"], "stand": str(o.index[-1].date()), "erzeugt": time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime()),
+    bt = backtest(o, tage=a["tage"])
+    if kr:
+        fehlt = [q for q, ok in (("Funding", "funding" in raw), ("Google Trends", "gt_woche" in raw),
+                                 ("On-Chain", "onchain" in raw), ("CFTC", "cftc" in raw)) if not ok]
+    else:
+        fehlt = [q for q, ok in (("Google Trends", "gt_woche" in raw), ("CFTC", "cftc" in raw),
+                                 ("Handelsvolumen", px["Volume"].notna().any())) if not ok]
+    d = {"id": a["id"], "name": a["name"], "trend": a["trend"], "gruppe": a["gruppe"], "sub": a.get("sub"), "yahoo": a["yahoo"], "tage": a["tage"],
+         "einheit": a.get("einheit", "USD"), "hinweis": hinweis, "stand": str(o.index[-1].date()), "erzeugt": time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime()),
          "t": [x.strftime("%Y-%m-%d") for x in o.index], "close": _ser(o["close"], 6 if o["close"].iloc[-1] < 1 else 2 if o["close"].iloc[-1] < 100 else 0),
          **{k: _ser(o[k]) for k in IND}, "n": _ser(o["n_bull"], 0),
-         "heute": {"fng": int(fg.dropna().iloc[-1]), "fng_d": str(fg.dropna().index[-1].date()),
+         "heute": {"fng": int(fg.dropna().iloc[-1]) if fg.notna().any() else None,
+                   "fng_d": str(fg.dropna().index[-1].date()) if fg.notna().any() else None,
                    "funding8h_pct": round(float(fu.dropna().iloc[-1]) * 100, 4) if fu.notna().any() else None,
                    "funding_d": str(fu.dropna().index[-1].date()) if fu.notna().any() else None},
          "quellen_stand": stand, "stale": stale, "fehlt": fehlt, "bt": bt["rows"], "p": bt["p"], "zusatz": zusatz(a, raw)}
@@ -435,7 +529,7 @@ def rechne_asset(a: dict, refresh: bool, fg: pd.Series, fng_status: tuple) -> di
     return d
 
 
-def main(refresh: bool = True) -> int:
+def main(refresh: bool = True, nur: str | None = None) -> int:
     CACHE.mkdir(parents=True, exist_ok=True)
     fp = CACHE / "fng.csv"
     fst = ([], "heute")
@@ -451,7 +545,13 @@ def main(refresh: bool = True) -> int:
         fst = (fst[0], _datum(fp))
     fg = pd.read_csv(fp, index_col=0, parse_dates=True)["fng"]
     idx, fehler = [], []
-    for a in ASSETS:
+    for a in ALLE:
+        if nur and a["gruppe"] != nur:                           # Teil-Lauf: uebrige Eintraege aus dem alten Index
+            old = OUT / f"{a['id']}.json"
+            if old.exists():
+                o = json.loads(old.read_text())
+                idx.append({"id": a["id"], "name": a["name"], "gruppe": a["gruppe"], "sub": a.get("sub"), "yahoo": a["yahoo"], "stand": o["stand"], "n": o["n"][-1]})
+            continue
         t0 = time.time()
         try:
             d = rechne_asset(a, refresh, fg, fst)
@@ -460,10 +560,11 @@ def main(refresh: bool = True) -> int:
             print(f"{a['name']}: FEHLER {type(e).__name__} {str(e)[:100]}")
             if (OUT / f"{a['id']}.json").exists():   # alter Stand bleibt in der Liste
                 old = json.loads((OUT / f"{a['id']}.json").read_text())
-                idx.append({"id": a["id"], "name": a["name"], "stand": old["stand"], "n": old["n"][-1], "alt": True})
+                idx.append({"id": a["id"], "name": a["name"], "gruppe": a["gruppe"], "sub": a.get("sub"), "yahoo": a["yahoo"], "stand": old["stand"],
+                            "n": old["n"][-1], "alt": True})
             continue
         n = None if d["n"][-1] is None else int(d["n"][-1])
-        idx.append({"id": a["id"], "name": a["name"], "stand": d["stand"], "n": n})
+        idx.append({"id": a["id"], "name": a["name"], "gruppe": a["gruppe"], "sub": a.get("sub"), "yahoo": a["yahoo"], "stand": d["stand"], "n": n})
         reg = "gruen" if n is not None and n >= 4 else "rot" if n is not None and n <= 2 else "gelb"
         print(f"{a['name']:9} {d['stand']}: {d['close'][-1]:,} $ · {n} von 6 bullisch · {reg} · p {d['p']} · "
               f"fehlt {', '.join(d['fehlt']) or '–'}{' · alter Stand: ' + '; '.join(d['stale']) if d['stale'] else ''} · {time.time() - t0:.0f} s")
@@ -475,4 +576,4 @@ def main(refresh: bool = True) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main(refresh="--cache" not in sys.argv))
+    sys.exit(main(refresh="--cache" not in sys.argv, nur=next((x.split("=")[1] for x in sys.argv if x.startswith("--nur=")), None)))

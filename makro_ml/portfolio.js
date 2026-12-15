@@ -10,6 +10,9 @@
   // ---------------------------------------------------------------- Hilfen
   const sum = a => a.reduce((s, v) => s + v, 0);
   const ok = v => v != null && isFinite(v);
+  // Anlagen ohne Zahlungen (Krypto, Rohstoffe): kein Gewinn, keine Dividende, kein Boersenwert im Datensatz.
+  // lambda* gibt ihnen 0 % (Paper: lambda* ist fuer Anlagen ohne Zahlungen nicht anwendbar).
+  const noPay = f => !!(f && f.kind && f.kind !== 'aktie');
   // positive Teile auf Summe 1; null, wenn nichts Positives da ist
   function norm(v) {
     const p = v.map(x => (ok(x) && x > 0 ? x : 0)), s = sum(p);
@@ -43,17 +46,18 @@
   function weights(F, own) {
     const K = F.length;
     const ow = norm(own && own.length === K ? own : F.map(() => 1)) || F.map(() => 1 / K);
-    const gewRaw = F.map(f => (ok(f.roe) && ok(f.mcap) ? f.roe / 100 * f.mcap : null));   // Paper S. 11: ROE x Marktkap.
-    const divRaw = F.map(f => (ok(f.dy) && ok(f.mcap) ? f.dy / 100 * f.mcap : null));     // heutige Dividendensumme
+    const gewRaw = F.map(f => (noPay(f) ? 0 : ok(f.roe) && ok(f.mcap) ? f.roe / 100 * f.mcap : null));   // Paper S. 11: ROE x Marktkap.
+    const divRaw = F.map(f => (noPay(f) ? 0 : ok(f.dy) && ok(f.mcap) ? f.dy / 100 * f.mcap : null));     // heutige Dividendensumme
     return {
       own: ow, eq: F.map(() => 1 / K), mkt: norm(F.map(f => f.mcap)), gew: norm(gewRaw), div: norm(divRaw), gewRaw, divRaw,
       flags: {
-        gewNeg: F.filter((f, i) => ok(gewRaw[i]) && gewRaw[i] <= 0).map(f => f.t),   // Verlust -> Gewicht 0
+        gewNeg: F.filter((f, i) => !noPay(f) && ok(gewRaw[i]) && gewRaw[i] <= 0).map(f => f.t),   // Verlust -> Gewicht 0
         gewNA: F.filter((f, i) => !ok(gewRaw[i])).map(f => f.t),
         roeHigh: F.filter(f => ok(f.roe) && f.roe > 100).map(f => f.t),              // ROE ueber 100 %: kleines Eigenkapital
-        div0: F.filter((f, i) => ok(divRaw[i]) && divRaw[i] <= 0).map(f => f.t),
+        div0: F.filter((f, i) => !noPay(f) && ok(divRaw[i]) && divRaw[i] <= 0).map(f => f.t),
         divNA: F.filter((f, i) => !ok(divRaw[i])).map(f => f.t),
-        mktNA: F.filter(f => !ok(f.mcap) || f.mcap <= 0).map(f => f.t),
+        mktNA: F.filter(f => !noPay(f) && (!ok(f.mcap) || f.mcap <= 0)).map(f => f.t),
+        noPay: F.filter(noPay).map(f => f.t),
       },
     };
   }
@@ -226,7 +230,7 @@
     let start = null;
     for (let m = m0; m <= m1; m = addM(m, 1)) {
       if (+m.slice(5, 7) !== rebM) continue;
-      if (F.every((f, k) => PX[k].has(m) && usableIdx(f.ni, m, lag) >= 0)) { start = m; break; }
+      if (F.every((f, k) => PX[k].has(m) && (noPay(f) || usableIdx(f.ni, m, lag) >= 0))) { start = m; break; }
     }
     if (!start) throw new Error('kein gemeinsamer Startmonat mit Kurs und veröffentlichtem Jahresbericht');
     const months = [];
@@ -234,13 +238,14 @@
     if (months.length < 13) throw new Error('weniger als 12 Monate gemeinsame Kurshistorie');
     const pxAt = (k, m) => { let x = PX[k].get(m), mm = m; while (x == null && mm > start) { mm = addM(mm, -1); x = PX[k].get(mm); } return x; };
     // welche Firma den Start begrenzt: spaetester Monat mit Kurs und erstem nutzbaren Jahresbericht
-    const ready = F.map((f, k) => { const d0 = f.ni && f.ni.d ? f.ni.d.find((d, i) => d && ok(f.ni.v[i])) : null, r = d0 ? addM(d0.slice(0, 7), lag) : '9999-12'; return r > first[k] ? r : first[k]; });
+    const ready = F.map((f, k) => { if (noPay(f)) return first[k]; const d0 = f.ni && f.ni.d ? f.ni.d.find((d, i) => d && ok(f.ni.v[i])) : null, r = d0 ? addM(d0.slice(0, 7), lag) : '9999-12'; return r > first[k] ? r : first[k]; });
     const rMax = ready.reduce((a, b) => (a > b ? a : b));
     const flags = { mktApprox: [], gewZero: new Set(), lim: F.filter((f, k) => ready[k] === rMax).map(f => f.t) };
     const target = (id, m) => {
       if (id === 'own') return norm(o.own && o.own.length === K ? o.own : F.map(() => 1));
       if (id === 'eq') return F.map(() => 1 / K);
       const cap = F.map((f, k) => {
+        if (noPay(f)) return null;
         const sh = usable(f.shares, m, lag);
         if (ok(sh) && sh > 0) return sh * pxAt(k, m);
         if (!flags.mktApprox.includes(f.t)) flags.mktApprox.push(f.t);
@@ -248,10 +253,10 @@
       });
       if (id === 'mkt') return norm(cap);
       if (id === 'gew') {
-        const g = F.map((f, k) => { const r = usable(f.roe, m, lag); if (!(ok(r) && r > 0)) flags.gewZero.add(f.t); return ok(r) && ok(cap[k]) ? r / 100 * cap[k] : null; });
+        const g = F.map((f, k) => { if (noPay(f)) return 0; const r = usable(f.roe, m, lag); if (!(ok(r) && r > 0)) flags.gewZero.add(f.t); return ok(r) && ok(cap[k]) ? r / 100 * cap[k] : null; });
         return norm(g);
       }
-      if (id === 'div') return norm(F.map(f => divVolume(f, m, lag, 3)));
+      if (id === 'div') return norm(F.map(f => (noPay(f) ? 0 : divVolume(f, m, lag, 3))));
       throw new Error('Strategie unbekannt: ' + id);
     };
     const out = {};
@@ -349,7 +354,7 @@
     return out;
   }
 
-  const API = { sum, norm, country, addM, monthMap, weights, hhi, effN, activeShare, groupShares, corr, solve, ehsh, rng, expRel,
+  const API = { sum, norm, noPay, country, addM, monthMap, weights, hhi, effN, activeShare, groupShares, corr, solve, ehsh, rng, expRel,
     simulate, usable, divVolume, backtest, checks, stats, riskReturn, normPdf, normCdf, histogram };
   if (typeof module !== 'undefined' && module.exports) module.exports = API;
   else root.Portfolio = API;

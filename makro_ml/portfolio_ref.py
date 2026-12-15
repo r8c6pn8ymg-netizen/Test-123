@@ -21,11 +21,16 @@ def norm(v):
     return p / s if s > 0 else None
 
 
+def _no_pay(f) -> bool:
+    """Krypto und Rohstoffe: keine Zahlungen, kein Boersenwert -> lambda* 0, kein Marktgewicht."""
+    return bool(f.get("kind")) and f["kind"] != "aktie"
+
+
 def weights(firms: list[dict], own=None) -> dict:
     k = len(firms)
     ow = norm(own if own is not None and len(own) == k else [1.0] * k)
-    gew = [f["roe"] / 100 * f["mcap"] if _num(f.get("roe")) and _num(f.get("mcap")) else None for f in firms]
-    div = [f["dy"] / 100 * f["mcap"] if _num(f.get("dy")) and _num(f.get("mcap")) else None for f in firms]
+    gew = [0.0 if _no_pay(f) else f["roe"] / 100 * f["mcap"] if _num(f.get("roe")) and _num(f.get("mcap")) else None for f in firms]
+    div = [0.0 if _no_pay(f) else f["dy"] / 100 * f["mcap"] if _num(f.get("dy")) and _num(f.get("mcap")) else None for f in firms]
     return {"own": ow, "eq": np.full(k, 1 / k), "mkt": norm([f.get("mcap") for f in firms]), "gew": norm(gew), "div": norm(div)}
 
 
@@ -138,7 +143,7 @@ def backtest(firms, own=None, reserve=0.0, cost_bp=0.0, reb_month=5, lag=4, ids=
     for mi in range(m0, m1 + 1):
         if mi % 12 + 1 != reb_month:
             continue
-        if all(mi in PX[k] and _has_usable(f.get("ni"), mi, lag) for k, f in enumerate(firms)):
+        if all(mi in PX[k] and (_no_pay(f) or _has_usable(f.get("ni"), mi, lag)) for k, f in enumerate(firms)):
             start = mi
             break
     if start is None:
@@ -158,7 +163,9 @@ def backtest(firms, own=None, reserve=0.0, cost_bp=0.0, reb_month=5, lag=4, ids=
         cap = []
         for k, f in enumerate(firms):
             sh = _usable(f.get("shares"), mi, lag)
-            if _num(sh) and sh > 0:
+            if _no_pay(f):
+                cap.append(None)
+            elif _num(sh) and sh > 0:
                 cap.append(sh * px(k, mi))
             elif _num(f.get("mcap")) and _num(f.get("pxNow")) and f["pxNow"] > 0:
                 cap.append(f["mcap"] * px(k, mi) / f["pxNow"])
@@ -170,10 +177,10 @@ def backtest(firms, own=None, reserve=0.0, cost_bp=0.0, reb_month=5, lag=4, ids=
             out = []
             for k, f in enumerate(firms):
                 r = _usable(f.get("roe"), mi, lag)
-                out.append(r / 100 * cap[k] if _num(r) and _num(cap[k]) else None)
+                out.append(0.0 if _no_pay(f) else r / 100 * cap[k] if _num(r) and _num(cap[k]) else None)
             return norm(out)
         if sid == "div":
-            return norm([_div_volume(f, mi, lag) for f in firms])
+            return norm([0.0 if _no_pay(f) else _div_volume(f, mi, lag) for f in firms])
         raise ValueError(sid)
 
     res = {}
