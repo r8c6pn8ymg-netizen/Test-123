@@ -292,6 +292,19 @@ Zink (Yahoo `ZNC=F` an 73 % der Tage unverändert, kaum Umsatz, kein CFTC) und H
 Händler + Swap-Händler netto, je in % des offenen Interesses; Aluminium und Zink ohne CFTC). `--nur=krypto|rohstoffe` rechnet
 nur eine Gruppe. SerpApi: rund 100 Abrufe im Monat zusätzlich (Free Plan 250).
 
+## Kurzinfos (`firmenprofil.py` → `output/profile.json`)
+
+Unter dem Namen jeder Firma der Unternehmensbewertung steht eine Kurzinfo: Sektor, Branche (deutsch), Gründungsjahr,
+Sitz, Mitarbeiter und die Firmenbeschreibung aus dem Firmenprofil bei Yahoo Finance (Originaltext Englisch). Das
+Gründungsjahr wird nur übernommen, wenn die Beschreibung es ausdrücklich nennt („was founded in …“); „was
+incorporated in …“ wird getrennt als „Eingetragen“ gezeigt, weil das oft das Jahr der heutigen Rechtsform ist (z. B.
+Holding) und nicht der Beginn des Geschäfts. Fehlt eine Angabe, bleibt sie leer. Zwischenspeicher je Firma 30 Tage
+(`cache/yahoo_profil.json`). Für Kryptos, Rohstoffe und Anleihen stehen kurze, von Hand geschriebene Erklärungen in
+`info_texte.json` (was es ist, wie es funktioniert, wer ausgibt); `tests/test_firmenprofil.py` prüft, dass jede Krypto,
+jeder Rohstoff und jede Anleihe einen Text hat.
+
+Aufruf: `python3 -W ignore firmenprofil.py` (ca. 4 Min. beim ersten Mal, danach nur Firmen mit altem Stand).
+
 ## Anleihen (`anleihen.py` → `output/anleihen/index.json` und `output/anleihen/<id>.json`)
 
 Im Reiter **Unternehmensbewertung** oben der Umschalter **Art: Unternehmen | Anleihen** (gespeichert im Browser unter

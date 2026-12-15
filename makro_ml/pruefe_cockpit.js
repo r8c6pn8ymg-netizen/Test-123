@@ -8,7 +8,8 @@ const ROOT = __dirname + path.sep;
 (async () => {
   const b = await chromium.launch();
   let bad = 0;
-  const ANDERE_DA = fs.existsSync(ROOT + 'output/data_andere.json');   // Reiter "Andere Modelle" (Familie 2)
+  const ANDERE_DA = fs.existsSync(ROOT + 'output/data_andere.json');
+  const PROF = fs.existsSync(ROOT + 'output/profile.json') ? JSON.parse(fs.readFileSync(ROOT + 'output/profile.json', 'utf8')) : null;   // Kurzinfos   // Reiter "Andere Modelle" (Familie 2)
   for (const tab0 of ['alfred', 'fred', 'alfred-top50', 'fred-top50', 'alfred-alle', 'fred-alle',
     ...(ANDERE_DA ? ['alfred-andere', 'fred-andere'] : []), 'faktoren', 'termine', 'statistik', 'makrodaten', 'rohstoffe', 'firmen', 'portfolio', 'sentiment', ...(fs.existsSync(ROOT + 'output/krypto/bitcoin.json') ? ['krypto'] : []), ...(fs.existsSync(ROOT + 'output/anleihen/index.json') ? ['anleihen'] : [])]) {
     // FX: ohne Zusatz = offizielle Auswahl (Standard beim Laden), -top50 = Top 50 je Waehrung (fruehere Regel), -alle = alle Kandidaten
@@ -143,6 +144,14 @@ const ROOT = __dirname + path.sep;
         if (all < 15 || n < all) errs.push(`Unternehmen: nur ${n} von ${all} Grafiken mit Linien`);   // einzel = taegliche Aufzeichnung mit erst einem Wert
         const px = await p.evaluate(() => !!document.querySelector('#fi_px svg path[d^="M"]'));
         if (!px) errs.push('Unternehmen: Kurschart fehlt');
+        if (PROF) {   // Kurzinfo der gewaehlten Firma: Sektor, Branche, Beschreibung, Lage direkt unter dem Namen
+          await p.waitForTimeout(500);
+          const fi = await p.evaluate(() => { const b = document.querySelector('#fiInfo .info-box'), t = (document.querySelector('#fiSearch') || {}).value;
+            return { t, txt: b ? b.textContent : '', pills: b ? b.querySelectorAll('.pill').length : 0, oben: b ? b.getBoundingClientRect().top - document.querySelector('#fiHead').getBoundingClientRect().top : 1e9 }; });
+          const pr = PROF.firmen[fi.t];
+          if (pr && (fi.pills < 3 || !fi.txt.includes(pr.branche) || !fi.txt.includes((pr.text || '').slice(0, 40)) || fi.oben > 200))
+            errs.push(`Unternehmen ${fi.t}: Kurzinfo fehlt oder unvollständig (${fi.pills} Felder)`);
+        }
         // Fairer Wert: Uebersicht aller Firmen (Zeilen = Firmen im Index) und Band-Chart der gewaehlten Firma
         const fvc = await p.evaluate(() => [document.querySelectorAll('#fiFairAll tr.fi-row').length, document.querySelectorAll('#fiFairAll .fv-chip').length,
           !!document.querySelector('#fi_fv svg path[d^="M"]'), document.querySelectorAll('#fiFair .fv-card').length]);
@@ -253,6 +262,12 @@ const ROOT = __dirname + path.sep;
         const kc = await p.evaluate(() => ({ kons: document.querySelectorAll('#krC_kons svg path').length, ring: document.querySelectorAll('#krDonut circle').length,
           six: [...document.querySelectorAll('.kr-g2 .kr-fig svg')].length, bt: document.querySelectorAll('.kr-bt tbody tr').length,
           h: (document.querySelector('.kr-h') || {}).textContent || '' }));
+        if (PROF) {   // Kurzinfo je Krypto/Rohstoff
+          const soll = (PROF[A.gruppe === 'rohstoffe' ? 'rohstoffe' : 'krypto'] || {})[A.id];
+          if (!soll) errs.push(`Krypto/Rohstoffe ${A.id}: kein Erklärungstext in info_texte.json`);
+          else { await p.waitForTimeout(200); const ki = await p.evaluate(() => (document.querySelector('#krInfo') || {}).textContent || '');
+            if (!ki.includes(soll.text.slice(0, 40))) errs.push(`Krypto/Rohstoffe ${A.id}: Kurzinfo wird nicht angezeigt`); }
+        }
         const nb = K.n[K.n.length - 1];
         if (!kc.kons) errs.push(`Krypto ${A.id}: Konsens-Chart fehlt`);
         const nz = await p.evaluate(() => document.querySelectorAll('.kr-g3 .kr-fig svg path').length);
@@ -374,6 +389,11 @@ const ROOT = __dirname + path.sep;
           if (name === 'Desktop') for (const it of AI.filter(i => i.gruppe === g)) {
             await p.selectOption('#anSel', it.id); await p.waitForTimeout(250); const q = await zust();
             if (q.sel !== it.id || q.tiles < 4 || !q.hist) errs.push(`Anleihen ${it.id}: Auswahl/Kacheln/Verlauf fehlen (${q.tiles} Kacheln)`);
+            if (PROF) {   // Kurzinfo je Anleihe (Staaten je Land, sonst je id)
+              const soll = (PROF.anleihen || {})[it.id] || (g === 'staat' ? (PROF.anleihen_land || {})[it.land] : null);
+              const ai2 = await p.evaluate(() => (document.querySelector('#anInfo') || {}).textContent || '');
+              if (!soll || !ai2.includes(soll.text.slice(0, 40))) errs.push(`Anleihen ${it.id}: Kurzinfo fehlt`);
+            }
           }
           if (g === 'etf') {
             await p.selectOption('#anSel', 'etf_hyg'); await p.waitForTimeout(400);
@@ -413,7 +433,11 @@ const ROOT = __dirname + path.sep;
           await p.click('#fiArt button[data-v="anleihen"]'); await p.waitForTimeout(2500);
         }
         await p.click('#anGrp button[data-v="staat"]'); await p.waitForTimeout(400);
+        const lageAn = await ev(() => { const b = document.querySelector('#fiArtBar').getBoundingClientRect(), v = document.querySelector('#anView').getBoundingClientRect(); return [b.height > 0, b.bottom <= v.top + 1, b.top + scrollY]; });
+        if (!lageAn[0] || !lageAn[1] || lageAn[2] > 400) errs.push(`Anleihen: Umschalter nicht sichtbar über den Anleihen (oben ${Math.round(lageAn[2])} px)`);
         await p.click('#fiArt button[data-v="firmen"]'); await p.waitForTimeout(2500);
+        const lageFi = await ev(() => { const b = document.querySelector('#fiArtBar').getBoundingClientRect(), v = document.querySelector('#fiView').getBoundingClientRect(); return [b.height > 0, b.bottom <= v.top + 1, b.top + scrollY]; });
+        if (!lageFi[0] || !lageFi[1] || lageFi[2] > 400) errs.push(`Anleihen: Umschalter nicht sichtbar über den Firmen (oben ${Math.round(lageFi[2])} px)`);
         z = await zust();
         if (z.an || !z.fi) errs.push('Anleihen: Zurückschalten auf Unternehmen wirkt nicht');
       }

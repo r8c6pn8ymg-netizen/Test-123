@@ -1,0 +1,434 @@
+{
+  "_hinweis": "Kurze Erklaerungstexte, von Hand geschrieben (allgemein bekannte Fakten, keine Marktdaten). Krypto und Rohstoffe je id aus krypto.py, Anleihen: Staaten je Feld 'land', sonst je id aus anleihen.py.",
+  "krypto": {
+    "btc": {
+      "seit": "2009",
+      "art": "Kryptowährung (Zahlungsmittel, Wertspeicher)",
+      "text": "Erste Kryptowährung, 2008 von einer Person oder Gruppe unter dem Namen Satoshi Nakamoto beschrieben, Start im Januar 2009. Zahlungen werden ohne Bank in einer öffentlichen Kette von Blöcken (Blockchain) gebucht. Neue Blöcke erzeugen „Miner“ mit Rechenleistung (Proof of Work) und erhalten dafür neue Bitcoin. Die Menge ist auf 21 Millionen begrenzt; etwa alle vier Jahre halbiert sich die Ausgabe („Halving“). Wird vor allem als knapper Wertspeicher („digitales Gold“) gesehen."
+    },
+    "eth": {
+      "seit": "2015",
+      "art": "Plattform für Smart Contracts",
+      "text": "Blockchain mit eingebauter Programmiersprache, gestartet 2015 (Mitgründer u. a. Vitalik Buterin). Auf ihr laufen Programme („Smart Contracts“): Stablecoins, dezentrale Börsen und Kredite (DeFi), NFTs. Ether bezahlt die Rechengebühren („Gas“). Seit September 2022 sichern Validatoren mit hinterlegten Ether das Netz (Proof of Stake) statt Mining. Keine feste Obergrenze; ein Teil der Gebühren wird vernichtet."
+    },
+    "sol": {
+      "seit": "2020",
+      "art": "Plattform für Smart Contracts",
+      "text": "Schnelle Blockchain für Anwendungen, Hauptnetz seit 2020 (Solana Labs, Anatoly Yakovenko). Kombiniert Proof of Stake mit einer eingebauten Zeitreihe („Proof of History“) und schafft so viele Tausend Buchungen je Sekunde zu sehr niedrigen Gebühren. Genutzt für Handel, Stablecoins, Spiele und Memecoins. Hatte in der Anfangszeit mehrere Netzausfälle."
+    },
+    "xrp": {
+      "seit": "2012",
+      "art": "Zahlungsnetz für Banken und Überweisungen",
+      "text": "Währung des XRP Ledgers, 2012 gestartet; eng verbunden mit der US-Firma Ripple. Ziel sind schnelle, billige grenzüberschreitende Zahlungen zwischen Banken und Zahlungsdienstleistern. Kein Mining: ein Konsensverfahren mit ausgewählten Prüfknoten bestätigt Buchungen in Sekunden. Alle 100 Milliarden XRP wurden zu Beginn erzeugt; Ripple hält einen großen Teil."
+    },
+    "bnb": {
+      "seit": "2017",
+      "art": "Börsen-Token und Plattform",
+      "text": "Token der Kryptobörse Binance, 2017 ausgegeben. Senkt die Handelsgebühren auf Binance und bezahlt die Gebühren der BNB Smart Chain, einer Ethereum-ähnlichen Blockchain mit wenigen Validatoren. Binance vernichtet regelmäßig Token („Burn“). Hängt stark vom Geschäft und der Regulierung von Binance ab."
+    },
+    "doge": {
+      "seit": "2013",
+      "art": "Memecoin, Zahlungsmittel",
+      "text": "2013 als Scherz auf Bitcoin gestartet (Logo: Shiba-Inu-Hund). Technisch eine Abwandlung von Litecoin mit Proof of Work. Keine Obergrenze: jedes Jahr kommen rund 5 Milliarden neue Dogecoin dazu. Der Kurs hängt vor allem an Stimmung, Community und Äußerungen bekannter Personen."
+    },
+    "ada": {
+      "seit": "2017",
+      "art": "Plattform für Smart Contracts",
+      "text": "Blockchain von Charles Hoskinson (Mitgründer von Ethereum), gestartet 2017. Entwicklung nach wissenschaftlich begutachteten Fachartikeln. Proof of Stake („Ouroboros“), Smart Contracts seit 2021. Obergrenze 45 Milliarden ADA."
+    },
+    "link": {
+      "seit": "2017",
+      "art": "Daten-Dienst für Blockchains (Orakel)",
+      "text": "Netz von „Orakeln“, 2017 gestartet: liefert Daten von außerhalb (z. B. Kurse, Zinsen, Wetter) in Smart Contracts und verbindet verschiedene Blockchains. Fast alle großen DeFi-Anwendungen nutzen die Kursdaten von Chainlink. Der LINK-Token bezahlt die Knotenbetreiber und dient als Sicherheit."
+    },
+    "ltc": {
+      "seit": "2011",
+      "art": "Kryptowährung (Zahlungsmittel)",
+      "text": "2011 von Charlie Lee als „leichtere“ Variante von Bitcoin gestartet. Gleiches Prinzip (Proof of Work, Halving), aber Blöcke alle 2,5 statt 10 Minuten und ein anderes Rechenverfahren (Scrypt). Obergrenze 84 Millionen LTC."
+    },
+    "avax": {
+      "seit": "2020",
+      "art": "Plattform für Smart Contracts",
+      "text": "Blockchain von Ava Labs (Emin Gün Sirer), gestartet 2020. Schnelle Bestätigung in rund einer Sekunde durch ein eigenes Konsensverfahren mit Proof of Stake. Firmen und Projekte können eigene, angeschlossene Ketten („Subnets“/L1s) aufsetzen. Obergrenze 720 Millionen AVAX, ein Teil der Gebühren wird vernichtet."
+    }
+  },
+  "rohstoffe": {
+    "gold": {
+      "art": "Edelmetall",
+      "text": "Ältester Wertspeicher. Rund die Hälfte der Nachfrage ist Schmuck, ein Viertel Barren, Münzen und ETFs, dazu Käufe der Notenbanken; Industrie nur wenig. Steigt oft bei fallenden Realzinsen, schwachem Dollar und in Krisen. Größte Förderländer: China, Russland, Australien. Kurs: Future in US-Dollar je Feinunze (31,1 g), COMEX."
+    },
+    "silber": {
+      "art": "Edelmetall und Industriemetall",
+      "text": "Etwa die Hälfte der Nachfrage kommt aus der Industrie (Solarzellen, Elektronik), der Rest aus Schmuck, Besteck und Anlage. Schwankt deshalb stärker als Gold. Wird meist als Nebenprodukt von Blei-, Zink- und Kupferminen gefördert; größter Förderer Mexiko. Future in US-Dollar je Unze, COMEX."
+    },
+    "platin": {
+      "art": "Edelmetall",
+      "text": "Seltenes Metall, vor allem für Katalysatoren von Dieselautos, für Schmuck, Chemie und Brennstoffzellen. Über 70 % der Förderung stammen aus Südafrika, dazu Russland. Future in US-Dollar je Unze, NYMEX."
+    },
+    "palladium": {
+      "art": "Edelmetall",
+      "text": "Wird zu rund 80 % in Katalysatoren von Benzinautos verbraucht. Hauptförderer Russland (Nornickel) und Südafrika. Elektroautos brauchen keinen Katalysator – das drückt langfristig die Nachfrage. Future in US-Dollar je Unze, NYMEX."
+    },
+    "kupfer": {
+      "art": "Industriemetall",
+      "text": "Leitet Strom und Wärme sehr gut: Kabel, Stromnetze, Bau, Elektroautos, Windräder. Gilt als Konjunkturbarometer („Dr. Copper“). China verbraucht rund die Hälfte; größte Förderländer Chile, Peru, Kongo. Future in US-Dollar je Pfund, COMEX."
+    },
+    "aluminium": {
+      "art": "Industriemetall",
+      "text": "Leichtes Metall aus Bauxit, für Verpackungen, Autos, Flugzeuge und Bau. Die Herstellung braucht sehr viel Strom; die Strompreise bestimmen deshalb die Kosten. China stellt über die Hälfte her. Kurs: Future in US-Dollar je Tonne, COMEX."
+    },
+    "stahl": {
+      "art": "Industriemetall",
+      "text": "Warmgewalzte Stahlbleche (Hot-Rolled Coil, HRC) aus dem Mittleren Westen der USA – Grundmaterial für Autos, Maschinen und Bau. Der US-Preis wird stark von Zöllen auf Importe beeinflusst. Future in US-Dollar je Short Ton, COMEX."
+    },
+    "zink": {
+      "art": "Industriemetall",
+      "text": "Wird vor allem zum Verzinken von Stahl gegen Rost verwendet (Bau, Autos), außerdem für Messing und Batterien. Größte Förderer China, Peru, Australien. Der Weltpreis entsteht an der Londoner Metallbörse (LME); der hier gezeigte US-Future (COMEX, USD je Tonne) wird kaum gehandelt – deshalb fehlen US-Positionsdaten (CFTC) und Volumen."
+    },
+    "wti": {
+      "art": "Energie",
+      "text": "US-Rohöl der Sorte West Texas Intermediate, geliefert in Cushing (Oklahoma). Leicht und schwefelarm. Wichtigster Ölpreis Amerikas. Preis hängt an Konjunktur, Förderpolitik der OPEC+ und US-Schieferöl. Future in US-Dollar je Barrel (159 Liter), NYMEX."
+    },
+    "brent": {
+      "art": "Energie",
+      "text": "Rohöl aus der Nordsee, Weltleitpreis: rund zwei Drittel des international gehandelten Öls werden in Bezug darauf bewertet. Reagiert stark auf Konflikte im Nahen Osten und Förderbeschlüsse der OPEC+. Future in US-Dollar je Barrel, ICE."
+    },
+    "erdgas": {
+      "art": "Energie",
+      "text": "US-Erdgas, Lieferort Henry Hub (Louisiana). Heizen, Stromerzeugung, Industrie und Export als Flüssiggas (LNG). Sehr schwankungsreich: Wetter (kalter Winter, heißer Sommer) und Lagerbestände bewegen den Preis stark. Future in US-Dollar je MMBtu, NYMEX."
+    },
+    "heizoel": {
+      "art": "Energie",
+      "text": "Heizöl bzw. Diesel (ULSD) im New Yorker Hafen. Aus Rohöl raffiniert; für Lkw, Schiffe, Landwirtschaft und Heizung. Der Abstand zum Rohölpreis zeigt die Marge der Raffinerien. Future in US-Dollar je Gallone, NYMEX."
+    },
+    "benzin": {
+      "art": "Energie",
+      "text": "Benzin (RBOB) im New Yorker Hafen, aus Rohöl raffiniert. Typisch saisonal: im Frühjahr und Sommer („Driving Season“) höhere Nachfrage. Future in US-Dollar je Gallone, NYMEX."
+    },
+    "weizen": {
+      "art": "Agrar (Getreide)",
+      "text": "Wichtigstes Brotgetreide. Große Exporteure: Russland, EU, Kanada, USA, Australien, Ukraine. Preis hängt an Wetter, Ernten und Exportbeschränkungen (z. B. Schwarzmeer). Future (Soft Red Winter) in US-Cent je Bushel (27,2 kg), CBOT."
+    },
+    "mais": {
+      "art": "Agrar (Getreide)",
+      "text": "Meistangebautes Getreide der Welt: Tierfutter, Ethanol (Bio-Sprit) und Lebensmittel. USA, Brasilien und Argentinien sind die größten Exporteure. Wetter im US-Sommer bestimmt die Ernte. Future in US-Cent je Bushel (25,4 kg), CBOT."
+    },
+    "soja": {
+      "art": "Agrar (Ölsaat)",
+      "text": "Wird zu Sojaschrot (Tierfutter) und Sojaöl (Speiseöl, Biodiesel) verarbeitet. Brasilien und USA ernten den Großteil, China kauft rund 60 % der Exporte – Handelsstreit mit China bewegt den Preis. Future in US-Cent je Bushel (27,2 kg), CBOT."
+    },
+    "kaffee": {
+      "art": "Agrar (Genussmittel)",
+      "text": "Arabica-Kaffee, die mildere und teurere Sorte. Größter Erzeuger Brasilien, dann Kolumbien und Äthiopien (Robusta: Vietnam). Frost und Dürre in Brasilien treiben den Preis. Future („Coffee C“) in US-Cent je Pfund, ICE."
+    },
+    "kakao": {
+      "art": "Agrar (Genussmittel)",
+      "text": "Rohstoff für Schokolade. Rund 60 % kommen aus der Elfenbeinküste und Ghana; Krankheiten der Bäume und Wetter dort bestimmen das Angebot. Sehr schwankungsreich, 2024 Rekordpreise. Future in US-Dollar je Tonne, ICE."
+    },
+    "zucker": {
+      "art": "Agrar (Genussmittel)",
+      "text": "Rohzucker (Nr. 11) aus Zuckerrohr. Größter Exporteur Brasilien, wo Rohr auch zu Ethanol wird – deshalb hängt der Preis auch am Ölpreis. Dazu Indien und Thailand. Future in US-Cent je Pfund, ICE."
+    },
+    "baumwolle": {
+      "art": "Agrar (Faser)",
+      "text": "Pflanzenfaser für Textilien. Größte Erzeuger China, Indien, USA, Brasilien; die USA sind größter Exporteur. Nachfrage hängt an der Bekleidungsindustrie und Konkurrenz durch Kunstfasern. Future in US-Cent je Pfund, ICE."
+    },
+    "rind": {
+      "art": "Agrar (Vieh)",
+      "text": "Schlachtreife Rinder in den USA (Live Cattle). Preis hängt an Herdengröße, Futterkosten (Mais), Wetter und Fleischnachfrage; der Herdenzyklus dauert mehrere Jahre. Future in US-Cent je Pfund Lebendgewicht, CME."
+    },
+    "osaft": {
+      "art": "Agrar (Saft)",
+      "text": "Gefrorenes Orangensaftkonzentrat (FCOJ). Hauptlieferanten Brasilien und Florida; Hurrikane, Frost und die Pflanzenkrankheit „Citrus Greening“ haben die Ernten stark verkleinert. Kleiner, sehr schwankungsreicher Markt. Future in US-Cent je Pfund, ICE."
+    },
+    "holz": {
+      "art": "Rohstoff (Bauholz)",
+      "text": "Nadelschnittholz (Lumber) für den Hausbau in Nordamerika. Der Preis folgt Baubeginnen und Hypothekenzinsen, dazu Zöllen auf kanadisches Holz und Sägewerkskapazität. Future in US-Dollar je 1000 Board Feet, CME; der heutige Kontrakt läuft erst seit August 2022, deshalb kürzere Historie."
+    }
+  },
+  "anleihen_land": {
+    "USA": {
+      "text": "US-Staatsanleihen (Treasuries) des US-Finanzministeriums in US-Dollar – der größte und liquideste Anleihemarkt der Welt und Maßstab für sichere Zinsen. Bis 1 Jahr „Bills“, 2–10 Jahre „Notes“, 20–30 Jahre „Bonds“. Die Fed steuert die kurzen Zinsen; lange Zinsen spiegeln Wachstum, Inflation und Staatsschulden."
+    },
+    "Japan": {
+      "text": "Japanische Staatsanleihen (JGBs) in Yen. Der Staat ist mit über 200 % der Wirtschaftsleistung verschuldet, die Anleihen werden aber überwiegend im Inland gehalten, ein großer Teil von der Bank of Japan. Jahrzehntelang Nullzinsen und Zinskurvensteuerung; seit 2024 hebt die BoJ die Zinsen schrittweise an."
+    },
+    "Euroraum AAA": {
+      "text": "Zinskurve der EZB aus allen Staatsanleihen des Euroraums mit Bestnote AAA (u. a. Deutschland, Niederlande, Luxemburg). Gilt als „sicherer“ Euro-Zins ohne Länderrisiko."
+    },
+    "Euroraum alle Staaten": {
+      "text": "Zinskurve der EZB aus den Staatsanleihen aller Euro-Länder, auch der schlechter benoteten (z. B. Italien, Griechenland). Der Abstand zur AAA-Kurve zeigt den durchschnittlichen Risikoaufschlag im Euroraum."
+    },
+    "Großbritannien": {
+      "text": "Britische Staatsanleihen („Gilts“) in Pfund, ausgegeben vom britischen Schatzamt. Die Bank of England steuert die kurzen Zinsen. Die Gilt-Krise im Herbst 2022 zeigte, wie stark lange Laufzeiten auf Haushaltspolitik reagieren."
+    },
+    "Kanada": {
+      "text": "Kanadische Staatsanleihen in kanadischen Dollar, Bestnote AAA. Die Bank of Canada steuert die kurzen Zinsen; die Zinsen laufen meist eng mit den US-Zinsen."
+    },
+    "Australien": {
+      "text": "Australische Staatsanleihen in australischen Dollar (Bestnote AAA). Die Reserve Bank of Australia steuert die kurzen Zinsen; die Wirtschaft hängt stark an Rohstoffexporten nach China."
+    },
+    "Schweiz": {
+      "text": "Eidgenössische Anleihen in Franken, Bestnote AAA, niedrige Staatsschulden. Seit Jahren mit die niedrigsten Zinsen der Welt, zeitweise negativ; der Franken gilt als sicherer Hafen. Die SNB steuert die kurzen Zinsen."
+    },
+    "China": {
+      "text": "Chinesische Staatsanleihen in Renminbi (Yuan) des Finanzministeriums, Kurve von ChinaBond. Zweitgrößter Anleihemarkt der Welt, wird überwiegend im Inland gehalten. Fallende Zinsen spiegeln schwaches Wachstum und niedrige Inflation."
+    },
+    "Deutschland": {
+      "text": "Bundesanleihen („Bunds“) des Bundes in Euro, Bestnote AAA. Gelten als sicherste Anleihen im Euroraum und Maßstab, gegen den die anderen Euro-Länder gemessen werden (Risikoaufschlag zum Bund)."
+    },
+    "Frankreich": {
+      "text": "Französische Staatsanleihen (OATs) in Euro. Wegen hoher Defizite und politischer Unsicherheit ist der Abstand zur Bundesanleihe in den letzten Jahren gestiegen."
+    },
+    "Italien": {
+      "text": "Italienische Staatsanleihen (BTPs) in Euro. Mit rund 140 % der Wirtschaftsleistung hoch verschuldet; der Abstand zur Bundesanleihe („Spread“) gilt als Stressbarometer des Euroraums."
+    },
+    "Spanien": {
+      "text": "Spanische Staatsanleihen (Bonos) in Euro. Nach der Eurokrise 2012 stark gestiegen, seitdem deutlich gesunkener Risikoaufschlag dank besserem Wachstum."
+    },
+    "Niederlande": {
+      "text": "Niederländische Staatsanleihen (DSLs) in Euro, Bestnote AAA, sehr geringer Abstand zur Bundesanleihe."
+    },
+    "Belgien": {
+      "text": "Belgische Staatsanleihen (OLOs) in Euro. Höhere Schulden als die Nachbarn, deshalb etwas Aufschlag zur Bundesanleihe."
+    },
+    "Österreich": {
+      "text": "Österreichische Bundesanleihen in Euro, sehr gute Bonität, kleiner Aufschlag zur Bundesanleihe."
+    },
+    "Portugal": {
+      "text": "Portugiesische Staatsanleihen in Euro. In der Eurokrise auf Hilfe angewiesen, seitdem Schulden abgebaut und Rating verbessert."
+    },
+    "Griechenland": {
+      "text": "Griechische Staatsanleihen in Euro. Nach Schuldenschnitt 2012 und Hilfsprogrammen seit 2023 wieder mit Investment-Grade-Rating; ein großer Teil der Schulden liegt bei öffentlichen Gläubigern mit langen Laufzeiten."
+    },
+    "Irland": {
+      "text": "Irische Staatsanleihen in Euro. Nach der Bankenkrise 2010 Hilfsprogramm, heute dank hoher Steuereinnahmen großer Konzerne mit Haushaltsüberschüssen."
+    },
+    "Finnland": {
+      "text": "Finnische Staatsanleihen in Euro, sehr gute Bonität, kleiner Aufschlag zur Bundesanleihe."
+    }
+  },
+  "anleihen": {
+    "moody_aaa": {
+      "text": "Durchschnittsrendite langlaufender US-Unternehmensanleihen mit Moody's-Bestnote Aaa (über 20 Jahre Restlaufzeit). Sehr lange Zeitreihe seit 1919; Aufschlag hier gegenüber 10-jährigen Treasuries."
+    },
+    "moody_baa": {
+      "text": "Durchschnittsrendite langlaufender US-Unternehmensanleihen mit Moody's-Note Baa – der schwächsten Stufe, die noch als „Investment Grade“ gilt. Der Abstand zu Aaa zeigt, wie viel Risikoaufschlag der Markt für schwächere Firmen verlangt."
+    },
+    "ice_ig": {
+      "text": "Index aller in US-Dollar ausgegebenen Unternehmensanleihen mit Investment-Grade-Rating (AAA bis BBB). Der Risikoaufschlag (OAS) ist die Mehrrendite gegenüber Staatsanleihen gleicher Laufzeit."
+    },
+    "ice_aaa": {
+      "text": "Teil des US-Unternehmensanleihen-Index mit Bestnote AAA – nur sehr wenige Firmen (z. B. Microsoft, Johnson & Johnson)."
+    },
+    "ice_aa": {
+      "text": "US-Unternehmensanleihen mit Rating AA: sehr solide Firmen, z. B. große Technologie- und Konsumkonzerne."
+    },
+    "ice_a": {
+      "text": "US-Unternehmensanleihen mit Rating A: solide Firmen, viele Banken und Industriekonzerne."
+    },
+    "ice_bbb": {
+      "text": "US-Unternehmensanleihen mit Rating BBB, der untersten Investment-Grade-Stufe und größten Gruppe. Eine Herabstufung macht sie zu „Junk“ – viele Fonds müssen dann verkaufen („Fallen Angels“)."
+    },
+    "ice_hy": {
+      "text": "Alle US-Unternehmensanleihen unterhalb von Investment Grade (BB und schlechter), „High Yield“ oder „Junk Bonds“. Höhere Zinsen als Ausgleich für ein höheres Ausfallrisiko. Der Risikoaufschlag steigt in Rezessionen stark an und gilt als Frühwarnzeichen."
+    },
+    "ice_bb": {
+      "text": "Beste High-Yield-Stufe BB: Firmen knapp unter Investment Grade, geringe Ausfallraten."
+    },
+    "ice_b": {
+      "text": "High-Yield-Stufe B: höher verschuldete Firmen, deutlich höhere Ausfallraten in Krisen."
+    },
+    "ice_ccc": {
+      "text": "Schlechteste Stufe CCC und darunter: Firmen mit hohem Risiko, nicht zahlen zu können. Reagiert als Erstes auf Stress am Kreditmarkt."
+    },
+    "ice_euhy": {
+      "text": "High-Yield-Unternehmensanleihen in Euro (europäische Firmen unter Investment Grade)."
+    },
+    "ice_em": {
+      "text": "Unternehmensanleihen von Firmen aus Schwellenländern (z. B. Brasilien, Mexiko, Asien), ausgegeben in US-Dollar und anderen großen Währungen."
+    },
+    "etf_shv": {
+      "text": "ETF mit US-Staatsanleihen (Treasury Bills) unter 1 Jahr Restlaufzeit – fast wie ein Geldmarktkonto, kaum Kursschwankungen. Ausschüttung folgt dem Fed-Leitzins."
+    },
+    "etf_shy": {
+      "text": "ETF mit US-Staatsanleihen von 1 bis 3 Jahren Restlaufzeit; geringe Zinsempfindlichkeit."
+    },
+    "etf_iei": {
+      "text": "ETF mit US-Staatsanleihen von 3 bis 7 Jahren Restlaufzeit; mittlere Zinsempfindlichkeit."
+    },
+    "etf_ief": {
+      "text": "ETF mit US-Staatsanleihen von 7 bis 10 Jahren Restlaufzeit; folgt eng dem 10-jährigen US-Zins."
+    },
+    "etf_tlt": {
+      "text": "ETF mit US-Staatsanleihen über 20 Jahren Restlaufzeit. Sehr zinsempfindlich: steigen die langen Zinsen um 1 Prozentpunkt, fällt der Kurs um rund 16 %."
+    },
+    "etf_govt": {
+      "text": "ETF mit US-Staatsanleihen aller Laufzeiten – der ganze Treasury-Markt in einem Fonds."
+    },
+    "etf_tip": {
+      "text": "ETF mit inflationsgeschützten US-Staatsanleihen (TIPS): Der Nennwert steigt mit der US-Inflation (CPI). Schützt vor Inflation, reagiert aber auf die Realzinsen."
+    },
+    "etf_flot": {
+      "text": "ETF mit variabel verzinsten Anleihen (Floating Rate Notes) guter Bonität, meist von Banken. Der Kupon passt sich alle paar Monate dem Marktzins an – fast keine Zinsempfindlichkeit."
+    },
+    "etf_agg": {
+      "text": "ETF auf den gesamten US-Anleihemarkt mit Investment Grade: Staatsanleihen, Hypothekenpfandbriefe (MBS) und Unternehmensanleihen. Der klassische „Anleihe-Teil“ eines 60/40-Portfolios."
+    },
+    "etf_lqd": {
+      "text": "ETF mit über 2.500 US-Dollar-Unternehmensanleihen mit Investment-Grade-Rating, vor allem großer Banken, Technologie- und Gesundheitskonzerne. Größter ETF für Unternehmensanleihen. Unten die einzelnen Anleihen und Firmen aus der Meldung an die SEC."
+    },
+    "etf_hyg": {
+      "text": "ETF mit US-Dollar-High-Yield-Anleihen (unter Investment Grade) von rund 500 Firmen. Höhere Rendite, aber Ausfallrisiko; verhält sich in Krisen eher wie Aktien. Unten die einzelnen Anleihen und Firmen aus der Meldung an die SEC."
+    },
+    "etf_ushy": {
+      "text": "Breiter ETF mit US-Dollar-High-Yield-Anleihen (über 2.000 Anleihen), sehr niedrige Kosten. Unten die einzelnen Anleihen und Firmen aus der Meldung an die SEC."
+    },
+    "etf_emb": {
+      "text": "ETF mit US-Dollar-Staatsanleihen von Schwellenländern (z. B. Mexiko, Saudi-Arabien, Türkei, Brasilien) und staatsnahen Firmen. Rendite enthält Länderrisiko. Unten die einzelnen Anleihen aus der Meldung an die SEC."
+    },
+    "etf_cemb": {
+      "text": "ETF mit US-Dollar-Unternehmensanleihen aus Schwellenländern (Banken, Energie, Telekom in Asien, Lateinamerika, Nahost)."
+    },
+    "etf_mub": {
+      "text": "ETF mit Anleihen von US-Bundesstaaten, Städten, Gemeinden und öffentlichen Betrieben („Munis“), z. B. für Schulen, Krankenhäuser, Wasser und Straßen. Die Zinsen sind in den USA meist von der Bundessteuer befreit, deshalb niedrigere Rendite. Unten die einzelnen Anleihen aus der Meldung an die SEC."
+    },
+    "etf_igov": {
+      "text": "ETF mit Staatsanleihen entwickelter Länder außerhalb der USA (z. B. Japan, Frankreich, Italien, Deutschland, Großbritannien) in deren Landeswährung – ohne Währungssicherung, schwankt also mit dem Dollar."
+    },
+    "etf_iagg": {
+      "text": "ETF auf den Anleihemarkt außerhalb der USA (Staats- und Unternehmensanleihen mit Investment Grade), gegen Währungsschwankungen zum Dollar abgesichert."
+    },
+    "etf_cbon": {
+      "text": "ETF von VanEck mit chinesischen Staats- und staatsnahen Anleihen in Renminbi (Yuan), gehandelt am chinesischen Interbankenmarkt."
+    }
+  },
+  "_branchen_de": {
+    "Advertising Agencies": "Werbeagenturen",
+    "Aerospace & Defense": "Luft- und Raumfahrt, Rüstung",
+    "Agricultural Inputs": "Dünger und Pflanzenschutz",
+    "Airlines": "Fluggesellschaften",
+    "Aluminum": "Aluminium",
+    "Apparel Manufacturing": "Bekleidungshersteller",
+    "Apparel Retail": "Bekleidungshandel",
+    "Asset Management": "Vermögensverwaltung",
+    "Auto & Truck Dealerships": "Auto- und Lkw-Händler",
+    "Auto Manufacturers": "Autohersteller",
+    "Auto Parts": "Autozulieferer",
+    "Banks - Diversified": "Großbanken",
+    "Banks - Regional": "Regionalbanken",
+    "Beverages - Brewers": "Brauereien",
+    "Beverages - Non-Alcoholic": "Alkoholfreie Getränke",
+    "Beverages - Wineries & Distilleries": "Wein und Spirituosen",
+    "Biotechnology": "Biotechnologie",
+    "Building Materials": "Baustoffe",
+    "Building Products & Equipment": "Bauprodukte und Haustechnik",
+    "Business Equipment & Supplies": "Büroausstattung",
+    "Capital Markets": "Investmentbanken und Broker",
+    "Chemicals": "Chemie",
+    "Communication Equipment": "Kommunikationstechnik",
+    "Computer Hardware": "Computer-Hardware",
+    "Confectioners": "Süßwaren",
+    "Conglomerates": "Mischkonzerne",
+    "Consulting Services": "Beratung",
+    "Consumer Electronics": "Unterhaltungselektronik",
+    "Copper": "Kupfer",
+    "Credit Services": "Kredit- und Zahlungsdienste",
+    "Department Stores": "Kaufhäuser",
+    "Diagnostics & Research": "Diagnostik und Forschung",
+    "Discount Stores": "Discounter",
+    "Drug Manufacturers - General": "Pharmakonzerne",
+    "Drug Manufacturers - Specialty & Generic": "Spezial- und Generika-Pharma",
+    "Electrical Equipment & Parts": "Elektrotechnik",
+    "Electronic Components": "Elektronische Bauteile",
+    "Electronic Gaming & Multimedia": "Videospiele und Multimedia",
+    "Engineering & Construction": "Bau und Anlagenbau",
+    "Entertainment": "Unterhaltung und Medien",
+    "Farm & Heavy Construction Machinery": "Land- und Baumaschinen",
+    "Farm Products": "Agrarprodukte",
+    "Financial Conglomerates": "Finanzkonglomerate",
+    "Financial Data & Stock Exchanges": "Finanzdaten und Börsen",
+    "Food Distribution": "Lebensmittel-Großhandel",
+    "Footwear & Accessories": "Schuhe und Accessoires",
+    "Furnishings, Fixtures & Appliances": "Möbel und Haushaltsgeräte",
+    "Gold": "Gold",
+    "Grocery Stores": "Supermärkte",
+    "Health Information Services": "Gesundheits-IT",
+    "Healthcare Plans": "Krankenversicherer",
+    "Home Improvement Retail": "Baumärkte",
+    "Household & Personal Products": "Haushalts- und Körperpflege",
+    "Industrial Distribution": "Industrie-Großhandel",
+    "Information Technology Services": "IT-Dienstleistungen",
+    "Insurance - Diversified": "Versicherungen (breit)",
+    "Insurance - Life": "Lebensversicherer",
+    "Insurance - Property & Casualty": "Sach- und Unfallversicherer",
+    "Insurance - Reinsurance": "Rückversicherer",
+    "Insurance Brokers": "Versicherungsmakler",
+    "Integrated Freight & Logistics": "Fracht und Logistik",
+    "Internet Content & Information": "Internet-Inhalte und Suche",
+    "Internet Retail": "Onlinehandel",
+    "Leisure": "Freizeit",
+    "Lodging": "Hotels",
+    "Luxury Goods": "Luxusgüter",
+    "Marine Shipping": "Schifffahrt",
+    "Medical Care Facilities": "Kliniken und Pflege",
+    "Medical Devices": "Medizintechnik",
+    "Medical Distribution": "Medizin-Großhandel",
+    "Medical Instruments & Supplies": "Medizinische Instrumente und Bedarf",
+    "Mortgage Finance": "Hypothekenfinanzierung",
+    "Oil & Gas E&P": "Öl- und Gasförderung",
+    "Oil & Gas Equipment & Services": "Öl- und Gasdienstleister",
+    "Oil & Gas Integrated": "Integrierte Ölkonzerne",
+    "Oil & Gas Midstream": "Pipelines und Speicher (Öl, Gas)",
+    "Oil & Gas Refining & Marketing": "Raffinerien und Tankstellen",
+    "Other Industrial Metals & Mining": "Bergbau und Industriemetalle",
+    "Packaged Foods": "Nahrungsmittel",
+    "Packaging & Containers": "Verpackungen",
+    "Paper & Paper Products": "Papier",
+    "Personal Services": "Persönliche Dienstleistungen",
+    "Pharmaceutical Retailers": "Apotheken und Drogerien",
+    "Pollution & Treatment Controls": "Umwelttechnik",
+    "REIT - Diversified": "Immobilienfonds (REIT), gemischt",
+    "REIT - Healthcare Facilities": "REIT Gesundheitsimmobilien",
+    "REIT - Hotel & Motel": "REIT Hotels",
+    "REIT - Industrial": "REIT Logistik und Industrie",
+    "REIT - Office": "REIT Büros",
+    "REIT - Residential": "REIT Wohnungen",
+    "REIT - Retail": "REIT Einzelhandel",
+    "REIT - Specialty": "REIT Spezial (z. B. Funktürme, Rechenzentren)",
+    "Railroads": "Eisenbahnen",
+    "Real Estate - Development": "Projektentwicklung",
+    "Real Estate - Diversified": "Immobilien, gemischt",
+    "Real Estate Services": "Immobiliendienste",
+    "Rental & Leasing Services": "Vermietung und Leasing",
+    "Residential Construction": "Wohnungsbau",
+    "Resorts & Casinos": "Resorts und Casinos",
+    "Restaurants": "Restaurants",
+    "Scientific & Technical Instruments": "Mess- und Labortechnik",
+    "Security & Protection Services": "Sicherheitsdienste",
+    "Semiconductor Equipment & Materials": "Halbleiter-Ausrüstung",
+    "Semiconductors": "Halbleiter",
+    "Shell Companies": "Mantelgesellschaften",
+    "Software - Application": "Anwendungssoftware",
+    "Software - Infrastructure": "Infrastruktursoftware",
+    "Solar": "Solar",
+    "Specialty Business Services": "Spezielle Unternehmensdienste",
+    "Specialty Chemicals": "Spezialchemie",
+    "Specialty Industrial Machinery": "Spezialmaschinen",
+    "Specialty Retail": "Fachhandel",
+    "Steel": "Stahl",
+    "Telecom Services": "Telekommunikation",
+    "Textile Manufacturing": "Textilherstellung",
+    "Thermal Coal": "Kraftwerkskohle",
+    "Tobacco": "Tabak",
+    "Tools & Accessories": "Werkzeuge",
+    "Travel Services": "Reisedienste",
+    "Trucking": "Spedition (Lkw)",
+    "Utilities - Diversified": "Versorger, gemischt",
+    "Utilities - Independent Power Producers": "Unabhängige Stromerzeuger",
+    "Utilities - Regulated Electric": "Stromversorger",
+    "Utilities - Regulated Gas": "Gasversorger",
+    "Utilities - Regulated Water": "Wasserversorger",
+    "Waste Management": "Entsorgung"
+  }
+}

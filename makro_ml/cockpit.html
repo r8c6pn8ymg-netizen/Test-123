@@ -60,6 +60,12 @@ button:focus-visible, input:focus-visible, select:focus-visible, label.chk:focus
 .grid2b { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; }
 @media (max-width: 1000px) { .grid2, .grid2b { grid-template-columns: minmax(0, 1fr); } }
 .note { color: var(--muted); font-size: 12px; max-width: 75ch; }
+.info-box { margin: 10px 0 4px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
+.info-box .info-t { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin-bottom: 6px; }
+.info-box p { margin: 6px 0 0; font-size: 13.5px; line-height: 1.5; max-width: 95ch; color: var(--fg-2); }
+.info-box { min-width: 0; overflow-wrap: anywhere; }
+.info-box .pill { white-space: normal; max-width: 100%; }
+.info-box details summary { cursor: pointer; color: var(--muted); font-size: 12px; margin-top: 6px; }
 .note b { color: var(--fg-2); font-weight: 600; }
 
 /* Heatmap */
@@ -656,6 +662,7 @@ textarea { width: 100%; resize: vertical; }
     </section>
   </div>
 
+  <div id="fiArtBar" class="filters" hidden style="margin:0 0 10px"><div class="fld"><label>Art</label><div class="seg" id="fiArt" role="group" aria-label="Unternehmen oder Anleihen"><button type="button" data-v="firmen">Unternehmen</button><button type="button" data-v="anleihen">Anleihen</button></div></div></div>
   <div id="fiView" class="view" hidden>
     <section class="panel">
       <div class="ph"><span id="fiTitle">Firmen des S&amp;P 500</span><span class="eyebrow" id="fiStamp"></span></div>
@@ -728,7 +735,6 @@ textarea { width: 100%; resize: vertical; }
   </div>
 
   <div id="krView" class="view" hidden></div>
-  <div id="fiArtBar" class="filters" hidden style="margin:0 0 10px"><div class="fld"><label>Art</label><div class="seg" id="fiArt" role="group" aria-label="Unternehmen oder Anleihen"><button type="button" data-v="firmen">Unternehmen</button><button type="button" data-v="anleihen">Anleihen</button></div></div></div>
   <div id="anView" class="view" hidden></div>
 
   <div id="seView" class="view" hidden>
@@ -1783,6 +1789,17 @@ body{margin:0} .rep{max-width:1200px;margin:0 auto;padding:24px 16px;display:gri
 </script>
 
 <script>
+// Kurzinfos aus profile.json (firmenprofil.py): Firmen laut Yahoo-Firmenprofil, Krypto/Rohstoffe/Anleihen feste Texte.
+window.infoP = (() => { let p = null; return () => p || (p = fetch('profile.json', { cache: 'no-store' }).then(r => r.ok ? r.json() : null).catch(() => null)); })();
+window.infoHTML = o => {
+  const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const kv = (o.kv || []).filter(x => x[1] != null && x[1] !== '');
+  return `<div class="info-box"><div class="info-t">${esc(o.titel)}</div>`
+    + (kv.length ? `<div class="fi-kv">${kv.map(([l, v, t]) => `<span class="pill"${t ? ` title="${esc(t)}"` : ''}>${esc(l)} <b>${esc(v)}</b></span>`).join('')}</div>` : '')
+    + (o.text ? `<p>${esc(o.text)}</p>` : '')
+    + (o.mehr ? `<details><summary>${esc(o.mehrLab || 'Mehr')}</summary><p>${esc(o.mehr)}</p></details>` : '')
+    + (o.quelle ? `<div class="note" style="margin-top:6px">${esc(o.quelle)}</div>` : '') + '</div>';
+};
 // Reiter "Unternehmensbewertung (Mikro)": Kennzahlen je S&P-500-Firma aus firmen.py (SEC-Jahresberichte, Kurse Yahoo).
 window.renderFirmen = async function () {
   const $ = s => document.querySelector(s);
@@ -2354,6 +2371,7 @@ window.renderFirmen = async function () {
     const shm = META(F, 'shares');
     $('#fiHead').innerHTML = `<section class="panel"><div class="pb">
       <div class="fi-head"><span class="big">${esc(F.n)} (${esc(F.t)})</span><span class="dim">${esc(F.s)} · ${esc(F.i)}</span><span class="pf-btns"><button type="button" class="pf-btn" id="fiPf" aria-pressed="false">＋ Ins Portfolio</button><button type="button" class="linkbtn" id="fiPfGo">Portfolio öffnen →</button></span></div>
+      <div id="fiInfo"></div>
       <div class="fi-kv"><span class="pill">Kurs <b>${F.px != null ? nf(F.px, 2) + ' $' : '–'}</b>${F.pxd ? ' am ' + F.pxd.split('-').reverse().join('.') : ''}</span><span class="pill"${shm && shm.g ? ` title="Aktienzahl: ${esc(shm.g)}"` : ''}>Börsenwert <b>${F.mcap != null ? nf(F.mcap, 0) + ' Mrd. $' : '–'}</b>${shm && shm.st !== 'ok' ? ` <span class="dim">(${esc(shm.st)})</span>` : ''}</span><span class="pill">Letztes Geschäftsjahr bis <b>${F.fy ? F.fy.split('-').reverse().join('.') : '–'}</b></span>
         ${pv('pe', 'KGV')}${pv('fpe', 'KGV erwartet')}${pv('cape', 'Shiller-KGV')}${pv('ps', 'KUV')}${pv('ev_ebitda', 'EV/EBITDA')}${pv('fcf_y', 'FCF-Rendite')}${pv('pb', 'KBV')}${pv('dy', 'Dividendenrendite')}${pv('short', 'Short-Quote')}${pv('dtc', 'Tage zum Eindecken')}${F.fs ? `<span class="pill" title="Piotroski F-Score, 12 Monate bis ${dmyS(F.fs.d)}; Einzelheiten unten">F-Score <b>${F.fs.s}${F.fs.n !== 9 ? ' von ' + F.fs.n : ' von 9'}</b> <span class="fv-chip ${fsCls(F.fs.s, F.fs.n)}">${esc(fsTxt(F.fs.s, F.fs.n))}</span></span>` : ''}${F.az ? `<span class="pill" title="Altman Z-Score, Bilanz zum ${dmyS(F.az.d)}; Einzelheiten unten">Z-Score <b>${nf(F.az.z, 2)}</b> <span class="fv-chip ${azCls(F.az.z)}">${esc(azTxt(F.az.z))}</span></span>` : ''}${F.ms ? `<span class="pill" title="Beneish M-Score, 12 Monate bis ${dmyS(F.ms.d)}; Einzelheiten unten">M-Score <b>${nf(F.ms.m, 2)}</b> <span class="fv-chip ${msCls(F.ms.m)}">${esc(msTxt(F.ms.m))}</span></span>` : ''}</div>
       ${F.hint ? `<div class="note"><b>Hinweis:</b> ${esc(F.hint)}.</div>` : ''}
@@ -2361,6 +2379,18 @@ window.renderFirmen = async function () {
       ${shm && shm.st !== 'ok' ? `<div class="note"><b>Aktienzahl ${esc(shm.st)}:</b> ${esc(shm.g || '')}.</div>` : shm && shm.g ? `<div class="note">Aktienzahl: ${esc(shm.g)}.</div>` : ''}
       <div class="note">Heutige Bewertung = heutiger Kurs mit den Zahlen der letzten 12 Monate${F.ttm ? ' bis ' + F.ttm.split('-').reverse().join('.') : ''} (Quartals- und Jahresberichte bei der SEC; Bilanz zum jüngsten Quartal). Die Grafiken zeigen je Kennzahl den Verlauf; die Fläche und die gestrichelten Linien markieren Minimum, Median und Maximum im gewählten Zeitraum.</div>
     </div></section>`;
+    window.infoP().then(P => {   // Kurzinfo: was macht die Firma, Sektor, Branche, Gruendung
+      const el = $('#fiInfo'), p = P && P.firmen && P.firmen[F.t];
+      if (!el || CUR !== F || !p) return;
+      const txt = p.text || '', cut = txt.length > 320 ? txt.indexOf('. ', 200) + 1 : 0;
+      const alter = p.gruendung ? new Date().getFullYear() - p.gruendung : null;
+      el.innerHTML = window.infoHTML({ titel: 'Kurzinfo', kv: [['Sektor', p.sektor], ['Branche', p.branche],
+        [p.gruendung_art === 'eingetragen' ? 'Eingetragen' : 'Gegründet', p.gruendung ? `${p.gruendung} (vor ${alter} Jahren)` : null,
+          p.gruendung_art === 'eingetragen' ? 'Jahr der Eintragung in der heutigen Rechtsform laut Yahoo – oft später als der Beginn des Geschäfts (z. B. Holding-Gründung)' : 'Gründungsjahr laut Firmenbeschreibung bei Yahoo'],
+        ['Sitz', p.sitz], ['Mitarbeiter', p.mitarbeiter != null ? Number(p.mitarbeiter).toLocaleString('de-DE') : null]],
+        text: cut > 0 ? txt.slice(0, cut) : txt, mehr: cut > 0 ? txt.slice(cut).trim() : '', mehrLab: 'Ganze Beschreibung',
+        quelle: `Beschreibung: Firmenprofil bei Yahoo Finance (Originaltext Englisch), Stand ${(P.stand || '').split('-').reverse().join('.')}.` });
+    });
     {   // Auswahl fuer den Reiter "Portfolio-Zusammensetzung" (gemeinsamer Speicher mlc_pf)
       const pfGet = () => { try { return JSON.parse(localStorage.getItem('mlc_pf') || '{}') || {}; } catch (e) { return {}; } };
       const pfLab = () => { const on = (pfGet().sel || []).some(s => s.t === F.t), b = $('#fiPf'); b.textContent = on ? '✓ Im Portfolio (entfernen)' : '＋ Ins Portfolio'; b.setAttribute('aria-pressed', String(on)); };
@@ -2713,6 +2743,7 @@ window.renderKrypto = async function (aid, grp) {
           : `<div><b>${nf(D.heute.fng)}</b><span>Crypto Fear &amp; Greed (${fd(D.heute.fng_d)})</span></div>
           <div><b>${D.heute.funding8h_pct == null ? '–' : nf(D.heute.funding8h_pct, 4) + ' %'}</b><span>Funding je 8 Std. (Deribit${D.heute.funding_d ? ', ' + fd(D.heute.funding_d) : ''})</span></div>`}</div>
       </div>
+      <div id="krInfo"></div>
       <div class="filters"><div class="fld"><label for="krAsset">${RS ? 'Rohstoff' : 'Krypto'}</label><select id="krAsset">${(() => {
         const opt = a => `<option value="${esc(a.id)}"${a.id === aid ? ' selected' : ''}>${esc(a.name)}${a.n == null ? '' : ' · ' + a.n + ' von 6'}${a.alt ? ' (alt)' : ''}</option>`;
         if (!RS) return AS.map(opt).join('');
@@ -2743,6 +2774,10 @@ window.renderKrypto = async function (aid, grp) {
       <div class="note">Signal am Tagesschluss, Position ab dem Folgetag, 0,1 % Kosten je Wechsel. Zufallstest (1000 verschobene Signale): 2016–2021 ${pv(D.p.is)}, ab 2022 ${pv(D.p.oos)}. 2016–2021 ist nicht echt außerhalb der Stichprobe. „–“ = weniger als 250 ${TG} im Zeitraum. Gleiche Formeln für alle Kryptos und Rohstoffe (nichts je Wert angepasst); der Konsens vermeidet vor allem große Verluste, ist aber kein belastbares Renditesignal.</div>
       <div class="note">Quellen: ${Object.keys(NQ).filter(k => qs[k]).map(k => `${NQ[k]} ${qs[k] === 'heute' ? 'heute' : 'Stand ' + fd(qs[k])}`).join(' · ')}${(D.stale || []).length ? ' · heute nicht erreichbar: ' + esc(D.stale.map(x => x.split(':')[0]).join(', ')) : ''}. Google Trends wird höchstens wöchentlich neu geladen. Die unfertige Tageskerze von heute ist nicht enthalten.</div>
     </div></section>`;
+  window.infoP().then(P => {   // Kurzinfo: was ist das, wie funktioniert es
+    const t = P && (P[RS ? 'rohstoffe' : 'krypto'] || {})[aid], el = document.querySelector('#krInfo');
+    if (el && t) el.innerHTML = window.infoHTML({ titel: 'Kurzinfo · ' + AN, kv: [[RS ? 'Art' : 'Typ', t.art], ['Seit', t.seit]], text: t.text });
+  });
 
   function chart(box, opt) {
     const draw = () => {
@@ -3698,6 +3733,7 @@ window.renderAnleihen = async function () {
       </div>
       ${D.hist_hinweis ? `<p class="note">${esc(D.hist_hinweis)}</p>` : ''}
       ${ETF && I.seite ? `<p class="note">Fonds: ${esc(I.fonds || D.name)}${I.isin ? ' · ISIN ' + esc(I.isin) : ''} · Kennzahlen Stand ${esc(I.stand_kz || '–')} · <a href="${esc(I.seite)}" target="_blank" rel="noopener">Produktseite iShares</a></p>` : ''}
+      <div id="anInfo"></div>
       <div class="tiles" id="anTiles" style="margin-top:10px">${tiles}</div>
       ${!ETF && D.kz ? '<p class="note">Duration, Konvexität, DV01 und ±1 Prozentpunkt sind Rechenwerte für eine Modell-Anleihe zum Kurs 100 (Kupon = heutige Rendite, jährliche Zahlung, Laufzeit wie angegeben; unter 1 Jahr ohne Kupon). Echte Anleihen mit anderem Kupon weichen leicht ab.</p>' : ''}
       ${!ETF && !D.kz && grp === 'unternehmen' ? '<p class="note">Für Indizes ohne feste Laufzeit gibt es keine Modell-Duration; die Duration vergleichbarer Fonds steht unter „Anleihe-ETFs“ (z. B. HYG, LQD).</p>' : ''}
@@ -3731,6 +3767,11 @@ window.renderAnleihen = async function () {
     <div><b>Kommunen:</b> Anleihen von US-Bundesstaaten und Städten (Munis, z. B. ETF MUB). Die Zinsen sind in den USA meist steuerfrei, daher ist die Rendite niedriger.</div>
     <div><b>Zinskurve:</b> Renditen eines Staates über alle Laufzeiten. Ihre Form zeigt, was der Markt für die Zinsen erwartet.</div>
   </div><p class="note" style="margin-top:10px">Quellen: US Treasury (Fed H.15 über FRED), Japanisches Finanzministerium, EZB, Bank of England, Bank of Canada, Reserve Bank of Australia, SNB, ChinaBond, ICE BofA und Moody's (über FRED), iShares (BlackRock), Kurse von Yahoo. Einzelne Unternehmensanleihen mit Emittent folgen, sobald der FINRA-Zugang aktiv ist.</p></div></section>`;
+  window.infoP().then(P => {   // Kurzinfo: wer gibt die Anleihe aus, was steckt drin
+    const it = (IX.items || []).find(i => i.id === D.id) || {}, el = document.querySelector('#anInfo');
+    const t = P && ((P.anleihen || {})[D.id] || (grp === 'staat' ? (P.anleihen_land || {})[it.land] : null));
+    if (el && t) el.innerHTML = window.infoHTML({ titel: 'Kurzinfo · ' + (grp === 'staat' ? it.land || D.name : D.name), text: t.text });
+  });
   // Liniengrafik mit Hover (Fadenkreuz + Tooltip)
   const chart = (el, S, o) => {
     const W = Math.max(280, el.clientWidth || 600), H = el.clientHeight || 240, L = 52, Rr = 14, T = 10, B = 24;
