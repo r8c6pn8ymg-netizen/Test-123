@@ -291,3 +291,34 @@ Zink (Yahoo `ZNC=F` an 73 % der Tage unverändert, kaum Umsatz, kein CFTC) und H
 (englisches Suchwort, z. B. „gold price“) und CFTC Disaggregated (Spekulanten = Managed Money netto, Produzenten und
 Händler + Swap-Händler netto, je in % des offenen Interesses; Aluminium und Zink ohne CFTC). `--nur=krypto|rohstoffe` rechnet
 nur eine Gruppe. SerpApi: rund 100 Abrufe im Monat zusätzlich (Free Plan 250).
+
+## Anleihen (`anleihen.py` → `output/anleihen/index.json` und `output/anleihen/<id>.json`)
+
+Im Reiter **Unternehmensbewertung** oben der Umschalter **Art: Unternehmen | Anleihen** (gespeichert im Browser unter
+`mlc_fi_art`). Drei Bereiche: **Staatsanleihen** (USA, Japan, Euroraum AAA und alle Staaten, Großbritannien, Kanada,
+Australien, Schweiz, China in mehreren Laufzeiten; 11 Euro-Länder mit 10 Jahren), **Unternehmensanleihen** (ICE-BofA-Indizes
+Investment Grade AAA bis BBB, High Yield BB/B/CCC, Europa High Yield, Schwellenländer, Moody's Aaa/Baa) und
+**Anleihe-ETFs** (17 iShares-ETFs inkl. Kommunen `MUB`, High Yield `HYG`/`USHY`, Schwellenländer, sowie `CBON` für China).
+Quellen: FRED (Fed H.15, ICE BofA, Moody's), japanisches Finanzministerium, EZB (Zinskurven und Monatsrenditen der Länder),
+Bank of England (über `makro_daten`), Bank of Canada (Valet), RBA, SNB, ChinaBond (gesamte offizielle Kurve), iShares
+(Kennzahlen der ETFs: effektive Duration `modelOad_effectiveDuration` wie auf der Produktseite, Rendite bis Fälligkeit,
+Yield to Worst, OAS, SEC-Rendite, Ausschüttung, TER, Volumen, Ø Restlaufzeit, Ø Kupon, Positionen), Kurse Yahoo (bereinigt
+= Gesamtertrag). Je Anleihe: Rendite, Änderung 1 Monat/1 Jahr in Basispunkten, 52-Wochen-Spanne, Perzentil 10 Jahre (bei
+kürzerer Historie „seit …“; FRED liefert ICE-BofA nur rund 3 Jahre), Risikoaufschlag mit Perzentil, Abstand zur Bundesanleihe
+(nur gleicher Monat), Verlauf (wöchentlich), Zinskurve heute und vor einem Jahr. Duration, Konvexität, DV01 und ±1
+Prozentpunkt sind **Rechenwerte** für eine Modell-Anleihe zum Kurs 100 (Kupon = Rendite, jährliche Zahlung; unter 1 Jahr
+Nullkupon), beschriftet auf der Seite; Test `tests/test_anleihen.py` gegen die geschlossene Formel und numerische Ableitungen.
+Anleihe-ETFs sind im Reiter Portfolio auswählbar (Liste „Anleihe-ETFs“, Kürzel = Yahoo-Symbol): λ* und Marktgewicht 0 %
+(Regel des Papers gilt für Aktien), Rendite und Duration in den Kennzahlen. Lauf: `python3 -W ignore anleihen.py` (ca. 8 Min.,
+Zwischenspeicher 20 Stunden, fällt eine Quelle aus, bleibt ihr letzter Stand und `fehler` in `index.json` nennt sie;
+`--cache` nur aus dem Zwischenspeicher).
+**Einzelne Anleihen mit Emittent:** Für LQD, HYG, USHY, EMB und MUB die jüngste Pflichtmeldung **N-PORT** bei der SEC
+(`nport()`; Serien-IDs aus `company_tickers_mf.json`, Liste `NPORT`; vierteljährlich öffentlich, rund 2 Monate verzögert, Stand
+steht auf der Seite): jede Anleihe mit Emittent, CUSIP, Kupon, Fälligkeit, Anteil, Land und Ausfall-Vermerk; die 30 größten
+Emittenten (zusammengefasst über die LEI) und eine Suche über alle Positionen. Verknüpfung zur Unternehmensbewertung nur bei
+exakt gleichem Namen ohne Rechtsform (`_norm`, keine unscharfe Suche). FINRA (kostenloser API-Zugang, Basic-Secret für
+`ews.fip.finra.org`) liefert nur Marktzusammenfassungen ohne Einzelanleihen, Stand 14.12.2023 – nicht verwendet.
+iShares-Positionsdateien sind nur nach Anmeldung abrufbar – nicht verwendet.
+
+**Dividenden** (15.12.2026): zusätzlich das SEC-Feld `PaymentsOfOrdinaryDividends` (z. B. Johnson & Johnson, Pfizer, GE,
+Colgate, EOG, Zoetis, Essex, Simon Property); übrige Firmen unverändert (Abgleich aller Geschäftsjahre vorher/nachher).

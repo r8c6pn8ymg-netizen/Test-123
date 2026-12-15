@@ -82,6 +82,7 @@ label.chk.off { opacity: .45; }
 #statView .chartbox svg { touch-action: pan-y; }
 #mdView .chartbox svg, #rsView .chartbox svg, #stBlock .chartbox svg { touch-action: pan-y; }
 #fiView .chartbox svg { touch-action: pan-y; }
+#anView .kr-fig svg { touch-action: pan-y; } #anTab tbody tr { cursor: pointer; } #anTab tr.sel td { background: var(--accent-bg); }
 .fi-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
 @media (max-width: 900px) { .fi-grid { grid-template-columns: minmax(0, 1fr); } }
 .fi-search { background: var(--panel-2); color: var(--fg); border: 1px solid var(--line-2); border-radius: 7px; padding: 9px 12px; font: 500 14px var(--sans); width: min(460px, 100%); }
@@ -382,7 +383,7 @@ textarea { width: 100%; resize: vertical; }
         <button type="button" data-m="sentiment" aria-pressed="false" title="Stimmung am US-Aktienmarkt aus 6 Quellen: Gesamtwert, Zonen, Backtest">Sentiment Overall</button>
         <button type="button" data-m="krypto" aria-pressed="false" title="Konsens aus 6 Indikatoren (Sentiment, Momentum, Crash-Warnung, HMM, ATR Flux, MS-AR) für 10 Kryptos und 23 Rohstoffe (Edelmetalle, Industriemetalle, Energie, Agrar, Holz)">Krypto / Rohstoffe</button>
         <button type="button" data-m="portfolio" aria-pressed="false" title="Eigenes Portfolio aus den 7 Indizes zusammenstellen: Gewichte nach Markt, 1/K und λ* (evolutionäre Finanzmarkttheorie), Prüfung, Reserve, Simulation, Rückblick">Portfolio-Zusammensetzung</button>
-        <button type="button" data-m="firmen" aria-pressed="false" title="Kennzahlen und Bewertung der Firmen aus S&amp;P 500, Nasdaq 100, Dow Jones, DAX, Euro Stoxx 50, Nikkei 225 und Hang Seng (SEC-Jahresberichte, außerhalb der USA meist Yahoo)">Unternehmensbewertung (Mikro)</button>
+        <button type="button" data-m="firmen" aria-pressed="false" title="Kennzahlen und Bewertung der Firmen aus S&amp;P 500, Nasdaq 100, Dow Jones, DAX, Euro Stoxx 50, Nikkei 225 und Hang Seng (SEC-Jahresberichte, außerhalb der USA meist Yahoo); Umschalter auf Anleihen (Staaten, Unternehmen, Kommunen, ETFs)">Unternehmensbewertung (Mikro)</button>
       </div>
       <div class="stamp" id="stamp"><span class="pill">Lade Daten …</span></div>
     </div>
@@ -727,6 +728,8 @@ textarea { width: 100%; resize: vertical; }
   </div>
 
   <div id="krView" class="view" hidden></div>
+  <div id="fiArtBar" class="filters" hidden style="margin:0 0 10px"><div class="fld"><label>Art</label><div class="seg" id="fiArt" role="group" aria-label="Unternehmen oder Anleihen"><button type="button" data-v="firmen">Unternehmen</button><button type="button" data-v="anleihen">Anleihen</button></div></div></div>
+  <div id="anView" class="view" hidden></div>
 
   <div id="seView" class="view" hidden>
     <section class="panel">
@@ -3101,6 +3104,11 @@ window.renderPortfolio = async function () {
   try { const r = await fetch('krypto/index.json', { cache: 'no-store' }); if (r.ok) KX = await r.json(); } catch (e) {}
   const XF = ((KX && KX.assets) || []).filter(a => a.yahoo).map(a => { const ro = a.gruppe === 'rohstoffe';
     return { t: a.yahoo, n: a.name, s: ro ? 'Rohstoffe' : 'Krypto', sub: ro ? a.sub : 'Krypto', kind: ro ? 'rohstoff' : 'krypto', id: a.id, kn: a.n, x: [ro ? 'ROH' : 'KRY'], mcap: null, px: null }; });
+  // Anleihe-ETFs aus dem Bereich "Anleihen" (anleihen/index.json): echte Kurse (Gesamtertrag), keine Dividenden-/Gewinnzahlen
+  let AX = null;
+  try { const r = await fetch('anleihen/index.json', { cache: 'no-store' }); if (r.ok) AX = await r.json(); } catch (e) {}
+  ((AX && AX.items) || []).filter(a => a.gruppe === 'etf' && a.yahoo).forEach(a => XF.push({ t: a.yahoo, n: a.name, s: 'Anleihen', sub: a.sub, kind: 'anleihe', id: a.id, kn: null, x: ['ANL'],
+    ytm: a.info ? a.info.ytm : null, dur: a.info ? a.info.duration : null, mcap: null, px: null }));
   const css = getComputedStyle(document.documentElement);
   const C = n => css.getPropertyValue('--' + n).trim();
   const esc = v => String(v ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -3117,9 +3125,9 @@ window.renderPortfolio = async function () {
   const byT = Object.fromEntries(ALLF.map(f => [f.t, f]));
   { const seen = new Set(); ST.sel = (Array.isArray(ST.sel) ? ST.sel : []).filter(s => s && byT[s.t] && isFinite(+s.w) && !seen.has(s.t) && seen.add(s.t)).slice(0, MAXN); }
   const INDS_A = IDX.indices && IDX.indices.length ? IDX.indices : [{ id: 'SPX', n: 'S&P 500', count: IDX.firms.length }];
-  const INDS = [...INDS_A, ...[['KRY', 'Krypto'], ['ROH', 'Rohstoffe']].map(([id, n]) => ({ id, n, count: XF.filter(f => f.x[0] === id).length, pseudo: true })).filter(i => i.count)];
+  const INDS = [...INDS_A, ...[['KRY', 'Krypto'], ['ROH', 'Rohstoffe'], ['ANL', 'Anleihe-ETFs']].map(([id, n]) => ({ id, n, count: XF.filter(f => f.x[0] === id).length, pseudo: true })).filter(i => i.count)];
   if (!INDS.some(i => i.id === ST.idx)) ST.idx = INDS[0].id;
-  const isPseudo = id => id === 'KRY' || id === 'ROH';
+  const isPseudo = id => id === 'KRY' || id === 'ROH' || id === 'ANL';
   const AIDX = () => (isPseudo(ST.idx) ? INDS_A[0].id : ST.idx);   // Vergleichsindex fuer Sektoren: immer ein Aktienindex
   const KONS = n => n == null ? '–' : `${n} von 6 · ${n >= 4 ? 'grün' : n <= 2 ? 'rot' : 'gelb'}`;
   const SEK = { 'Communication Services': 'Kommunikation', 'Consumer Discretionary': 'Zyklischer Konsum', 'Consumer Staples': 'Basiskonsum',
@@ -3150,8 +3158,8 @@ window.renderPortfolio = async function () {
   function fillTable() {
     const L = listOf(ST.idx);
     if (isPseudo(ST.idx)) {
-      $('#pfTable').innerHTML = `<table class="rc pf-tbl" style="min-width:0"><thead><tr><th>Im Portfolio</th><th>Kürzel</th><th style="text-align:left">Name</th><th style="text-align:left">Gruppe</th><th>Konsens heute</th></tr></thead><tbody>
-        ${L.map(f => `<tr class="fi-row${inSel(f.t) ? ' sel' : ''}" data-t="${esc(f.t)}"><td><input type="checkbox" aria-label="${esc(f.n)} ins Portfolio"${inSel(f.t) ? ' checked' : ''}></td><td><b>${esc(f.t)}</b></td><td style="text-align:left">${esc(f.n)}</td><td style="text-align:left" class="dim">${esc(f.sub)}</td><td>${esc(KONS(f.kn))}</td></tr>`).join('')}</tbody></table>
+      $('#pfTable').innerHTML = `<table class="rc pf-tbl" style="min-width:0"><thead><tr><th>Im Portfolio</th><th>Kürzel</th><th style="text-align:left">Name</th><th style="text-align:left">Gruppe</th><th>${ST.idx === 'ANL' ? 'Rendite · Duration' : 'Konsens heute'}</th></tr></thead><tbody>
+        ${L.map(f => `<tr class="fi-row${inSel(f.t) ? ' sel' : ''}" data-t="${esc(f.t)}"><td><input type="checkbox" aria-label="${esc(f.n)} ins Portfolio"${inSel(f.t) ? ' checked' : ''}></td><td><b>${esc(f.t)}</b></td><td style="text-align:left">${esc(f.n)}</td><td style="text-align:left" class="dim">${esc(f.sub)}</td><td>${f.kind === 'anleihe' ? `${f.ytm != null ? nf(f.ytm, 2) + ' %' : '–'} · ${f.dur != null ? nf(f.dur, 1) + ' J.' : '–'}` : esc(KONS(f.kn))}</td></tr>`).join('')}</tbody></table>
         <div class="note" style="max-width:none">Konsens aus 6 Indikatoren wie im Reiter „Krypto / Rohstoffe“. Kürzel = Yahoo-Symbol (Rohstoffe: vorderster Future).</div>`;
       return;
     }
@@ -3389,18 +3397,18 @@ window.renderPortfolio = async function () {
     D.t.forEach((d, i) => { if (D.close[i] != null && D.close[i] > 0) mm.set(d.slice(0, 7), D.close[i]); });
     const ks = [...mm.keys()].sort(), v = [];
     for (let m = ks[0]; m <= ks[ks.length - 1]; m = P.addM(m, 1)) v.push(mm.has(m) ? mm.get(m) : null);
-    return { m: {}, now: { dy: 0 }, fv: { px: { m0: ks[0], v } }, kn: D.n[D.n.length - 1], stand: D.stand, last: D.close[D.close.length - 1], einheit: D.einheit };
+    return { m: {}, now: { dy: 0 }, fv: { px: { m0: ks[0], v } }, kn: D.n ? D.n[D.n.length - 1] : null, stand: D.stand, last: D.close[D.close.length - 1], einheit: D.einheit };
   }
   async function analyse() {
     const my = ++run, out = $('#pfOut');
     if (!ST.sel.length) {
-      out.innerHTML = `<section class="panel"><div class="pb"><div class="note" style="max-width:none">Noch keine Aktie gewählt. Oben eine Aktie suchen und „Hinzufügen“ drücken, im Index ankreuzen oder „Größte 10 des Index“ wählen. Krypto und Rohstoffe: in der Liste „Index“ den Eintrag „Krypto“ bzw. „Rohstoffe“ wählen und ankreuzen. Danach erscheinen hier Gewichte, Prüfung, Reserve und Rebalancing, Simulation und Rückblick.</div></div></section>`;
+      out.innerHTML = `<section class="panel"><div class="pb"><div class="note" style="max-width:none">Noch keine Aktie gewählt. Oben eine Aktie suchen und „Hinzufügen“ drücken, im Index ankreuzen oder „Größte 10 des Index“ wählen. Krypto, Rohstoffe und Anleihe-ETFs: in der Liste „Index“ den Eintrag „Krypto“, „Rohstoffe“ bzw. „Anleihe-ETFs“ wählen und ankreuzen. Danach erscheinen hier Gewichte, Prüfung, Reserve und Rebalancing, Simulation und Rückblick.</div></div></section>`;
       return;
     }
     out.innerHTML = '<section class="panel"><div class="pb"><div class="note">Daten werden geladen …</div></div></section>';
     const sel = ST.sel.slice();
     const recs = await Promise.all(sel.map(async s => { const f0 = byT[s.t]; try {
-      if (f0.kind) return xrec(await (await fetch(`krypto/${f0.id}.json`, { cache: 'no-store' })).json());
+      if (f0.kind) return xrec(await (await fetch(`${f0.kind === 'anleihe' ? 'anleihen' : 'krypto'}/${f0.id}.json`, { cache: 'no-store' })).json());
       const d = await chunk(f0.c); return d.firms.find(x => x.t === s.t) || null; } catch (e) { return null; } }));
     if (my !== run) return;
     const miss = sel.filter((s, i) => !recs[i]).map(s => s.t);
@@ -3409,7 +3417,7 @@ window.renderPortfolio = async function () {
     const F = use.map(([s, r]) => {
       const f0 = byT[s.t], roe = last(r.m.roe);
       if (f0.kind) return { t: s.t, n: f0.n, s: f0.s, sub: f0.sub, kind: f0.kind, x: f0.x, cty: 'weltweit', mcap: null, px: r.last, roe: null, roeD: null, dy: 0,
-        kn: r.kn, ret12: ret12(r.fv.px), r, w: Math.max(+s.w || 0, 0) };
+        kn: r.kn, ytm: f0.ytm, dur: f0.dur, ret12: ret12(r.fv.px), r, w: Math.max(+s.w || 0, 0) };
       return { t: s.t, n: f0.n, s: f0.s, kind: 'aktie', x: f0.x, cty: P.country(s.t, f0.x), mcap: f0.mcap, px: f0.px, roe: roe ? roe.v : null, roeD: roe ? roe.d : null,
         dy: r.now && r.now.dy != null ? r.now.dy : (!r.m.payout || !(r.m.payout.d || []).length ? 0 : null), ret12: ret12(r.fv && r.fv.px), r, w: Math.max(+s.w || 0, 0) };
     });
@@ -3449,12 +3457,12 @@ window.renderPortfolio = async function () {
         `${cm == null ? 'Für die Rechnung braucht es mindestens 3 Aktien mit 12-Monats-Kurs.' : `Zusammenhang zwischen Ihren Übergewichten (gegenüber λ*) und der Kursentwicklung der letzten 12 Monate: ${nf(cm, 2)} (−1 bis +1). Positiv = Sie halten mehr von den Gewinnern (Trend folgen), negativ = mehr von den Verlierern (kontrazyklisch).`} Kontrazyklisch heißt in den Quellen vor allem: regelmäßig auf feste Zielgewichte zurück umschichten. Reserve ${nf(res * 100, 0)} %${res >= 0.1 ? ' vorhanden' : ': zu klein, um in Krisen nachzukaufen'}.`));
       const am = ck.asMkt, near = am != null && am < 0.2;
       cards.push(card('Nähe zum Marktgewicht', near ? 'n0' : 'g1', near ? 'fast Index-Gewichtung' : 'eigenständig',
-        `Abweichung vom Marktgewicht (nach Börsenwert) derselben Aktien: ${pc(am)}. Hens im Video: Wer nur nach Börsenwert kauft (z. B. MSCI World), kauft, was schon gestiegen ist, und folgt damit dem Trend. Faustregel: unter 20 % Abweichung = praktisch Index-Gewichtung.${npW > 0 ? ' Krypto und Rohstoffe haben hier kein Marktgewicht (kein Börsenwert im Datensatz).' : ''}`));
+        `Abweichung vom Marktgewicht (nach Börsenwert) derselben Aktien: ${pc(am)}. Hens im Video: Wer nur nach Börsenwert kauft (z. B. MSCI World), kauft, was schon gestiegen ist, und folgt damit dem Trend. Faustregel: unter 20 % Abweichung = praktisch Index-Gewichtung.${npW > 0 ? ' Krypto, Rohstoffe und Anleihe-ETFs haben hier kein Marktgewicht (kein Börsenwert im Datensatz).' : ''}`));
       // Anlageklassen und Konsens der Nicht-Aktien
-      const shK = F.reduce((a, f, i) => a + (f.kind === 'krypto' ? W8.own[i] : 0), 0), shR = F.reduce((a, f, i) => a + (f.kind === 'rohstoff' ? W8.own[i] : 0), 0);
-      const xs = F.filter(f => f.kind !== 'aktie'), nBull = xs.filter(f => f.kn >= 4).length, nBear = xs.filter(f => f.kn != null && f.kn <= 2).length;
+      const shK = F.reduce((a, f, i) => a + (f.kind === 'krypto' ? W8.own[i] : 0), 0), shR = F.reduce((a, f, i) => a + (f.kind === 'rohstoff' ? W8.own[i] : 0), 0), shA = F.reduce((a, f, i) => a + (f.kind === 'anleihe' ? W8.own[i] : 0), 0);
+      const xs = F.filter(f => f.kind === 'krypto' || f.kind === 'rohstoff'), nBull = xs.filter(f => f.kn >= 4).length, nBear = xs.filter(f => f.kn != null && f.kn <= 2).length;
       cards.push(card('Anlageklassen', shK > 0.2 ? 'r1' : npW > 0 ? 'g1' : 'n0', shK > 0.2 ? 'viel Krypto' : npW > 0 ? 'gemischt' : 'nur Aktien',
-        `Aktien ${pc(1 - npW)}, Krypto ${pc(shK)}, Rohstoffe ${pc(shR)} (Ihre Gewichte, ohne Reserve).${xs.length ? ` Konsens heute (6 Indikatoren): ${nBull} grün, ${nBear} rot, ${xs.length - nBull - nBear} gelb von ${xs.length}.` : ''} Die Quellen nennen Anlageklassen als Teil der Streuung, aber keine Anteile. Eigene Faustregel: über 20 % Krypto = sehr schwankungsanfällig.`));
+        `Aktien ${pc(1 - npW)}, Anleihen ${pc(shA)}, Krypto ${pc(shK)}, Rohstoffe ${pc(shR)} (Ihre Gewichte, ohne Reserve).${xs.length ? ` Konsens heute (6 Indikatoren): ${nBull} grün, ${nBear} rot, ${xs.length - nBull - nBear} gelb von ${xs.length}.` : ''} Die Quellen nennen Anlageklassen als Teil der Streuung, aber keine Anteile. Eigene Faustregel: über 20 % Krypto = sehr schwankungsanfällig.`));
     }
     let h = `<section class="panel"><div class="ph"><span>Prüfung: breit, fundamental, kontrazyklisch?</span><span class="eyebrow">${K} Werte${npW > 0 ? ` (${F.filter(f => f.kind === 'aktie').length} Aktien)` : ''}${miss.length ? ' · ohne Daten: ' + esc(miss.join(', ')) : ''}</span></div><div class="pb">
       <div class="pf-cards">${cards.join('')}</div>
@@ -3462,16 +3470,16 @@ window.renderPortfolio = async function () {
 
     // ---------- Gewichte je Firma
     const dev = F.map((f, i) => lamRef ? W8.own[i] - lamRef[i] : null);
-    const hint = f => f.kind !== 'aktie' ? `keine Zahlungen, λ* 0 % · Konsens ${KONS(f.kn)}` : [f.roe == null ? 'keine Eigenkapitalrendite' : f.roe <= 0 ? 'Verlust' : f.roe > 100 ? 'Eigenkapitalrendite über 100 % (kleines Eigenkapital, z. B. nach Aktienrückkäufen)' : '', f.dy == null ? 'Dividende unbekannt' : f.dy <= 0 ? 'keine Dividende' : ''].filter(Boolean).join(' · ');
+    const hint = f => f.kind === 'anleihe' ? `Anleihe-ETF: λ* hier 0 % (Regel des Papers für Aktien) · Rendite ${f.ytm != null ? nf(f.ytm, 2) + ' %' : '–'} · Duration ${f.dur != null ? nf(f.dur, 1) + ' J.' : '–'}` : f.kind !== 'aktie' ? `keine Zahlungen, λ* 0 % · Konsens ${KONS(f.kn)}` : [f.roe == null ? 'keine Eigenkapitalrendite' : f.roe <= 0 ? 'Verlust' : f.roe > 100 ? 'Eigenkapitalrendite über 100 % (kleines Eigenkapital, z. B. nach Aktienrückkäufen)' : '', f.dy == null ? 'Dividende unbekannt' : f.dy <= 0 ? 'keine Dividende' : ''].filter(Boolean).join(' · ');
     const chipDev = d => d == null ? '–' : `<span class="fv-chip ${d > 0.02 ? 'r1' : d < -0.02 ? 'g1' : 'n0'}">${d > 0 ? '+' : ''}${nf(d * 100, 1)} Pp.</span>`;
     h += `<section class="panel"><div class="ph"><span>Gewichte je ${npW > 0 ? 'Wert' : 'Aktie'}: Ihre, Markt, 1/K, λ*</span><span class="eyebrow">Bezug für Über-/Untergewicht</span></div><div class="pb">
       <div class="seg" id="pfRef">${['gew', 'div'].filter(k => W8[k]).map(k => `<button type="button" data-v="${k}" aria-pressed="${k === ref}">${esc(REFLAB[k])}</button>`).join('')}</div>
       ${legend(['own', 'mkt', 'eq', 'gew', 'div'].filter(id => W8[id]))}
       <div class="pf-chart" id="pfDots"></div>
       <div class="pf-scroll"><table class="rc pf-tbl" style="min-width:0"><thead><tr><th>Ticker</th><th style="text-align:left">Name</th><th style="text-align:left">Sektor</th><th style="text-align:left">Land</th><th>Ihre</th><th>Betrag</th><th>Markt</th><th>1/K</th><th>λ* Gewinn (GPO)</th><th>λ* Dividenden</th><th>Über/Unter zu λ*</th><th>Kurs 12 Monate</th><th style="text-align:left">Hinweis</th></tr></thead><tbody>
-      ${F.map((f, i) => `<tr><td><b>${esc(f.t)}</b></td><td style="text-align:left" class="pf-nm" title="${esc(f.n)}">${esc(f.n)}</td><td style="text-align:left" class="dim">${esc(f.kind === 'rohstoff' ? 'Rohstoffe · ' + f.sub : sek(f.s))}</td><td style="text-align:left" class="dim">${esc(f.cty)}</td><td><b>${pc(W8.own[i])}</b></td><td>${nf(W8.own[i] * (1 - res) * betrag, 0)}</td><td>${W8.mkt && NP[i] === false ? pc(W8.mkt[i]) : '–'}</td><td>${pc(W8.eq[i])}</td><td>${W8.gew && (f.roe != null || NP[i]) ? pc(W8.gew[i]) : '–'}</td><td>${W8.div && f.dy != null ? pc(W8.div[i]) : '–'}</td><td>${chipDev(dev[i])}</td><td class="${f.ret12 > 0 ? 'fi-up' : f.ret12 < 0 ? 'fi-dn' : ''}">${f.ret12 == null ? '–' : (f.ret12 > 0 ? '+' : '') + pc(f.ret12)}</td><td style="text-align:left" class="dim">${esc(hint(f))}</td></tr>`).join('')}
+      ${F.map((f, i) => `<tr><td><b>${esc(f.t)}</b></td><td style="text-align:left" class="pf-nm" title="${esc(f.n)}">${esc(f.n)}</td><td style="text-align:left" class="dim">${esc(f.kind === 'rohstoff' ? 'Rohstoffe · ' + f.sub : f.kind === 'anleihe' ? 'Anleihen · ' + f.sub : sek(f.s))}</td><td style="text-align:left" class="dim">${esc(f.cty)}</td><td><b>${pc(W8.own[i])}</b></td><td>${nf(W8.own[i] * (1 - res) * betrag, 0)}</td><td>${W8.mkt && NP[i] === false ? pc(W8.mkt[i]) : '–'}</td><td>${pc(W8.eq[i])}</td><td>${W8.gew && (f.roe != null || NP[i]) ? pc(W8.gew[i]) : '–'}</td><td>${W8.div && f.dy != null ? pc(W8.div[i]) : '–'}</td><td>${chipDev(dev[i])}</td><td class="${f.ret12 > 0 ? 'fi-up' : f.ret12 < 0 ? 'fi-dn' : ''}">${f.ret12 == null ? '–' : (f.ret12 > 0 ? '+' : '') + pc(f.ret12)}</td><td style="text-align:left" class="dim">${esc(hint(f))}</td></tr>`).join('')}
       </tbody></table></div>
-      <div class="note" style="max-width:none"><b>So gerechnet.</b> <b>Ihre</b> = Ihre Zahlen in Prozent; Betrag = Anteil × Anlagebetrag × (1 − Reserve). <b>Markt</b> = Börsenwert ÷ Summe (wie ein Indexfonds). <b>1/K</b> = jede Aktie gleich (im Paper „illusionäre Diversifikation“). <b>λ* Gewinn (GPO)</b> = Eigenkapitalrendite des letzten Geschäftsjahres × Börsenwert, auf 100 % gerechnet; das ist die Regel, die das Paper (S. 11) für den GPO herleitet: λ* = erwarteter Anteil am Gewinnvolumen. Firmen mit Verlust bekommen 0 %. <b>λ* Dividenden</b> = heutige Dividendensumme (Dividendenrendite 12 Monate × Börsenwert), auf 100 % gerechnet: die relative Dividende, nach der λ* im Modell definiert ist. <b>Über/Unter</b> = Ihr Gewicht minus λ* in Prozentpunkten (rot = mehr als λ*, grün = weniger). Pp. = Prozentpunkte.${W8.flags.divNA.length ? ` <b>Dividende unbekannt</b> (in λ* Dividenden mit 0 % gerechnet): ${esc(W8.flags.divNA.join(', '))}.` : ''}${W8.flags.gewNA.length ? ` <b>Ohne Eigenkapitalrendite</b> (in der GPO-Regel mit 0 %): ${esc(W8.flags.gewNA.join(', '))}.` : ''}${W8.flags.noPay.length ? ` <b>Krypto und Rohstoffe</b> (${esc(W8.flags.noPay.join(', '))}) zahlen weder Dividende noch Gewinn: λ* gibt ihnen 0 %; ein Marktgewicht haben sie hier nicht (Markt = nur die Aktien).` : ''}</div>
+      <div class="note" style="max-width:none"><b>So gerechnet.</b> <b>Ihre</b> = Ihre Zahlen in Prozent; Betrag = Anteil × Anlagebetrag × (1 − Reserve). <b>Markt</b> = Börsenwert ÷ Summe (wie ein Indexfonds). <b>1/K</b> = jede Aktie gleich (im Paper „illusionäre Diversifikation“). <b>λ* Gewinn (GPO)</b> = Eigenkapitalrendite des letzten Geschäftsjahres × Börsenwert, auf 100 % gerechnet; das ist die Regel, die das Paper (S. 11) für den GPO herleitet: λ* = erwarteter Anteil am Gewinnvolumen. Firmen mit Verlust bekommen 0 %. <b>λ* Dividenden</b> = heutige Dividendensumme (Dividendenrendite 12 Monate × Börsenwert), auf 100 % gerechnet: die relative Dividende, nach der λ* im Modell definiert ist. <b>Über/Unter</b> = Ihr Gewicht minus λ* in Prozentpunkten (rot = mehr als λ*, grün = weniger). Pp. = Prozentpunkte.${W8.flags.divNA.length ? ` <b>Dividende unbekannt</b> (in λ* Dividenden mit 0 % gerechnet): ${esc(W8.flags.divNA.join(', '))}.` : ''}${W8.flags.gewNA.length ? ` <b>Ohne Eigenkapitalrendite</b> (in der GPO-Regel mit 0 %): ${esc(W8.flags.gewNA.join(', '))}.` : ''}${W8.flags.noPay.length ? ` <b>Krypto, Rohstoffe und Anleihe-ETFs</b> (${esc(W8.flags.noPay.join(', '))}): Krypto und Rohstoffe zahlen weder Dividende noch Gewinn; Anleihe-ETFs zahlen Zinsen, die λ*-Regel des Papers ist aber für Aktien (Gewinn bzw. Dividende × Börsenwert) hergeleitet. λ* gibt ihnen deshalb 0 %; ein Marktgewicht haben sie hier nicht (Markt = nur die Aktien).` : ''}</div>
     </div></section>`;
 
     // ---------- Krypto und Rohstoffe: Kennzahlen
@@ -3479,12 +3487,12 @@ window.renderPortfolio = async function () {
     if (XS.length) {
       const kz = f => { const pm = P.monthMap(f.r.fv.px), ks = [...pm.keys()].sort().slice(-61), r = ks.slice(1).map((m, j) => pm.get(m) / pm.get(ks[j]) - 1);
         return r.length >= 12 ? { ...P.stats(r), von: ks[0], bis: ks[ks.length - 1] } : null; };
-      h += `<section class="panel"><div class="ph"><span>Krypto und Rohstoffe: Kennzahlen</span><span class="eyebrow">Konsens wie im Reiter „Krypto / Rohstoffe“</span></div><div class="pb">
-        <div class="pf-scroll"><table class="rc pf-tbl" style="min-width:0"><thead><tr><th style="text-align:left">Name</th><th style="text-align:left">Gruppe</th><th>Ihre</th><th>Konsens heute</th><th>Kurs</th><th>12 Monate</th><th>Rendite pro Jahr</th><th>Schwankung pro Jahr</th><th>Größter Verlust</th></tr></thead><tbody>
+      h += `<section class="panel"><div class="ph"><span>Krypto, Rohstoffe und Anleihen: Kennzahlen</span><span class="eyebrow">Konsens wie im Reiter „Krypto / Rohstoffe“, Anleihen wie unter „Unternehmensbewertung · Anleihen“</span></div><div class="pb">
+        <div class="pf-scroll"><table class="rc pf-tbl" style="min-width:0"><thead><tr><th style="text-align:left">Name</th><th style="text-align:left">Gruppe</th><th>Ihre</th><th>Konsens heute bzw. Rendite · Duration</th><th>Kurs</th><th>12 Monate</th><th>Rendite pro Jahr</th><th>Schwankung pro Jahr</th><th>Größter Verlust</th></tr></thead><tbody>
         ${XS.map(([f, i]) => { const k = kz(f), n = f.kn, cls = n == null ? 'n0' : n >= 4 ? 'g1' : n <= 2 ? 'r1' : 'n0';
-          return `<tr><td style="text-align:left"><b>${esc(f.n)}</b> <span class="dim">${esc(f.t)}</span></td><td style="text-align:left" class="dim">${esc(f.sub)}</td><td><b>${pc(W8.own[i])}</b></td><td><span class="fv-chip ${cls}">${esc(KONS(n))}</span></td><td>${nf(f.px, f.px >= 100 ? 0 : f.px >= 1 ? 2 : 4)}${f.r.einheit && f.kind === 'rohstoff' ? ' <span class="dim">' + esc(f.r.einheit) + '</span>' : ''}</td><td class="${f.ret12 > 0 ? 'fi-up' : f.ret12 < 0 ? 'fi-dn' : ''}">${f.ret12 == null ? '–' : (f.ret12 > 0 ? '+' : '') + pc(f.ret12)}</td><td>${k ? pc(k.cagr) : '–'}</td><td>${k ? pc(k.vol) : '–'}</td><td class="fi-dn" title="${k ? mon(k.von) + '–' + mon(k.bis) : ''}">${k ? pc(k.mdd) : '–'}</td></tr>`; }).join('')}
+          return `<tr><td style="text-align:left"><b>${esc(f.n)}</b> <span class="dim">${esc(f.t)}</span></td><td style="text-align:left" class="dim">${esc(f.sub)}</td><td><b>${pc(W8.own[i])}</b></td><td>${f.kind === 'anleihe' ? `${f.ytm != null ? nf(f.ytm, 2) + ' %' : '–'} · ${f.dur != null ? nf(f.dur, 1) + ' J.' : '–'}` : `<span class="fv-chip ${cls}">${esc(KONS(n))}</span>`}</td><td>${nf(f.px, f.px >= 100 ? 0 : f.px >= 1 ? 2 : 4)}${f.r.einheit && f.kind === 'rohstoff' ? ' <span class="dim">' + esc(f.r.einheit) + '</span>' : ''}</td><td class="${f.ret12 > 0 ? 'fi-up' : f.ret12 < 0 ? 'fi-dn' : ''}">${f.ret12 == null ? '–' : (f.ret12 > 0 ? '+' : '') + pc(f.ret12)}</td><td>${k ? pc(k.cagr) : '–'}</td><td>${k ? pc(k.vol) : '–'}</td><td class="fi-dn" title="${k ? mon(k.von) + '–' + mon(k.bis) : ''}">${k ? pc(k.mdd) : '–'}</td></tr>`; }).join('')}
         </tbody></table></div>
-        <div class="note" style="max-width:none"><b>So gerechnet.</b> Konsens: 6 Indikatoren (Sentiment, Momentum, Crash-Warnung, HMM, ATR Flux, MS-AR), grün bei 4–6 bullisch, rot bei 0–2; Verlauf und Backtest im Reiter „Krypto / Rohstoffe“. Rendite, Schwankung und größter Verlust aus Monatsschlusskursen der letzten bis zu 5 Jahre (${(() => { const k = XS.map(([f]) => kz(f)).filter(Boolean); return k.length ? mon(k.map(x => x.von).sort().pop()) + ' bis ' + mon(k[0].bis) + ', ' : ''; })()}Kurs in Dollar, Rohstoffe: vorderster Future bei Yahoo, beim Kontraktwechsel kann der Kurs springen). Vergangene Werte, keine Prognose.</div></div></section>`;
+        <div class="note" style="max-width:none"><b>So gerechnet.</b> Konsens: 6 Indikatoren (Sentiment, Momentum, Crash-Warnung, HMM, ATR Flux, MS-AR), grün bei 4–6 bullisch, rot bei 0–2; Verlauf und Backtest im Reiter „Krypto / Rohstoffe“. Rendite, Schwankung und größter Verlust aus Monatsschlusskursen der letzten bis zu 5 Jahre (${(() => { const k = XS.map(([f]) => kz(f)).filter(Boolean); return k.length ? mon(k.map(x => x.von).sort().pop()) + ' bis ' + mon(k[0].bis) + ', ' : ''; })()}Kurs in Dollar, Rohstoffe: vorderster Future bei Yahoo, beim Kontraktwechsel kann der Kurs springen; Anleihe-ETFs: Kurs bereinigt um Ausschüttungen = Gesamtertrag, Rendite = gewichtete Rendite bis Fälligkeit, Duration = effektive Duration laut iShares). Vergangene Werte, keine Prognose.</div></div></section>`;
     }
 
     // ---------- Sektoren und Laender
@@ -3549,7 +3557,7 @@ window.renderPortfolio = async function () {
       if (K < 2) throw new Error('Für die Simulation braucht es mindestens 2 Werte.');
       // Krypto/Rohstoffe zahlen nichts: im Modell Zahlung 0 in jedem Jahr; gemeinsame Jahre nur aus den Aktien
       const maps = F.map(f => (f.kind !== 'aktie' ? null : annual(f.r, ST.simD))), SM = maps.filter(Boolean);
-      if (!SM.length) throw new Error('Die Simulation braucht Aktien: Krypto und Rohstoffe zahlen nichts, im Modell hätten alle Werte den Preis 0.');
+      if (!SM.length) throw new Error('Die Simulation braucht Aktien: Krypto, Rohstoffe und Anleihe-ETFs zahlen im Modell nichts, im Modell hätten alle Werte den Preis 0.');
       const yrs = [...SM[0].keys()].filter(y => SM.every(m => m.has(y))).sort((a, b) => a - b);
       const joint = yrs.length >= 5;
       const o = { T: 100, runs: 30, seed: ST.seed, lambda0: 0.05,
@@ -3602,6 +3610,214 @@ window.renderPortfolio = async function () {
 </script>
 
 <script>
+// Anleihen: Staatsanleihen, Unternehmensanleihen (Indizes), Anleihe-ETFs – Daten aus anleihen/index.json und anleihen/<id>.json
+window.renderAnleihen = async function () {
+  const $ = s => document.querySelector(s);
+  const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const nf = (v, d = 2) => v == null || !isFinite(v) ? '–' : Number(v).toLocaleString('de-DE', { minimumFractionDigits: d, maximumFractionDigits: d });
+  const fd = s => s ? String(s).slice(0, 10).split('-').reverse().join('.') : '–';
+  const bp = v => v == null || !isFinite(v) ? '–' : (v > 0 ? '+' : '') + nf(v, 0) + ' Bp';
+  const pc = (v, d = 1) => v == null || !isFinite(v) ? '–' : (v > 0 ? '+' : '') + nf(v, d) + ' %';
+  const lzN = v => v == null ? '' : v < 1 ? Math.round(v * 12) + ' M' : nf(v, v % 1 ? 1 : 0) + ' J';
+  const st = { get(k, d) { try { const v = localStorage.getItem('mlc_an_' + k); return v == null ? d : v; } catch (e) { return d; } },
+               set(k, v) { try { localStorage.setItem('mlc_an_' + k, v); } catch (e) {} } };
+  const css = getComputedStyle(document.documentElement), CV = n => css.getPropertyValue('--' + n).trim();
+  const C1 = CV('accent') || '#8b8ff8', C2 = CV('muted') || '#6c7682';
+  const IX = await (await fetch('anleihen/index.json', { cache: 'no-store' })).json();
+  const GR = [['staat', 'Staatsanleihen'], ['unternehmen', 'Unternehmensanleihen'], ['etf', 'Anleihe-ETFs']];
+  let grp = st.get('g', 'staat'); if (!GR.some(g => g[0] === grp)) grp = 'staat';
+  const IT = IX.items.filter(i => i.gruppe === grp);
+  let id = st.get('id_' + grp, null);
+  if (!IT.some(i => i.id === id)) id = (IT.find(i => i.id === 'us_10') || IT.find(i => i.id === 'ice_hy') || IT.find(i => i.id === 'etf_agg') || IT[0]).id;
+  const D = await (await fetch(`anleihen/${id}.json`, { cache: 'no-store' })).json();
+  const ETF = grp === 'etf', I = D.info || {}, P = D.positionen || null;
+  const subs = [...new Set(IT.map(i => i.sub))];
+  const opts = subs.map(s => `<optgroup label="${esc(s)}">${IT.filter(i => i.sub === s).map(i => `<option value="${esc(i.id)}"${i.id === id ? ' selected' : ''}>${esc(i.name)}</option>`).join('')}</optgroup>`).join('');
+  const kpi = (k, v, d) => `<div class="tile"><div class="k">${k}</div><div class="v">${v}</div><div class="d">${d}</div></div>`;
+  const ab = D.t && D.t.length ? fd(D.t[0]) : '–';
+  const kurzHist = D.t && D.t.length && D.t[0] > new Date(Date.parse(D.t[D.t.length - 1]) - 10 * 365.25 * 864e5).toISOString().slice(0, 10);
+  let tiles = '';
+  if (!ETF) {
+    tiles += kpi('Rendite', nf(D.y, 2) + ' %', `Effektive Jahresrendite bei Kauf heute und Halten bis zur Fälligkeit · Stand ${fd(D.stand)}`);
+    tiles += kpi('Änderung 1 Monat', bp(D.d1m), '1 Basispunkt (Bp) = 0,01 Prozentpunkte');
+    tiles += kpi('Änderung 1 Jahr', bp(D.d1y), 'Steigt die Rendite, fällt der Kurs laufender Anleihen');
+    tiles += kpi('52-Wochen-Spanne', `${nf(D.min52, 2)} – ${nf(D.max52, 2)} %`, 'Tiefste und höchste Rendite der letzten 12 Monate');
+    tiles += kpi(kurzHist ? `Perzentil seit ${ab}` : 'Perzentil 10 Jahre', D.perz10 == null ? '–' : nf(D.perz10, 0) + ' %', `Anteil der Wochen ${kurzHist ? 'seit ' + ab : 'der letzten 10 Jahre'} mit niedrigerer Rendite als heute`);
+    if (D.oas != null) {
+      tiles += kpi('Risikoaufschlag (OAS)', nf(D.oas, 0) + ' Bp', `Mehrrendite gegenüber gleich langen US-Staatsanleihen · Stand ${fd(D.oas_stand)}`);
+      tiles += kpi('Aufschlag Änderung 1 J', bp(D.oas_d1y), 'Steigender Aufschlag = Markt sieht mehr Ausfallrisiko');
+      tiles += kpi(kurzHist ? `Aufschlag-Perzentil seit ${ab}` : 'Aufschlag-Perzentil 10 J', D.oas_perz == null ? '–' : nf(D.oas_perz, 0) + ' %', 'Anteil der Zeit mit niedrigerem Aufschlag als heute');
+    }
+    const de = IX.items.find(i => i.id === 'de_10');
+    if (D.lz === 10 && de && D.id !== 'de_10' && de.y != null && D.y != null && String(de.stand).slice(0, 7) === String(D.stand).slice(0, 7))
+      tiles += kpi('Abstand zu Deutschland', bp(Math.round((D.y - de.y) * 100)), `Rendite minus 10-jährige Bundesanleihe (${nf(de.y, 2)} %), gleicher Monat`);
+    const k = D.kz;
+    if (k) {
+      tiles += kpi('Macaulay-Duration', nf(k.mac, 2) + ' J', 'Mittlere Kapitalbindung: wann man im Schnitt sein Geld zurückbekommt (zahlungsgewichtet)');
+      tiles += kpi('Modified Duration', nf(k.mod, 2), `Kursänderung in % je 1 Prozentpunkt Zinsänderung (Näherung): hier rund ${nf(k.mod, 1)} %`);
+      tiles += kpi('Konvexität', nf(k.konv, 1), 'Krümmung: der Kurs steigt bei Zinssenkung stärker, als er bei Zinsanstieg fällt');
+      tiles += kpi('DV01', nf(k.dv01, 4), 'Kursänderung je 100 Nennwert bei 1 Bp Zinsänderung');
+      tiles += kpi('Zins +1 Prozentpunkt', pc(k.auf1, 2), 'Kursänderung, exakt neu bewertet');
+      tiles += kpi('Zins −1 Prozentpunkt', pc(k.ab1, 2), 'Kursänderung, exakt neu bewertet');
+    }
+  } else {
+    tiles += kpi('Kurs', nf(D.px, 2) + ' $', `Schlusskurs · Stand ${fd(D.stand)}`);
+    tiles += kpi('Gesamtertrag 1 Jahr', pc(D.r1y), 'Kurs plus wieder angelegte Ausschüttungen');
+    tiles += kpi('Schwankung (Vola)', nf(D.vol, 1) + ' %', 'Jährliche Standardabweichung der Tagesrenditen');
+    tiles += kpi('Größter Verlust', nf(D.mdd, 1) + ' %', `Maximaler Rückgang vom Hoch (seit ${ab})`);
+    tiles += kpi('Effektive Duration', nf(I.duration, 2), `Kursänderung in % je 1 Prozentpunkt Zinsänderung (Näherung): rund ${nf(I.duration, 1)} %`);
+    tiles += kpi('Rendite bis Fälligkeit', I.ytm == null ? '–' : nf(I.ytm, 2) + ' %', 'Durchschnittliche Rendite der Anleihen im Fonds (YTM), vor Kosten');
+    tiles += kpi('Rendite im schlechtesten Fall', I.ytw == null ? '–' : nf(I.ytw, 2) + ' %', 'Yield to Worst: falls Emittenten vorzeitig kündigen');
+    if (I.oas != null) tiles += kpi('Risikoaufschlag (OAS)', nf(I.oas, 0) + ' Bp', 'Mehrrendite gegenüber Staatsanleihen gleicher Laufzeit');
+    tiles += kpi('SEC-Rendite 30 Tage', I.sec30 == null ? '–' : nf(I.sec30, 2) + ' %', 'Standardisierte Rendite nach Kosten (US-Aufsicht SEC)');
+    tiles += kpi('Ausschüttung 12 Monate', I.ausschuettung12 == null ? '–' : nf(I.ausschuettung12, 2) + ' %', 'Gezahlte Ausschüttungen der letzten 12 Monate geteilt durch Kurs');
+    tiles += kpi('Kosten (TER)', I.ter == null ? '–' : nf(I.ter, 2) + ' %', 'Jährliche Fondskosten');
+    tiles += kpi('Fondsvolumen', I.volumen == null ? '–' : nf(I.volumen / 1e9, 1) + ' Mrd. $', 'Verwaltetes Vermögen');
+    tiles += kpi('Ø Restlaufzeit', I.wam == null ? '–' : nf(I.wam, 2) + ' J', 'Gewichtete mittlere Restlaufzeit der Anleihen');
+    tiles += kpi('Ø Kupon', I.kupon == null ? '–' : nf(I.kupon, 2) + ' %', 'Gewichteter mittlerer Zinssatz der Anleihen');
+    tiles += kpi('Anzahl Anleihen', I.n_pos == null ? '–' : nf(I.n_pos, 0), 'Positionen im Fonds');
+    if (I.duration != null) tiles += kpi('Zins ±1 Prozentpunkt', `${pc(-I.duration, 1)} / ${pc(I.duration, 1)}`, 'Näherung über die Duration (Rechenwert, ohne Konvexität)');
+  }
+  // Zinskurve des Landes (nur Staatsanleihen)
+  const KV = !ETF && grp === 'staat' ? IX.kurven[D.id.split('_')[0]] : null;
+  const ZR = [[12, '1 J'], [60, '5 J'], [120, '10 J'], [0, 'Max']];
+  let mon = +st.get('m', 120); if (!ZR.some(z => z[0] === mon)) mon = 120;
+  const segs = (sid, list, cur) => `<div class="seg" id="${sid}">${list.map(([v, l]) => `<button type="button" data-v="${v}" aria-pressed="${String(v) === String(cur)}">${l}</button>`).join('')}</div>`;
+  const rows = IT.map(i => ETF
+    ? `<tr data-id="${esc(i.id)}"${i.id === id ? ' class="sel"' : ''}><td style="text-align:left">${esc(i.yahoo || '')}</td><td style="text-align:left;white-space:normal">${esc(i.sub)}</td><td>${nf(i.px, 2)}</td><td>${pc(i.r1y)}</td><td>${i.info && i.info.ytm != null ? nf(i.info.ytm, 2) + ' %' : '–'}</td><td>${nf(i.info && i.info.duration, 2)}</td><td>${i.info && i.info.ter != null ? nf(i.info.ter, 2) + ' %' : '–'}</td></tr>`
+    : `<tr data-id="${esc(i.id)}"${i.id === id ? ' class="sel"' : ''}><td style="text-align:left;white-space:normal">${esc(i.name)}</td><td>${nf(i.y, 2)} %</td><td>${bp(i.d1m)}</td><td>${bp(i.d1y)}</td><td>${i.oas != null ? nf(i.oas, 0) + ' Bp' : '–'}</td><td>${fd(i.stand)}</td></tr>`).join('');
+  const head = ETF ? '<th style="text-align:left">ETF</th><th style="text-align:left">Art</th><th>Kurs $</th><th>1 J</th><th>Rendite</th><th>Duration</th><th>TER</th>'
+    : '<th style="text-align:left">Anleihe</th><th>Rendite</th><th>1 M</th><th>1 J</th><th>Aufschlag</th><th>Stand</th>';
+  $('#anView').innerHTML = `<section class="panel">
+    <div class="ph"><span>Anleihen · ${esc(D.name)}</span><span class="eyebrow">Stand ${fd(D.stand)} · ${esc(D.quelle || '')}</span></div>
+    <div class="pb">
+      <div class="filters" style="align-items:flex-end">
+        <div class="fld"><label>Bereich</label>${segs('anGrp', GR, grp)}</div>
+        <div class="fld" style="min-width:min(100%,320px)"><label for="anSel">Anleihe</label><select id="anSel" class="fi-search">${opts}</select></div>
+        ${ETF && D.yahoo ? '<div class="fld"><label>Portfolio</label><span class="pf-btns"><button type="button" class="pf-btn" id="anPf" aria-pressed="false">＋ Ins Portfolio</button><button type="button" class="linkbtn" id="anPfGo">Portfolio öffnen →</button></span></div>' : ''}
+      </div>
+      ${D.hist_hinweis ? `<p class="note">${esc(D.hist_hinweis)}</p>` : ''}
+      ${ETF && I.seite ? `<p class="note">Fonds: ${esc(I.fonds || D.name)}${I.isin ? ' · ISIN ' + esc(I.isin) : ''} · Kennzahlen Stand ${esc(I.stand_kz || '–')} · <a href="${esc(I.seite)}" target="_blank" rel="noopener">Produktseite iShares</a></p>` : ''}
+      <div class="tiles" id="anTiles" style="margin-top:10px">${tiles}</div>
+      ${!ETF && D.kz ? '<p class="note">Duration, Konvexität, DV01 und ±1 Prozentpunkt sind Rechenwerte für eine Modell-Anleihe zum Kurs 100 (Kupon = heutige Rendite, jährliche Zahlung, Laufzeit wie angegeben; unter 1 Jahr ohne Kupon). Echte Anleihen mit anderem Kupon weichen leicht ab.</p>' : ''}
+      ${!ETF && !D.kz && grp === 'unternehmen' ? '<p class="note">Für Indizes ohne feste Laufzeit gibt es keine Modell-Duration; die Duration vergleichbarer Fonds steht unter „Anleihe-ETFs“ (z. B. HYG, LQD).</p>' : ''}
+    </div></section>
+  ${P ? `<section class="panel"><div class="ph"><span>Positionen laut Pflichtmeldung bei der SEC · Emittenten</span><span class="eyebrow">Stand ${fd(P.stand)} · Formular N-PORT, vierteljährlich, rund 2 Monate verzögert · <a href="${esc(P.quelle)}" target="_blank" rel="noopener">Meldung</a></span></div>
+    <div class="pb"><div class="tiles">${kpi('Anleihen', nf(P.n, 0), 'Einzelne Anleihen im Fonds')}${kpi('Emittenten', nf(P.n_emittenten, 0), 'Verschiedene Schuldner (Firmen, Staaten, Kommunen)')}${kpi('Ø Kupon', nf(P.kupon_mittel, 2) + ' %', 'Nach Anteil gewichteter Zinssatz')}${kpi('Ausgefallen', `${nf(P.ausgefallen, 0)} · ${nf(P.anteil_ausgefallen, 2)} %`, 'Anleihen mit Zahlungsausfall laut Meldung, Anteil am Fonds')}</div>
+    <div class="scroll-x" style="margin-top:10px"><table class="kr-bt" id="anTop"><thead><tr><th style="text-align:left">Emittent (größte 30)</th><th>Anteil</th><th>Anleihen</th><th style="text-align:left">Unternehmensbewertung</th></tr></thead><tbody>
+      ${P.top.map(e => `<tr><td style="text-align:left;white-space:normal">${esc(e.titel || e.name)}</td><td>${nf(e.anteil, 2)} %</td><td>${nf(e.n, 0)}</td><td style="text-align:left">${e.ticker ? `<button type="button" class="linkbtn" data-fi="${esc(e.ticker)}">${esc(e.ticker)} öffnen →</button>` : '<span class="dim">–</span>'}</td></tr>`).join('')}</tbody></table></div>
+    <div class="fld" style="margin-top:12px;max-width:420px"><label for="anPosQ">Alle ${nf(P.n, 0)} Anleihen durchsuchen (Emittent, CUSIP, Land)</label><input id="anPosQ" class="fi-search" type="search" placeholder="z. B. Ford, US345370, MX"></div>
+    <div class="scroll-x" style="margin-top:8px"><table class="kr-bt" id="anPos"><thead><tr><th style="text-align:left">Anleihe</th><th style="text-align:left">CUSIP</th><th>Kupon</th><th>Fällig</th><th>Anteil</th><th>Land</th></tr></thead><tbody></tbody></table></div>
+    <p class="note">Unternehmensbewertung verlinkt nur bei exakt gleichem Firmennamen (ohne Rechtsform), sonst „–“. Anteile ohne Bargeld und Derivate, daher zusammen unter 100 %.</p></div></section>` : ''}
+  <section class="panel"><div class="ph"><span>${ETF ? 'Kursverlauf (inkl. Ausschüttungen)' : 'Renditeverlauf'}</span>${segs('anZr', ZR, mon)}</div>
+    <div class="pb"><div class="kr-fig" id="anHist" style="height:260px"></div></div></section>
+  ${KV ? `<section class="panel"><div class="ph"><span>Zinskurve ${esc(KV.land)} · heute und vor einem Jahr</span><span class="eyebrow">Stand ${fd(KV.stand)} · ${esc(KV.quelle)}</span></div>
+    <div class="pb"><div class="kr-leg" style="justify-content:flex-start;margin-bottom:6px"><span><i style="background:${C1}"></i>Heute</span><span><i style="background:${C2}"></i>Vor einem Jahr</span></div>
+    <div class="kr-fig" id="anKurve" style="height:240px"></div>
+    <p class="note">Normal steigt die Kurve: lange Laufzeiten bringen mehr Zins. Liegen kurze Laufzeiten höher (inverse Kurve), erwartet der Markt meist Zinssenkungen.${KV.voll ? ' Für China wird die gesamte offizielle Kurve von ChinaBond gezeigt.' : ''}</p></div></section>` : ''}
+  <section class="panel"><div class="ph"><span>Übersicht · ${esc(GR.find(g => g[0] === grp)[1])}</span><span class="eyebrow">Zeile antippen zum Auswählen</span></div>
+    <div class="pb scroll-x"><table class="kr-bt" id="anTab"><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table></div></section>
+  <section class="panel"><div class="ph"><span>Begriffe kurz erklärt</span></div><div class="pb"><div class="kr-ex">
+    <div><b>Rendite (bis Fälligkeit):</b> Jährlicher Ertrag in %, wenn man die Anleihe heute kauft und bis zum Ende hält, inklusive Kupon und Kursgewinn oder -verlust.</div>
+    <div><b>Basispunkt (Bp):</b> 0,01 Prozentpunkte. Steigt die Rendite von 4,00 % auf 4,25 %, sind das +25 Bp.</div>
+    <div><b>Zins und Kurs:</b> Steigen die Marktzinsen, fallen die Kurse laufender Anleihen, und umgekehrt. Je länger die Laufzeit, desto stärker.</div>
+    <div><b>Macaulay-Duration:</b> Durchschnittliche Zeit in Jahren, bis man sein Geld zurückbekommt, gewichtet nach den Zahlungen.</div>
+    <div><b>Modified Duration:</b> Wie stark der Kurs auf den Zins reagiert: Duration 7,8 heißt etwa −7,8 % Kurs bei +1 Prozentpunkt Zins.</div>
+    <div><b>Konvexität:</b> Korrektur zur Duration. Bei großen Zinsänderungen fällt der Kurs etwas weniger und steigt etwas mehr, als die Duration allein sagt.</div>
+    <div><b>DV01:</b> Kursänderung je 100 Nennwert, wenn sich die Rendite um 1 Bp ändert.</div>
+    <div><b>Risikoaufschlag (Spread, OAS):</b> Mehrrendite einer Unternehmensanleihe gegenüber einer gleich langen Staatsanleihe, also der Preis für das Ausfallrisiko.</div>
+    <div><b>Investment Grade und High Yield:</b> Ratings von AAA bis BBB gelten als „Investment Grade“. Darunter (BB, B, CCC) ist „High Yield“ mit höherem Ausfallrisiko und höherer Rendite.</div>
+    <div><b>Yield to Worst:</b> Rendite, wenn der Emittent die Anleihe zum für den Anleger ungünstigsten Zeitpunkt kündigt.</div>
+    <div><b>Kommunen:</b> Anleihen von US-Bundesstaaten und Städten (Munis, z. B. ETF MUB). Die Zinsen sind in den USA meist steuerfrei, daher ist die Rendite niedriger.</div>
+    <div><b>Zinskurve:</b> Renditen eines Staates über alle Laufzeiten. Ihre Form zeigt, was der Markt für die Zinsen erwartet.</div>
+  </div><p class="note" style="margin-top:10px">Quellen: US Treasury (Fed H.15 über FRED), Japanisches Finanzministerium, EZB, Bank of England, Bank of Canada, Reserve Bank of Australia, SNB, ChinaBond, ICE BofA und Moody's (über FRED), iShares (BlackRock), Kurse von Yahoo. Einzelne Unternehmensanleihen mit Emittent folgen, sobald der FINRA-Zugang aktiv ist.</p></div></section>`;
+  // Liniengrafik mit Hover (Fadenkreuz + Tooltip)
+  const chart = (el, S, o) => {
+    const W = Math.max(280, el.clientWidth || 600), H = el.clientHeight || 240, L = 52, Rr = 14, T = 10, B = 24;
+    const xs = S.flatMap(s => s.x), ys = S.flatMap(s => s.y).filter(v => v != null && isFinite(v));
+    if (!ys.length) { el.innerHTML = '<div class="note">Keine Daten.</div>'; return; }
+    const fx = o.fx || (v => v);
+    let x0 = Math.min(...xs), x1 = Math.max(...xs); if (x1 === x0) x1 = x0 + 1;
+    let y0 = Math.min(...ys), y1 = Math.max(...ys); const pad = (y1 - y0) * 0.08 || 0.5; y0 -= pad; y1 += pad;
+    const X = v => L + (fx(v) - fx(x0)) / (fx(x1) - fx(x0)) * (W - L - Rr), Y = v => T + (y1 - v) / (y1 - y0) * (H - T - B);
+    let g = '';
+    for (let i = 0; i <= 4; i++) { const v = y0 + (y1 - y0) * i / 4; g += `<line x1="${L}" x2="${W - Rr}" y1="${Y(v).toFixed(1)}" y2="${Y(v).toFixed(1)}" style="stroke:var(--line)"/><text x="${L - 6}" y="${(Y(v) + 4).toFixed(1)}" text-anchor="end" style="font-size:11px;fill:var(--muted)">${o.fy(v)}</text>`; }
+    o.xt(x0, x1).forEach(([v, l]) => { g += `<text x="${X(v).toFixed(1)}" y="${H - 6}" text-anchor="middle" style="font-size:11px;fill:var(--muted)">${l}</text>`; });
+    S.forEach(s => {
+      let d = '', pen = false;
+      s.x.forEach((xv, i) => { const yv = s.y[i]; if (yv == null || !isFinite(yv)) { pen = false; return; } d += (pen ? 'L' : 'M') + X(xv).toFixed(1) + ' ' + Y(yv).toFixed(1); pen = true; });
+      g += `<path d="${d}" fill="none" stroke="${s.col}" stroke-width="2" stroke-linejoin="round"/>`;
+      if (o.dots) s.x.forEach((xv, i) => { if (s.y[i] != null) g += `<circle cx="${X(xv).toFixed(1)}" cy="${Y(s.y[i]).toFixed(1)}" r="4" fill="${s.col}" style="stroke:var(--panel)" stroke-width="2"/>`; });
+    });
+    el.innerHTML = `<svg viewBox="0 0 ${W} ${H}" width="100%" height="${H}" role="img" aria-label="${esc(o.label)}">${g}<line class="an-x" y1="${T}" y2="${H - B}" style="stroke:var(--line-2)" visibility="hidden"/></svg><div class="kr-tip" hidden></div>`;
+    const svg = el.querySelector('svg'), tip = el.querySelector('.kr-tip'), cl = el.querySelector('.an-x');
+    const near = (s, xv) => { let j = 0, dd = Infinity; s.x.forEach((q, i) => { const d = Math.abs(fx(q) - fx(xv)); if (d < dd && s.y[i] != null) { dd = d; j = i; } }); return j; };
+    const move = e => {
+      const r = svg.getBoundingClientRect(), px = (e.clientX - r.left) * W / r.width;
+      if (px < L || px > W - Rr) { tip.hidden = true; cl.setAttribute('visibility', 'hidden'); return; }
+      const xq = fx(x0) + (px - L) / (W - L - Rr) * (fx(x1) - fx(x0)), s0 = S[0];
+      let bi = 0, bd = Infinity; s0.x.forEach((q, i) => { const d = Math.abs(fx(q) - xq); if (d < bd) { bd = d; bi = i; } });
+      const xv = s0.x[bi]; cl.setAttribute('x1', X(xv)); cl.setAttribute('x2', X(xv)); cl.setAttribute('visibility', 'visible');
+      tip.innerHTML = `<b>${o.tx(xv)}</b>` + S.map(s => { const j = near(s, xv); return `<br><span style="color:${s.col}">●</span> ${esc(s.name)}: ${o.fy(s.y[j], true)}${S.length > 1 && s.x[j] !== xv ? ' (' + o.tx(s.x[j]) + ')' : ''}`; }).join('');
+      tip.hidden = false; const tx = (X(xv) / W) * r.width;
+      tip.style.left = Math.max(0, Math.min(tx + 12, r.width - tip.offsetWidth - 4)) + 'px'; tip.style.top = '6px';
+    };
+    svg.addEventListener('pointermove', move); svg.addEventListener('pointerdown', move);
+    svg.addEventListener('pointerleave', e => { if (e.pointerType === 'touch') return; tip.hidden = true; cl.setAttribute('visibility', 'hidden'); });
+  };
+  const jahrTicks = (a, b) => { const y0 = new Date(a).getUTCFullYear() + 1, y1 = new Date(b).getUTCFullYear(), st2 = Math.max(1, Math.ceil((y1 - y0 + 1) / 7)), out = [];
+    for (let y = y0; y <= y1; y += st2) out.push([Date.UTC(y, 0, 1), String(y)]); return out.length ? out : [[a, fd(new Date(a).toISOString())]]; };
+  const drawHist = () => {
+    const tt = D.t || [], vv = ETF ? (D.close || []) : (D.yv || []);
+    if (!tt.length) { $('#anHist').innerHTML = '<div class="note">Keine Historie verfügbar.</div>'; return; }
+    const last = Date.parse(tt[tt.length - 1]), von = mon ? last - mon * 30.44 * 864e5 : -Infinity;
+    const x = [], y = []; tt.forEach((t, i) => { const ms = Date.parse(t); if (ms >= von) { x.push(ms); y.push(vv[i]); } });
+    chart($('#anHist'), [{ x, y, col: C1, name: ETF ? 'Kurs' : 'Rendite' }], {
+      label: ETF ? 'Kursverlauf' : 'Renditeverlauf', xt: jahrTicks, tx: ms => fd(new Date(ms).toISOString()),
+      fy: v => v == null ? '–' : ETF ? nf(v, 2) + ' $' : nf(v, 2) + ' %' });
+  };
+  drawHist();
+  if (KV) {
+    const hz = KV.voll || KV.heute, vj = KV.vorjahr || [];
+    const S = [{ x: hz.map(p => p[0]), y: hz.map(p => p[1]), col: C1, name: 'Heute' }];
+    if (vj.length) S.push({ x: vj.map(p => p[0]), y: vj.map(p => p[1]), col: C2, name: 'Vor einem Jahr' });
+    chart($('#anKurve'), S, { label: 'Zinskurve', fx: v => Math.sqrt(Math.max(0, v)), dots: !KV.voll,
+      xt: (a, b) => [0.25, 1, 2, 5, 10, 20, 30, 40].filter(v => v >= a && v <= b).map(v => [v, lzN(v)]),
+      tx: v => 'Laufzeit ' + (lzN(v) || '0 M'), fy: v => v == null ? '–' : nf(v, 2) + ' %' });
+  }
+  if (P) {
+    const posRows = q => { q = (q || '').trim().toLowerCase(); const L = (q ? P.pos.filter(x => [x[0], x[1], x[5]].some(v => String(v || '').toLowerCase().includes(q))) : P.pos).slice(0, 50);
+      $('#anPos tbody').innerHTML = L.map(x => `<tr><td style="text-align:left;white-space:normal">${esc(x[0])}${x[6] ? ' <span class="q lo">ausgefallen</span>' : ''}</td><td style="text-align:left">${esc(x[1] || '–')}</td><td>${x[2] == null ? '–' : nf(x[2], 3) + ' %'}</td><td>${fd(x[3])}</td><td>${nf(x[4], 3)} %</td><td>${esc(x[5] || '–')}</td></tr>`).join('')
+        + `<tr><td colspan="6" class="dim" style="text-align:left">${q ? `${nf(L.length, 0)} Treffer gezeigt (höchstens 50)` : 'Die 50 größten Positionen; Suche zeigt alle passenden (höchstens 50)'}</td></tr>`; };
+    posRows('');
+    $('#anPosQ').addEventListener('input', e => posRows(e.target.value));
+    $('#anTop').addEventListener('click', e => { const b = e.target.closest('button[data-fi]'); if (!b) return;
+      try { const st = JSON.parse(localStorage.getItem('mlc_fi_state') || '{}') || {}; st.t = b.dataset.fi; st.per = st.per || {};
+        localStorage.setItem('mlc_fi_state', JSON.stringify(st)); localStorage.setItem('mlc_fi_art', 'firmen'); } catch (er) {}
+      location.reload(); });
+  }
+  $('#anZr').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; mon = +b.dataset.v; st.set('m', mon);
+    document.querySelectorAll('#anZr button').forEach(x => x.setAttribute('aria-pressed', x === b)); drawHist(); });
+  $('#anGrp').addEventListener('click', e => { const b = e.target.closest('button'); if (!b || b.dataset.v === grp) return; st.set('g', b.dataset.v); window.renderAnleihen(); });
+  $('#anSel').addEventListener('change', e => { st.set('id_' + grp, e.target.value); window.renderAnleihen(); });
+  $('#anTab').addEventListener('click', e => { const tr = e.target.closest('tr[data-id]'); if (!tr || tr.dataset.id === id) return; st.set('id_' + grp, tr.dataset.id); window.renderAnleihen(); window.scrollTo({ top: 0 }); });
+  if ($('#anPf')) {
+    const pfGet = () => { try { return JSON.parse(localStorage.getItem('mlc_pf') || '{}') || {}; } catch (e) { return {}; } };
+    const pfLab = () => { const on = (pfGet().sel || []).some(x => x.t === D.yahoo), b = $('#anPf'); b.textContent = on ? '✓ Im Portfolio (entfernen)' : '＋ Ins Portfolio'; b.setAttribute('aria-pressed', String(on)); };
+    pfLab();
+    $('#anPf').addEventListener('click', () => {
+      const s = pfGet(); s.sel = Array.isArray(s.sel) ? s.sel : [];
+      const k = s.sel.findIndex(x => x.t === D.yahoo);
+      if (k >= 0) s.sel.splice(k, 1); else if (s.sel.length < 100) s.sel.push({ t: D.yahoo, w: 1 });
+      try { localStorage.setItem('mlc_pf', JSON.stringify(s)); } catch (e) {}
+      pfLab();
+    });
+    $('#anPfGo').addEventListener('click', () => { try { localStorage.setItem('mlc_mode', 'portfolio'); } catch (e) {} location.hash = 'portfolio'; location.reload(); });
+  }
+};
+</script>
+
+<script>
 (async function () {
   const $ = s => document.querySelector(s);
   let D;
@@ -3621,7 +3837,18 @@ window.renderPortfolio = async function () {
     return;
   }
   if (MODE === 'firmen') {
-    $('#macroView').hidden = true; $('#fiView').hidden = false;
+    let ART = 'firmen'; try { ART = localStorage.getItem('mlc_fi_art') === 'anleihen' ? 'anleihen' : 'firmen'; } catch (e) {}
+    $('#macroView').hidden = true; $('#fiArtBar').hidden = false;
+    document.querySelectorAll('#fiArt button').forEach(b => { b.setAttribute('aria-pressed', b.dataset.v === ART);
+      b.addEventListener('click', () => { if (b.dataset.v === ART) return; try { localStorage.setItem('mlc_fi_art', b.dataset.v); } catch (e) {} location.reload(); }); });
+    if (ART === 'anleihen') {
+      $('#anView').hidden = false;
+      document.querySelector('.brand .sub').textContent = 'Anleihen · Staaten, Unternehmen, Kommunen, ETFs · Rendite, Duration, Risikoaufschlag';
+      try { await window.renderAnleihen(); }
+      catch (e) { $('#anView').innerHTML = '<div class="panel err">Die Anleihedaten (anleihen/index.json) konnten nicht geladen werden. Bitte die Seite neu laden.</div>'; console.error(e); }
+      return;
+    }
+    $('#fiView').hidden = false;
     document.querySelector('.brand .sub').textContent = 'Unternehmensbewertung · S&P 500, Nasdaq 100, Dow Jones · SEC-Jahresberichte';
     try { await window.renderFirmen(); }
     catch (e) { $('#fiView').innerHTML = '<div class="panel err">Die Unternehmensdaten (firmen_index.json) konnten nicht geladen werden. Bitte die Seite neu laden.</div>'; console.error(e); }

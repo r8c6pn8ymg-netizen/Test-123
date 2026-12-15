@@ -10,7 +10,7 @@ const ROOT = __dirname + path.sep;
   let bad = 0;
   const ANDERE_DA = fs.existsSync(ROOT + 'output/data_andere.json');   // Reiter "Andere Modelle" (Familie 2)
   for (const tab0 of ['alfred', 'fred', 'alfred-top50', 'fred-top50', 'alfred-alle', 'fred-alle',
-    ...(ANDERE_DA ? ['alfred-andere', 'fred-andere'] : []), 'faktoren', 'termine', 'statistik', 'makrodaten', 'rohstoffe', 'firmen', 'portfolio', 'sentiment', ...(fs.existsSync(ROOT + 'output/krypto/bitcoin.json') ? ['krypto'] : [])]) {
+    ...(ANDERE_DA ? ['alfred-andere', 'fred-andere'] : []), 'faktoren', 'termine', 'statistik', 'makrodaten', 'rohstoffe', 'firmen', 'portfolio', 'sentiment', ...(fs.existsSync(ROOT + 'output/krypto/bitcoin.json') ? ['krypto'] : []), ...(fs.existsSync(ROOT + 'output/anleihen/index.json') ? ['anleihen'] : [])]) {
     // FX: ohne Zusatz = offizielle Auswahl (Standard beim Laden), -top50 = Top 50 je Waehrung (fruehere Regel), -alle = alle Kandidaten
     if (process.env.NUR && !process.env.NUR.split(',').includes(tab0)) continue;   // Entwicklung: nur einzelne Reiter (NUR=portfolio,firmen)
     const tab = tab0.split('-')[0], VIEW = tab0.split('-')[1] || 'offiziell', ALLE = VIEW !== 'offiziell', FX = tab === 'alfred' || tab === 'fred';
@@ -24,8 +24,9 @@ const ROOT = __dirname + path.sep;
         if (!fs.existsSync(file)) return r.fulfill({ status: 404, body: '' });
         r.fulfill({ body: fs.readFileSync(file), contentType: f.endsWith('.json') ? 'application/json' : f.endsWith('.js') ? 'text/javascript' : 'text/html; charset=utf-8' });
       });
-      await p.goto('http://cockpit.test/index.html' + (FX && VIEW !== 'offiziell' ? '?ansicht=' + VIEW : '') + '#' + tab);  // offiziell = ohne Parameter (Standard)
-      await p.waitForTimeout(tab === 'statistik' ? 4000 : tab === 'firmen' || tab === 'portfolio' ? 2500 : 1500);
+      if (tab === 'anleihen') await p.addInitScript(() => { try { if (!sessionStorage.getItem('pc_an')) { sessionStorage.setItem('pc_an', '1'); localStorage.setItem('mlc_fi_art', 'anleihen'); } } catch (e) {} });   // Unternehmensbewertung -> Umschalter "Anleihen"
+      await p.goto('http://cockpit.test/index.html' + (FX && VIEW !== 'offiziell' ? '?ansicht=' + VIEW : '') + '#' + (tab === 'anleihen' ? 'firmen' : tab));  // offiziell = ohne Parameter (Standard)
+      await p.waitForTimeout(tab === 'statistik' ? 4000 : tab === 'firmen' || tab === 'portfolio' || tab === 'anleihen' ? 2500 : 1500);
       const w = await p.evaluate(() => document.documentElement.scrollWidth);
       if (ALLE) {  // Ansichten "Top 50 je Waehrung", "Alle Kandidaten", "Andere Modelle" (Familie 2, data_andere.json)
         const d = JSON.parse(fs.readFileSync(ROOT + `output/data_${VIEW === 'andere' ? 'andere' : tab}.json`, 'utf8'));
@@ -320,7 +321,7 @@ const ROOT = __dirname + path.sep;
           if (nR !== 23) errs.push(`Portfolio: Rohstoff-Liste mit ${nR} statt 23 Einträgen`);
           await ev(() => document.querySelector('#pfTable tr[data-t="GC=F"]').click()); await p.waitForTimeout(300);
           await p.fill('#pfSearch', 'Bitcoin'); await p.click('#pfAdd'); await p.waitForTimeout(3000);
-          const x = await ev(() => { const pan = [...document.querySelectorAll('#pfOut .panel')].find(e => e.textContent.startsWith('Krypto und Rohstoffe: Kennzahlen'));
+          const x = await ev(() => { const pan = [...document.querySelectorAll('#pfOut .panel')].find(e => e.textContent.startsWith('Krypto, Rohstoffe und Anleihen: Kennzahlen'));
             const wt = [...document.querySelectorAll('#pfOut .pf-tbl')][0], row = t => [...wt.querySelectorAll('tbody tr')].find(r => r.cells[0].textContent === t);
             return { sel: document.querySelectorAll('#pfSel tbody tr').length, rows: pan ? pan.querySelectorAll('tbody tr').length : 0, kons: pan ? pan.textContent.includes('von 6') : false,
               lam: row('BTC-USD') ? row('BTC-USD').cells[8].textContent : '', card: [...document.querySelectorAll('#pfOut .pf-card')].find(c => c.textContent.startsWith('Anlageklassen'))?.textContent || '',
@@ -332,10 +333,89 @@ const ROOT = __dirname + path.sep;
           if (x.sim < 6 || x.bt < 4) errs.push(`Portfolio mit Krypto/Gold: Simulation ${x.sim} oder Rückblick ${x.bt} Linien (${x.btTxt})`);
           await p.selectOption('#pfIdx', 'SPX'); await p.waitForTimeout(200);
         }
+        // Anleihe-ETFs: eigene Liste, Rendite und Duration in den Kennzahlen, lambda* 0 %
+        if (fs.existsSync(ROOT + 'output/anleihen/index.json')) {
+          const nE = JSON.parse(fs.readFileSync(ROOT + 'output/anleihen/index.json', 'utf8')).items.filter(i => i.gruppe === 'etf' && i.yahoo).length;
+          await p.selectOption('#pfIdx', 'ANL'); await p.waitForTimeout(300);
+          const nA = await ev(() => document.querySelectorAll('#pfTable tbody tr').length);
+          if (nA !== nE) errs.push(`Portfolio: Anleihe-Liste mit ${nA} statt ${nE} ETFs`);
+          await ev(() => document.querySelector('#pfTable tr[data-t="HYG"]').click()); await p.waitForTimeout(3000);
+          const y = await ev(() => { const pan = [...document.querySelectorAll('#pfOut .panel')].find(e => e.textContent.startsWith('Krypto, Rohstoffe und Anleihen: Kennzahlen'));
+            const r = pan ? [...pan.querySelectorAll('tbody tr')].find(x => x.textContent.includes('HYG')) : null;
+            return { txt: r ? r.textContent : '', card: [...document.querySelectorAll('#pfOut .pf-card')].find(c => c.textContent.startsWith('Anlageklassen'))?.textContent || '',
+              sim: document.querySelectorAll('#pfSim svg path[d^="M"]').length }; });
+          if (!/% · [\d,]+ J\./.test(y.txt)) errs.push(`Portfolio: Anleihe-ETF HYG ohne Rendite/Duration ("${y.txt.slice(0, 120)}")`);
+          if (!y.card.includes('Anleihen')) errs.push('Portfolio: Anlageklasse Anleihen fehlt');
+          if (y.sim < 6) errs.push(`Portfolio mit Anleihe-ETF: Simulation ${y.sim} Linien`);
+          await p.selectOption('#pfIdx', 'SPX'); await p.waitForTimeout(200);
+        }
         const w2 = await ev(() => document.documentElement.scrollWidth);
         if (w2 > vp.width) errs.push(`Portfolio: mit Inhalt seitlich verschiebbar (${w2}px)`);
         await p.click('#pfClear'); await p.waitForTimeout(500);
         if (!(await ev(() => document.querySelector('#pfOut').textContent)).includes('Noch keine Aktie gewählt')) errs.push('Portfolio: "Alle entfernen" wirkt nicht');
+      }
+      if (tab === 'anleihen') {  // Umschalter, je Bereich Kacheln + Verlauf, Zinskurve, Tabelle; Desktop: jede Anleihe einmal gewaehlt; ETF ins Portfolio
+        const AI = JSON.parse(fs.readFileSync(ROOT + 'output/anleihen/index.json', 'utf8')).items;
+        const ev = q => p.evaluate(q);
+        const zust = () => ev(() => ({ an: !document.querySelector('#anView').hidden, fi: !document.querySelector('#fiView').hidden,
+          art: (document.querySelector('#fiArt button[aria-pressed="true"]') || {}).dataset?.v, tiles: document.querySelectorAll('#anTiles .tile').length,
+          hist: [...document.querySelectorAll('#anHist path')].some(x => (x.getAttribute('d') || '').length > 50), kurve: document.querySelectorAll('#anKurve path').length,
+          rows: document.querySelectorAll('#anTab tbody tr').length, sel: (document.querySelector('#anSel') || {}).value, txt: document.querySelector('#anView').textContent }));
+        let z = await zust();
+        if (!z.an || z.fi || z.art !== 'anleihen') errs.push(`Anleihen: Umschalter wirkt nicht (Ansicht ${z.an}, Firmen ${z.fi}, ${z.art})`);
+        for (const [g, n] of [['staat', 'Staatsanleihen'], ['unternehmen', 'Unternehmensanleihen'], ['etf', 'Anleihe-ETFs']]) {
+          await p.click(`#anGrp button[data-v="${g}"]`); await p.waitForTimeout(600); z = await zust();
+          const soll = AI.filter(i => i.gruppe === g).length;
+          if (z.rows !== soll) errs.push(`Anleihen ${n}: Tabelle mit ${z.rows} statt ${soll} Zeilen`);
+          if (z.tiles < (g === 'unternehmen' ? 5 : 8)) errs.push(`Anleihen ${n}: nur ${z.tiles} Kacheln`);
+          if (!z.hist) errs.push(`Anleihen ${n}: Verlauf ohne Linie`);
+          if (g === 'staat' && (z.kurve < 2 || !z.txt.includes('Modified Duration'))) errs.push('Anleihen: Zinskurve oder Duration fehlt');
+          if (!z.txt.includes('Begriffe kurz erklärt')) errs.push(`Anleihen ${n}: Erklärungen fehlen`);
+          if (name === 'Desktop') for (const it of AI.filter(i => i.gruppe === g)) {
+            await p.selectOption('#anSel', it.id); await p.waitForTimeout(250); const q = await zust();
+            if (q.sel !== it.id || q.tiles < 4 || !q.hist) errs.push(`Anleihen ${it.id}: Auswahl/Kacheln/Verlauf fehlen (${q.tiles} Kacheln)`);
+          }
+          if (g === 'etf') {
+            await p.selectOption('#anSel', 'etf_hyg'); await p.waitForTimeout(400);
+            await p.click('#anPf'); await p.waitForTimeout(150);
+            const st = await ev(() => JSON.parse(localStorage.getItem('mlc_pf') || '{}'));
+            if (!(st.sel || []).some(x => x.t === 'HYG')) errs.push('Anleihen: "Ins Portfolio" speichert HYG nicht');
+            await p.click('#anPf');
+          }
+        }
+        if (await p.locator('#anHist svg').count()) {
+          const bb = await p.locator('#anHist svg').boundingBox();
+          await p.locator('#anHist svg').hover({ position: { x: bb.width * 0.6, y: bb.height / 2 } }); await p.waitForTimeout(150);
+          if (await ev(() => document.querySelector('#anHist .kr-tip').hidden)) errs.push('Anleihen: Tooltip im Verlauf fehlt');
+        }
+        // Positionen aus der SEC-Meldung (N-PORT): Emittenten, Suche, Sprung in die Unternehmensbewertung
+        for (const sym of ['lqd', 'hyg', 'usHY'.toLowerCase(), 'emb', 'mub']) {
+          const f = ROOT + `output/anleihen/etf_${sym}.json`;
+          if (!fs.existsSync(f) || !JSON.parse(fs.readFileSync(f, 'utf8')).positionen) continue;
+          await p.click('#anGrp button[data-v="etf"]'); await p.waitForTimeout(300);
+          await p.selectOption('#anSel', 'etf_' + sym); await p.waitForTimeout(500);
+          const P = JSON.parse(fs.readFileSync(f, 'utf8')).positionen;
+          const q = await ev(() => [document.querySelectorAll('#anTop tbody tr').length, document.querySelectorAll('#anPos tbody tr').length]);
+          if (q[0] !== Math.min(30, P.top.length) || q[1] < 10) errs.push(`Anleihen ${sym}: Emittenten ${q[0]} / Positionen ${q[1]} Zeilen`);
+          const such = P.top[0].name.split(' ')[0];
+          await p.fill('#anPosQ', such); await p.waitForTimeout(200);
+          const hit = await ev(() => [...document.querySelectorAll('#anPos tbody tr')].slice(0, -1).map(r => r.cells[0].textContent));
+          const soll = P.pos.filter(x => [x[0], x[1], x[5]].some(v => String(v || '').toLowerCase().includes(such.toLowerCase()))).length;
+          if (hit.length !== Math.min(50, soll)) errs.push(`Anleihen ${sym}: Suche „${such}“ ${hit.length} statt ${Math.min(50, soll)} Treffer`);
+        }
+        const lqd = ROOT + 'output/anleihen/etf_lqd.json';
+        const tk = fs.existsSync(lqd) && (JSON.parse(fs.readFileSync(lqd, 'utf8')).positionen || { top: [] }).top.find(e => e.ticker);
+        if (tk && name === 'Desktop') {
+          await p.selectOption('#anSel', 'etf_lqd'); await p.waitForTimeout(500);
+          await p.click(`#anTop button[data-fi="${tk.ticker}"]`); await p.waitForTimeout(3000);
+          const fz = await ev(() => [!document.querySelector('#fiView').hidden, document.querySelector('#fiView').textContent.slice(0, 4000)]);
+          if (!fz[0] || !fz[1].includes(tk.ticker)) errs.push(`Anleihen: Sprung zu ${tk.ticker} in die Unternehmensbewertung wirkt nicht`);
+          await p.click('#fiArt button[data-v="anleihen"]'); await p.waitForTimeout(2500);
+        }
+        await p.click('#anGrp button[data-v="staat"]'); await p.waitForTimeout(400);
+        await p.click('#fiArt button[data-v="firmen"]'); await p.waitForTimeout(2500);
+        z = await zust();
+        if (z.an || !z.fi) errs.push('Anleihen: Zurückschalten auf Unternehmen wirkt nicht');
       }
       if (tab === 'firmen') {  // Knopf "Ins Portfolio" schreibt in den gemeinsamen Speicher
         await p.click('#fiPf'); await p.waitForTimeout(150);
