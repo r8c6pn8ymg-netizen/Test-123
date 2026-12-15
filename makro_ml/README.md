@@ -276,17 +276,18 @@ Community-API). ETF-Zuflüsse fehlen: Farside sperrt automatische Abrufe (Cloudf
 Befund 14.12.2026 Bitcoin: 2016–2021 signifikant (p = 0,004, aber nicht echt außerhalb der Stichprobe), ab 2022 nicht (p = 0,20).
 Andere Kryptos ab 2022: nur BNB p = 0,03 (bei 10 getesteten Kryptos Zufall zu erwarten), alle übrigen nicht signifikant.
 
-**Rohstoffe** (seit 15.12.2026, Reiter heißt jetzt **Krypto / Rohstoffe**, Umschalter „Bereich“): 21 Rohstoffe (Liste
-`ROHSTOFFE`): Edelmetalle Gold, Silber, Platin, Palladium; Industriemetalle Kupfer, Aluminium, Stahl (HRC); Energie
+**Rohstoffe** (seit 15.12.2026, Reiter heißt jetzt **Krypto / Rohstoffe**, Umschalter „Bereich“): 23 Rohstoffe (Liste
+`ROHSTOFFE`): Edelmetalle Gold, Silber, Platin, Palladium; Industriemetalle Kupfer, Aluminium, Stahl (HRC), Zink; Energie
 Rohöl WTI, Rohöl Brent, Erdgas, Heizöl, Benzin; Agrar Weizen, Mais, Sojabohnen, Kaffee, Kakao, Zucker, Baumwolle,
-Lebendrind, Orangensaft. Kurs = vorderster Future bei Yahoo (`GC=F` usw., Rollsprünge möglich; Getreide und
+Lebendrind, Orangensaft; Holz (Lumber). Kurs = vorderster Future bei Yahoo (`GC=F` usw., Rollsprünge möglich; Getreide und
 Softs in US-Cent). Gleiche sechs Indikatoren und Konsens; es fehlen die kryptospezifischen Quellen (Fear & Greed,
 Funding, On-Chain), die Indikatoren rechnen mit den übrigen Teilen. Rohstoffe handeln nur an etwa 252 Tagen im Jahr:
 alle Fenster sind Kalendertage und werden mit `skala()` auf Handelstage umgerechnet (bei Krypto Faktor 1, Ergebnisse
 unverändert; Vorher-Nachher-Abgleich aller 11 Krypto-Dateien gleich). Volumen nur, wenn Yahoo es in den letzten
 500 Tagen an mindestens 80 % der Tage meldet (sonst fehlt es: Platin, Palladium, Aluminium); Tage mit Kurs ≤ 0
 (WTI 20.04.2020) ausgelassen; über 10 % unveränderte Schlusskurse = Hinweis „dünn gehandelt“ (Stahl, Aluminium).
-Zink fehlt (Yahoo `ZNC=F` an 73 % der Tage unverändert), Holz (`LBR=F`) erst ab 2022. Zusatzdaten: Google-Suche
+Zink (Yahoo `ZNC=F` an 73 % der Tage unverändert, kaum Umsatz, kein CFTC) und Holz (`LBR=F`, erst ab 08/2022, Mindesthistorie
+500 statt 1500 Tage, kein In-Sample-Zeitraum) auf Wunsch des Nutzers trotzdem dabei, mit festem Hinweis auf der Seite. Zusatzdaten: Google-Suche
 (englisches Suchwort, z. B. „gold price“) und CFTC Disaggregated (Spekulanten = Managed Money netto, Produzenten und
-Händler + Swap-Händler netto, je in % des offenen Interesses; Aluminium ohne CFTC). `--nur=krypto|rohstoffe` rechnet
+Händler + Swap-Händler netto, je in % des offenen Interesses; Aluminium und Zink ohne CFTC). `--nur=krypto|rohstoffe` rechnet
 nur eine Gruppe. SerpApi: rund 100 Abrufe im Monat zusätzlich (Free Plan 250).

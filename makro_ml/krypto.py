@@ -56,7 +56,8 @@ ASSETS = [
 for _a in ASSETS:
     _a.update(gruppe="krypto", tage=365)
 # Rohstoffe: Yahoo-Endlos-Future (vorderster Kontrakt, Rollspruenge moeglich), Google-Suchwort, CFTC Disaggregated.
-# Zink fehlt: die Yahoo-Reihe ZNC=F ist an 73 % der Tage unveraendert (kein verlaesslicher Kurs). Holz (LBR=F) erst ab 2022.
+# Zink (ZNC=F) ist bei Yahoo an ~73 % der Tage unveraendert und Holz (LBR=F) gibt es erst ab 08/2022: auf Wunsch des
+# Nutzers trotzdem aufgenommen, mit festem Hinweis; Holz mit kuerzerer Mindesthistorie (kein In-Sample-Zeitraum).
 _R = [("gold", "Gold", "GC=F", "gold price", "088691", "Edelmetalle", "USD je Feinunze"),
       ("silber", "Silber", "SI=F", "silver price", "084691", "Edelmetalle", "USD je Feinunze"),
       ("platin", "Platin", "PL=F", "platinum price", "076651", "Edelmetalle", "USD je Feinunze"),
@@ -64,6 +65,7 @@ _R = [("gold", "Gold", "GC=F", "gold price", "088691", "Edelmetalle", "USD je Fe
       ("kupfer", "Kupfer", "HG=F", "copper price", "085692", "Industriemetalle", "USD je Pfund"),
       ("aluminium", "Aluminium", "ALI=F", "aluminum price", None, "Industriemetalle", "USD je Tonne"),
       ("stahl", "Stahl (HRC)", "HRC=F", "steel price", "192651", "Industriemetalle", "USD je Short Ton"),
+      ("zink", "Zink", "ZNC=F", "zinc price", None, "Industriemetalle", "USD je Tonne"),
       ("wti", "Rohöl WTI", "CL=F", "oil price", "067651", "Energie", "USD je Barrel"),
       ("brent", "Rohöl Brent", "BZ=F", "brent oil", "06765T", "Energie", "USD je Barrel"),
       ("erdgas", "Erdgas", "NG=F", "natural gas price", "023651", "Energie", "USD je MMBtu"),
@@ -77,9 +79,18 @@ _R = [("gold", "Gold", "GC=F", "gold price", "088691", "Edelmetalle", "USD je Fe
       ("zucker", "Zucker", "SB=F", "sugar price", "080732", "Agrar", "US-Cent je Pfund"),
       ("baumwolle", "Baumwolle", "CT=F", "cotton price", "033661", "Agrar", "US-Cent je Pfund"),
       ("rind", "Lebendrind", "LE=F", "cattle prices", "057642", "Agrar", "US-Cent je Pfund"),
-      ("osaft", "Orangensaft", "OJ=F", "orange juice price", "040701", "Agrar", "US-Cent je Pfund")]
+      ("osaft", "Orangensaft", "OJ=F", "orange juice price", "040701", "Agrar", "US-Cent je Pfund"),
+      ("holz", "Holz (Lumber)", "LBR=F", "lumber prices", "058644", "Holz", "USD je 1.000 Board Feet")]
 ROHSTOFFE = [{"id": i, "name": n, "yahoo": y, "deribit": None, "trend": t, "cm": None, "cftc": c, "sub": g, "einheit": e,
               "gruppe": "rohstoffe", "tage": 252} for i, n, y, t, c, g, e in _R]
+_FEST = {"zink": ("Achtung: Der Yahoo-Kurs für Zink (COMEX ZNC=F) ist an den meisten Tagen unverändert und hat fast "
+                  "keinen Umsatz. Kurs und Konsens sind deshalb kaum belastbar – nur zur Information."),
+         "holz": ("Kurse erst ab August 2022 (neuer CME-Kontrakt LBR); Backtest nur ab 2022, kein In-Sample-Zeitraum "
+                  "2016–2021. Die Indikatoren brauchen Vorlauf und sind erst danach gültig.")}
+for _a in ROHSTOFFE:
+    _a["mindest"] = 500 if _a["id"] == "holz" else 1500
+    if _a["id"] in _FEST:
+        _a["fest"] = _FEST[_a["id"]]
 ALLE = ASSETS + ROHSTOFFE
 GT_TAGE = {"woche": 6, "monat": 27}   # Google Trends hoechstens so oft neu laden (SerpApi-Kontingent)
 
@@ -89,12 +100,12 @@ def _json(url: str) -> dict | list:
     return json.loads(ds._download(url, headers={"User-Agent": "makro-ml-cockpit"}))
 
 
-def lade_kurs(sym: str) -> pd.DataFrame:
+def lade_kurs(sym: str, mindest: int = 1500) -> pd.DataFrame:
     import yfinance as yf
     px = yf.download(sym, start="2014-09-01", progress=False, auto_adjust=False)
     px.columns = [c[0] if isinstance(c, tuple) else c for c in px.columns]
     px = px[["Open", "High", "Low", "Close", "Volume"]].dropna(subset=["Close"])
-    if len(px) < 1500:
+    if len(px) < mindest:
         raise ValueError(f"{sym}: nur {len(px)} Kurstage")
     return px
 
@@ -171,7 +182,7 @@ def daten(a: dict, refresh: bool, fng_status: tuple) -> tuple[dict, list[str], d
         elif pflicht:
             raise RuntimeError(f"{a['id']} {nm}: weder heute geladen noch gespeichert")
 
-    lade("kurs", lambda: lade_kurs(a["yahoo"]))
+    lade("kurs", lambda: lade_kurs(a["yahoo"], a.get("mindest", 1500)))
     if a["deribit"]:
         fp = d / "funding.csv"
         fa = pd.read_csv(fp, index_col=0, parse_dates=True)["f8"] if fp.exists() else None
@@ -486,7 +497,7 @@ def rechne_asset(a: dict, refresh: bool, fg: pd.Series, fng_status: tuple) -> di
     px = raw["kurs"]
     heute = pd.Timestamp.now("UTC").tz_localize(None).normalize()
     px = px[px.index < heute]                                 # laufende UTC-Tageskerze verwerfen
-    hinweis = []
+    hinweis = [a["fest"]] if a.get("fest") else []
     if not kr:
         neg = px.index[px["Close"] <= 0]
         if len(neg):                                          # z. B. WTI am 20.04.2020: Rendite und Log-Skala nicht definiert

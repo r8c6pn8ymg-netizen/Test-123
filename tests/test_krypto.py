@@ -145,6 +145,8 @@ def test_rohstoff_ohne_blick_in_die_zukunft_und_ohne_krypto_quellen():
 
 def test_rohstoffliste():
     ids = [a["id"] for a in krypto.ALLE]
-    assert len(ids) == len(set(ids)) and len(krypto.ROHSTOFFE) == 21
+    assert len(ids) == len(set(ids)) and len(krypto.ROHSTOFFE) == 23
     assert all(a["yahoo"].endswith("=F") and a["tage"] == 252 and a["einheit"] for a in krypto.ROHSTOFFE)
-    assert not any(a["yahoo"] == "ZNC=F" for a in krypto.ROHSTOFFE)   # Zink: Yahoo-Kurs meist unveraendert
+    z = {a["id"]: a for a in krypto.ROHSTOFFE}
+    assert z["zink"]["yahoo"] == "ZNC=F" and "fest" in z["zink"] and z["zink"]["cftc"] is None
+    assert z["holz"]["mindest"] == 500 and all(a["mindest"] == 1500 for a in krypto.ROHSTOFFE if a["id"] != "holz")

@@ -317,7 +317,7 @@ const ROOT = __dirname + path.sep;
         if (fs.existsSync(ROOT + 'output/krypto/index.json') && JSON.parse(fs.readFileSync(ROOT + 'output/krypto/index.json', 'utf8')).assets.some(a => a.gruppe === 'rohstoffe')) {
           await p.selectOption('#pfIdx', 'ROH'); await p.waitForTimeout(300);
           const nR = await ev(() => document.querySelectorAll('#pfTable tbody tr').length);
-          if (nR !== 21) errs.push(`Portfolio: Rohstoff-Liste mit ${nR} statt 21 Einträgen`);
+          if (nR !== 23) errs.push(`Portfolio: Rohstoff-Liste mit ${nR} statt 23 Einträgen`);
           await ev(() => document.querySelector('#pfTable tr[data-t="GC=F"]').click()); await p.waitForTimeout(300);
           await p.fill('#pfSearch', 'Bitcoin'); await p.click('#pfAdd'); await p.waitForTimeout(3000);
           const x = await ev(() => { const pan = [...document.querySelectorAll('#pfOut .panel')].find(e => e.textContent.startsWith('Krypto und Rohstoffe: Kennzahlen'));
