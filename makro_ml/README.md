@@ -30,6 +30,19 @@ Reiter **Statistik** zusätzlich: `strategie.js` (aus `makro_ml/`), `stats_index
 (aus `output/`, 46 Dateien, zusammen ca. 50 MB). Tests: `python3 -m pytest tests/test_returns_stats.py tests/test_strategie.py -q`
 (offline; der Strategie-Test vergleicht `strategie.js` per Node mit der Python-Gegenrechnung `strategie_ref.py`).
 
+Reiter **Portfolio-Zusammensetzung**: keine eigene Datei in `output/`, nutzt `firmen_index.json` und `firmen/<Buchstabe>.json`
+der Unternehmensbewertung; Rechenkern `portfolio.js` (aus `makro_ml/`, beim Veröffentlichen mitgeben wie `strategie.js`).
+Eigene Auswahl (bis 100 Aktien aus den 7 Indizes, auch mit „Ins Portfolio“ im Reiter Unternehmensbewertung; gespeichert im
+Browser unter `mlc_pf`). Gezeigt werden erst nach der Auswahl: Prüfkarten (Streuung, Positionen, Sektoren, Länder, Fundamental,
+Kontrazyklisch, Nähe zum Marktgewicht; Schwellen = eigene Faustregeln, so gekennzeichnet), Gewichte je Aktie (Ihre, Markt,
+1/K, λ* Gewinn-Regel = Eigenkapitalrendite × Börsenwert nach Hens & Schenk-Hoppé 2026 S. 11, λ* Dividenden = heutige
+Dividendensumme), Sektoren/Länder, Reserve (Standard 20 % wie GPO) und Rebalancing, Simulation wie Abbildung 2 (EHSH-Modell
+Gl. 16–25, 30 Läufe × 100 Jahre, Dividenden oder Gewinne zufällig aus den echten Jahreswerten der Firmen, Konsumrate 5 %)
+und Rückblick (Monatskurse + Dividendenrendite/12, jährlich im Mai umgeschichtet, Jahreszahlen erst 4 Monate nach Stichtag,
+Kosten 0,1 % je gehandeltem Betrag, Reserve 0 % Zins, mit Warnung Backtest-Illusion/Überlebende/Rückschau).
+Tests: `python3 -m pytest tests/test_portfolio.py -q` (Node gegen die Python-Gegenrechnung `portfolio_ref.py`, Handrechnungen,
+Marktidentität, Look-ahead-Kontrolle). Seitenprüfung einzelner Reiter beim Entwickeln: `NUR=portfolio,firmen node pruefe_cockpit.js`.
+
 Reiter **Makrodaten**: `makro_daten.py` (läuft in `pipeline.py` mit, einzeln ca. 30 Sek.) schreibt `output/makro.json`
 (Inflation, Kerninflation, Leitzins, Realzins, Renditen 2/5/10/30 J, Zinsdifferenz zum USD, Zinskurve, Wachstum,
 Arbeitslosenquote, Leistungsbilanz, Rohstoffpreise (18, IWF/FRED, Gold Yahoo), Staatsverschuldung je Währungsraum, ab 1914 je nach Land; Quellen BIS, FRED, EZB,

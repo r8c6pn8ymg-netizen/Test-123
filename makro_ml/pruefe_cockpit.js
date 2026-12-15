@@ -10,8 +10,9 @@ const ROOT = __dirname + path.sep;
   let bad = 0;
   const ANDERE_DA = fs.existsSync(ROOT + 'output/data_andere.json');   // Reiter "Andere Modelle" (Familie 2)
   for (const tab0 of ['alfred', 'fred', 'alfred-top50', 'fred-top50', 'alfred-alle', 'fred-alle',
-    ...(ANDERE_DA ? ['alfred-andere', 'fred-andere'] : []), 'faktoren', 'termine', 'statistik', 'makrodaten', 'rohstoffe', 'firmen', 'sentiment', ...(fs.existsSync(ROOT + 'output/krypto/bitcoin.json') ? ['krypto'] : [])]) {
+    ...(ANDERE_DA ? ['alfred-andere', 'fred-andere'] : []), 'faktoren', 'termine', 'statistik', 'makrodaten', 'rohstoffe', 'firmen', 'portfolio', 'sentiment', ...(fs.existsSync(ROOT + 'output/krypto/bitcoin.json') ? ['krypto'] : [])]) {
     // FX: ohne Zusatz = offizielle Auswahl (Standard beim Laden), -top50 = Top 50 je Waehrung (fruehere Regel), -alle = alle Kandidaten
+    if (process.env.NUR && !process.env.NUR.split(',').includes(tab0)) continue;   // Entwicklung: nur einzelne Reiter (NUR=portfolio,firmen)
     const tab = tab0.split('-')[0], VIEW = tab0.split('-')[1] || 'offiziell', ALLE = VIEW !== 'offiziell', FX = tab === 'alfred' || tab === 'fred';
     for (const [name, vp] of [['Desktop', { width: 1300, height: 900 }], ['Handy', { width: 390, height: 900 }]]) {
       const p = await b.newPage({ viewport: vp });
@@ -19,12 +20,12 @@ const ROOT = __dirname + path.sep;
       p.on('pageerror', e => errs.push(e.message));
       await p.route('http://cockpit.test/**', r => {
         const f = new URL(r.request().url()).pathname.slice(1);
-        const file = f === 'index.html' ? ROOT + 'cockpit.html' : f === 'strategie.js' ? ROOT + f : ROOT + 'output/' + f;
+        const file = f === 'index.html' ? ROOT + 'cockpit.html' : f === 'strategie.js' || f === 'portfolio.js' ? ROOT + f : ROOT + 'output/' + f;
         if (!fs.existsSync(file)) return r.fulfill({ status: 404, body: '' });
         r.fulfill({ body: fs.readFileSync(file), contentType: f.endsWith('.json') ? 'application/json' : f.endsWith('.js') ? 'text/javascript' : 'text/html; charset=utf-8' });
       });
       await p.goto('http://cockpit.test/index.html' + (FX && VIEW !== 'offiziell' ? '?ansicht=' + VIEW : '') + '#' + tab);  // offiziell = ohne Parameter (Standard)
-      await p.waitForTimeout(tab === 'statistik' ? 4000 : tab === 'firmen' ? 2500 : 1500);
+      await p.waitForTimeout(tab === 'statistik' ? 4000 : tab === 'firmen' || tab === 'portfolio' ? 2500 : 1500);
       const w = await p.evaluate(() => document.documentElement.scrollWidth);
       if (ALLE) {  // Ansichten "Top 50 je Waehrung", "Alle Kandidaten", "Andere Modelle" (Familie 2, data_andere.json)
         const d = JSON.parse(fs.readFileSync(ROOT + `output/data_${VIEW === 'andere' ? 'andere' : tab}.json`, 'utf8'));
@@ -266,6 +267,46 @@ const ROOT = __dirname + path.sep;
         }
                 }
       }
+      if (tab === 'portfolio') {  // leere Auswahl -> Hinweis; "Groesste 10" -> alle Teile mit Grafiken; Suche fuegt Aktien anderer Indizes hinzu
+        const ev = q => p.evaluate(q);
+        if (!(await ev(() => document.querySelector('#pfOut').textContent)).includes('Noch keine Aktie gewählt')) errs.push('Portfolio: Hinweis bei leerer Auswahl fehlt');
+        await p.click('#pfTop10'); await p.waitForTimeout(2500);
+        const r = await ev(() => ({ cards: document.querySelectorAll('#pfOut .pf-card').length, sel: document.querySelectorAll('#pfSel tbody tr').length,
+          rows: document.querySelectorAll('#pfOut .pf-tbl')[0]?.querySelectorAll('tbody tr').length || 0, dots: document.querySelectorAll('#pfDots circle').length,
+          sec: document.querySelectorAll('#pfSec rect').length, sim: document.querySelectorAll('#pfSim svg path[d^="M"]').length,
+          bt: document.querySelectorAll('#pfBt svg path[d^="M"]').length, warn: (document.querySelector('#pfBtBox .pf-warn') || {}).textContent || '',
+          simTxt: document.querySelector('#pfSimBox').textContent, st: JSON.parse(localStorage.getItem('mlc_pf') || '{}') }));
+        if (r.sel !== 10 || (r.st.sel || []).length !== 10) errs.push(`Portfolio: ${r.sel} statt 10 Aktien übernommen`);
+        if (r.cards !== 7) errs.push(`Portfolio: ${r.cards} statt 7 Prüfkarten`);
+        if (r.rows !== 10) errs.push(`Portfolio: Gewichtstabelle mit ${r.rows} statt 10 Zeilen`);
+        if (r.dots < 40) errs.push(`Portfolio: Punktgrafik mit ${r.dots} Punkten`);
+        if (r.sec < 3) errs.push('Portfolio: Sektorgrafik leer');
+        if (r.sim < 6) errs.push(`Portfolio: Simulation mit ${r.sim} statt 6 Linien (${r.simTxt.slice(0, 120)})`);
+        if (r.bt < 4) errs.push(`Portfolio: Rückblick mit ${r.bt} Linien`);
+        if (!r.warn.includes('Backtest-Illusion') || !r.warn.includes('Überlebende')) errs.push('Portfolio: Warnhinweis Rückblick fehlt');
+        await p.fill('#pfSearch', 'SAP'); await p.click('#pfAdd'); await p.fill('#pfSearch', '7203.T'); await p.press('#pfSearch', 'Enter'); await p.waitForTimeout(2000);
+        const c2 = await ev(() => [document.querySelectorAll('#pfSel tbody tr').length, [...document.querySelectorAll('#pfOut .pf-card')].find(x => x.textContent.startsWith('Länder'))?.textContent || '']);
+        if (c2[0] !== 12 || !/3 Länder/.test(c2[1])) errs.push(`Portfolio: Suche/Länder falsch (${c2[0]} Aktien, "${c2[1].slice(0, 60)}")`);
+        await p.click('#pfSimD button[data-v="gew"]'); await p.waitForTimeout(1500);
+        if ((await ev(() => document.querySelectorAll('#pfSim svg path[d^="M"]').length)) < 6) errs.push('Portfolio: Simulation mit Gewinnen leer');
+        await p.click('#pfRef button[data-v="div"]'); await p.waitForTimeout(1500);
+        if ((await ev(() => document.querySelector('#pfRef button[data-v="div"]').getAttribute('aria-pressed'))) !== 'true') errs.push('Portfolio: Bezug λ* Dividenden wirkt nicht');
+        if (await p.locator('#pfSim svg').count()) {
+          const bb = await p.locator('#pfSim svg').boundingBox();
+          await p.locator('#pfSim svg').hover({ position: { x: bb.width * 0.4, y: bb.height / 2 } }); await p.waitForTimeout(150);
+          if (await ev(() => document.querySelector('#pfSim .tip').hidden)) errs.push('Portfolio: Tooltip der Simulation fehlt');
+        } else errs.push('Portfolio: Simulation fehlt');
+        const w2 = await ev(() => document.documentElement.scrollWidth);
+        if (w2 > vp.width) errs.push(`Portfolio: mit Inhalt seitlich verschiebbar (${w2}px)`);
+        await p.click('#pfClear'); await p.waitForTimeout(500);
+        if (!(await ev(() => document.querySelector('#pfOut').textContent)).includes('Noch keine Aktie gewählt')) errs.push('Portfolio: "Alle entfernen" wirkt nicht');
+      }
+      if (tab === 'firmen') {  // Knopf "Ins Portfolio" schreibt in den gemeinsamen Speicher
+        await p.click('#fiPf'); await p.waitForTimeout(150);
+        const st = await p.evaluate(() => JSON.parse(localStorage.getItem('mlc_pf') || '{}'));
+        if (!(st.sel || []).length) errs.push('Unternehmen: "Ins Portfolio" speichert nichts');
+        await p.click('#fiPf');
+      }
       const ok = !errs.length && w <= vp.width;
       if (!ok) bad++;
       console.log(`${ok ? 'OK    ' : 'FEHLER'} ${tab0.padEnd(11)} ${name.padEnd(8)}${errs.length ? ' JS: ' + errs.join(' | ') : ''}${w > vp.width ? ` seitlich verschiebbar (${w}px)` : ''}`);
@@ -280,7 +321,7 @@ const ROOT = __dirname + path.sep;
     await p.route('http://cockpit.test/**', r => {
       const f = new URL(r.request().url()).pathname.slice(1);
       if (f === 'status.json') return r.fulfill({ body: JSON.stringify({ generated: '2026-11-30T06:50Z', stale: { 'quelle:fred_DEXUSEU.csv': { seit: '2026-11-27', grund: 'Test' } } }), contentType: 'application/json' });
-      const file = f === 'index.html' ? ROOT + 'cockpit.html' : f === 'strategie.js' ? ROOT + f : ROOT + 'output/' + f;
+      const file = f === 'index.html' ? ROOT + 'cockpit.html' : f === 'strategie.js' || f === 'portfolio.js' ? ROOT + f : ROOT + 'output/' + f;
       if (!fs.existsSync(file)) return r.fulfill({ status: 404, body: '' });
       r.fulfill({ body: fs.readFileSync(file), contentType: f.endsWith('.json') ? 'application/json' : f.endsWith('.js') ? 'text/javascript' : 'text/html; charset=utf-8' });
     });

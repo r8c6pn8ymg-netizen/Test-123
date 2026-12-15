@@ -336,6 +336,32 @@ textarea { width: 100%; resize: vertical; }
   .se-bar .trk { grid-column: 1 / -1; grid-row: 2; }
   .se-big { font-size: 28px; }
 }
+/* Portfolio-Zusammensetzung */
+.pf-ctl { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: end; }
+.pf-btns { display: flex; flex-wrap: wrap; gap: 6px; }
+.pf-btn { background: var(--panel-2); color: var(--fg-2); border: 1px solid var(--line-2); border-radius: 7px; padding: 8px 11px; font: 500 12.5px var(--sans); cursor: pointer; }
+.pf-btn:hover, .pf-btn[aria-pressed="true"] { color: var(--fg); border-color: var(--accent); }
+.pf-btn.pri { background: var(--accent); color: #0b0d12; border-color: var(--accent); font-weight: 700; }
+.pf-scroll { overflow-x: auto; max-width: 100%; }
+.pf-tbl td, .pf-tbl th { white-space: nowrap; }
+.pf-tbl input.pf-w { width: 70px; background: var(--panel-2); color: var(--fg); border: 1px solid var(--line-2); border-radius: 6px; padding: 4px 6px; font: 500 12px var(--mono); }
+.pf-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(250px, 100%), 1fr)); gap: 10px; }
+.pf-card { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; background: var(--panel-2); display: grid; gap: 5px; align-content: start; }
+.pf-card .k { font: 600 11px var(--mono); color: var(--fg-2); text-transform: uppercase; letter-spacing: .08em; }
+.pf-card .h { color: var(--fg-2); font-size: 12.5px; line-height: 1.45; }
+.pf-leg { display: flex; flex-wrap: wrap; gap: 6px 14px; font: 500 12px var(--sans); color: var(--fg-2); }
+.pf-leg i { width: 10px; height: 10px; border-radius: 50%; display: inline-block; margin-right: 5px; vertical-align: -1px; }
+.pf-chart { position: relative; min-width: 0; }
+.pf-chart svg { width: 100%; height: auto; display: block; touch-action: pan-y; }
+.pf-warn { padding: 10px 12px; border-radius: 8px; border: 1px solid var(--warn); color: var(--fg-2); font-size: 12.5px; line-height: 1.5; background: rgba(224,168,58,.06); }
+.pf-warn b { color: var(--warn); }
+.pf-rng { display: flex; align-items: center; gap: 10px; font: 500 13px var(--mono); color: var(--fg); }
+.pf-rng input[type=range] { accent-color: var(--accent); width: min(260px, 55vw); }
+.pf-num { background: var(--panel-2); color: var(--fg); border: 1px solid var(--line-2); border-radius: 7px; padding: 8px 10px; font: 500 13px var(--mono); width: 150px; }
+#pfView .fi-list tr.fi-row { cursor: pointer; }
+#pfView .pb > *, #pfView .grid2b > * { min-width: 0; }
+.pf-tbl .pf-nm { max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 600px) { .pf-tbl .pf-nm { max-width: 96px; } }
 </style>
 
 <div class="wrap" id="app">
@@ -355,6 +381,7 @@ textarea { width: 100%; resize: vertical; }
         <button type="button" data-m="rohstoffe" aria-pressed="false" title="Gold und Silber: Realzins, Dollar, Liquidität, Terminmarkt-Positionierung, ETF-Bestände, Minen – wo stehen wir im historischen Vergleich">Rohstoffe</button>
         <button type="button" data-m="sentiment" aria-pressed="false" title="Stimmung am US-Aktienmarkt aus 6 Quellen: Gesamtwert, Zonen, Backtest">Sentiment Overall</button>
         <button type="button" data-m="krypto" aria-pressed="false" title="Krypto-Konsens (Bitcoin, Ethereum, Solana und weitere) aus 6 Indikatoren: Sentiment, Momentum, Crash-Warnung, HMM, ATR Flux, MS-AR">Krypto</button>
+        <button type="button" data-m="portfolio" aria-pressed="false" title="Eigenes Portfolio aus den 7 Indizes zusammenstellen: Gewichte nach Markt, 1/K und λ* (evolutionäre Finanzmarkttheorie), Prüfung, Reserve, Simulation, Rückblick">Portfolio-Zusammensetzung</button>
         <button type="button" data-m="firmen" aria-pressed="false" title="Kennzahlen und Bewertung der Firmen aus S&amp;P 500, Nasdaq 100, Dow Jones, DAX, Euro Stoxx 50, Nikkei 225 und Hang Seng (SEC-Jahresberichte, außerhalb der USA meist Yahoo)">Unternehmensbewertung (Mikro)</button>
       </div>
       <div class="stamp" id="stamp"><span class="pill">Lade Daten …</span></div>
@@ -646,6 +673,27 @@ textarea { width: 100%; resize: vertical; }
     <div id="fiMs"></div>
     <div id="fiPrice"></div>
     <div id="fiCharts" class="fi-grid"></div>
+  </div>
+
+  <div id="pfView" class="view" hidden>
+    <section class="panel">
+      <div class="ph"><span>Portfolio-Zusammensetzung</span><span class="eyebrow" id="pfStamp"></span></div>
+      <div class="pb">
+        <div class="note" style="max-width:none">Aktien aus S&amp;P 500, Nasdaq 100, Dow Jones, DAX, Euro Stoxx 50, Nikkei 225 und Hang Seng frei wählen (auch im Reiter Unternehmensbewertung mit „Ins Portfolio“). Sobald eine Aktie gewählt ist, erscheinen darunter Prüfung, Gewichte (Ihre, Markt, 1/K, λ*), Sektoren und Länder, Reserve und Rebalancing, die Simulation wie Abbildung 2 des Papers und der Rückblick mit echten Kursen. Grundlage: Hens &amp; Schenk-Hoppé (2026), „Evolutionäre Finanzmarktforschung“, und das Gespräch Beck/Hens. Keine Anlageberatung.</div>
+        <div class="pf-ctl">
+          <div class="fld"><label for="pfSearch">Aktie hinzufügen (alle 7 Indizes)</label><input id="pfSearch" class="fi-search" list="pfList" autocomplete="off" placeholder="Ticker oder Name, z. B. SAP"><datalist id="pfList"></datalist></div>
+          <div class="pf-btns"><button type="button" class="pf-btn pri" id="pfAdd">Hinzufügen</button></div>
+        </div>
+        <div class="pf-ctl">
+          <div class="fld"><label for="pfIdx">Index</label><select id="pfIdx" class="fi-search" style="width:auto;max-width:100%"></select></div>
+          <div class="pf-btns"><button type="button" class="pf-btn" id="pfTop10">Größte 10 des Index</button><button type="button" class="pf-btn" id="pfTop20">Größte 20 des Index</button><button type="button" class="pf-btn" id="pfClear">Alle entfernen</button></div>
+        </div>
+        <details class="fi-all" id="pfAll"><summary>Alle Firmen des Index anzeigen und ankreuzen</summary><div class="fi-list" id="pfTable"></div></details>
+        <div id="pfMsg"></div>
+        <div id="pfSel" style="display:grid;gap:8px"></div>
+      </div>
+    </section>
+    <div id="pfOut" style="display:grid;gap:14px"></div>
   </div>
 
   <div id="mdView" class="view" hidden>
@@ -1153,6 +1201,7 @@ window.renderFactors = async function () {
 </script>
 
 <script src="strategie.js"></script>
+<script src="portfolio.js"></script>
 <script>
 // Reiter "Statistik": zeigt nur vorab berechnete Werte aus returns_stats.py (stats_index.json, stats/<id>.json).
 // Gerechnet wird hier nichts ausser Formatierung; der Strategie-Tester nutzt strategie.js (gegen Python geprueft).
@@ -2301,7 +2350,7 @@ window.renderFirmen = async function () {
     };
     const shm = META(F, 'shares');
     $('#fiHead').innerHTML = `<section class="panel"><div class="pb">
-      <div class="fi-head"><span class="big">${esc(F.n)} (${esc(F.t)})</span><span class="dim">${esc(F.s)} · ${esc(F.i)}</span></div>
+      <div class="fi-head"><span class="big">${esc(F.n)} (${esc(F.t)})</span><span class="dim">${esc(F.s)} · ${esc(F.i)}</span><span class="pf-btns"><button type="button" class="pf-btn" id="fiPf" aria-pressed="false">＋ Ins Portfolio</button><button type="button" class="linkbtn" id="fiPfGo">Portfolio öffnen →</button></span></div>
       <div class="fi-kv"><span class="pill">Kurs <b>${F.px != null ? nf(F.px, 2) + ' $' : '–'}</b>${F.pxd ? ' am ' + F.pxd.split('-').reverse().join('.') : ''}</span><span class="pill"${shm && shm.g ? ` title="Aktienzahl: ${esc(shm.g)}"` : ''}>Börsenwert <b>${F.mcap != null ? nf(F.mcap, 0) + ' Mrd. $' : '–'}</b>${shm && shm.st !== 'ok' ? ` <span class="dim">(${esc(shm.st)})</span>` : ''}</span><span class="pill">Letztes Geschäftsjahr bis <b>${F.fy ? F.fy.split('-').reverse().join('.') : '–'}</b></span>
         ${pv('pe', 'KGV')}${pv('fpe', 'KGV erwartet')}${pv('cape', 'Shiller-KGV')}${pv('ps', 'KUV')}${pv('ev_ebitda', 'EV/EBITDA')}${pv('fcf_y', 'FCF-Rendite')}${pv('pb', 'KBV')}${pv('dy', 'Dividendenrendite')}${pv('short', 'Short-Quote')}${pv('dtc', 'Tage zum Eindecken')}${F.fs ? `<span class="pill" title="Piotroski F-Score, 12 Monate bis ${dmyS(F.fs.d)}; Einzelheiten unten">F-Score <b>${F.fs.s}${F.fs.n !== 9 ? ' von ' + F.fs.n : ' von 9'}</b> <span class="fv-chip ${fsCls(F.fs.s, F.fs.n)}">${esc(fsTxt(F.fs.s, F.fs.n))}</span></span>` : ''}${F.az ? `<span class="pill" title="Altman Z-Score, Bilanz zum ${dmyS(F.az.d)}; Einzelheiten unten">Z-Score <b>${nf(F.az.z, 2)}</b> <span class="fv-chip ${azCls(F.az.z)}">${esc(azTxt(F.az.z))}</span></span>` : ''}${F.ms ? `<span class="pill" title="Beneish M-Score, 12 Monate bis ${dmyS(F.ms.d)}; Einzelheiten unten">M-Score <b>${nf(F.ms.m, 2)}</b> <span class="fv-chip ${msCls(F.ms.m)}">${esc(msTxt(F.ms.m))}</span></span>` : ''}</div>
       ${F.hint ? `<div class="note"><b>Hinweis:</b> ${esc(F.hint)}.</div>` : ''}
@@ -2309,6 +2358,19 @@ window.renderFirmen = async function () {
       ${shm && shm.st !== 'ok' ? `<div class="note"><b>Aktienzahl ${esc(shm.st)}:</b> ${esc(shm.g || '')}.</div>` : shm && shm.g ? `<div class="note">Aktienzahl: ${esc(shm.g)}.</div>` : ''}
       <div class="note">Heutige Bewertung = heutiger Kurs mit den Zahlen der letzten 12 Monate${F.ttm ? ' bis ' + F.ttm.split('-').reverse().join('.') : ''} (Quartals- und Jahresberichte bei der SEC; Bilanz zum jüngsten Quartal). Die Grafiken zeigen je Kennzahl den Verlauf; die Fläche und die gestrichelten Linien markieren Minimum, Median und Maximum im gewählten Zeitraum.</div>
     </div></section>`;
+    {   // Auswahl fuer den Reiter "Portfolio-Zusammensetzung" (gemeinsamer Speicher mlc_pf)
+      const pfGet = () => { try { return JSON.parse(localStorage.getItem('mlc_pf') || '{}') || {}; } catch (e) { return {}; } };
+      const pfLab = () => { const on = (pfGet().sel || []).some(s => s.t === F.t), b = $('#fiPf'); b.textContent = on ? '✓ Im Portfolio (entfernen)' : '＋ Ins Portfolio'; b.setAttribute('aria-pressed', String(on)); };
+      pfLab();
+      $('#fiPf').addEventListener('click', () => {
+        const st = pfGet(); st.sel = Array.isArray(st.sel) ? st.sel : [];
+        const k = st.sel.findIndex(s => s.t === F.t);
+        if (k >= 0) st.sel.splice(k, 1); else if (st.sel.length < 100) st.sel.push({ t: F.t, w: 1 });
+        try { localStorage.setItem('mlc_pf', JSON.stringify(st)); } catch (e) {}
+        pfLab();
+      });
+      $('#fiPfGo').addEventListener('click', () => { try { localStorage.setItem('mlc_mode', 'portfolio'); } catch (e) {} location.hash = 'portfolio'; location.reload(); });
+    }
     for (const k of Object.keys(CH)) delete CH[k];
     $('#fiCharts').innerHTML = MET.map(m => {
       const s = F.m[m.id];
@@ -2992,6 +3054,394 @@ window.renderRohstoffe = async function () {
     location.hash = 'statistik'; location.reload();
   }));
 };
+
+// Reiter "Portfolio-Zusammensetzung": eigene Auswahl aus den 7 Indizes; Rechnungen in portfolio.js (gegen portfolio_ref.py geprueft).
+window.renderPortfolio = async function () {
+  const $ = s => document.querySelector(s);
+  const P = window.Portfolio;
+  const IDX = await (await fetch('firmen_index.json', { cache: 'no-store' })).json();
+  const css = getComputedStyle(document.documentElement);
+  const C = n => css.getPropertyValue('--' + n).trim();
+  const esc = v => String(v ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const nf = (v, d = 2) => (v == null || !isFinite(v) ? '–' : Number(v).toLocaleString('de-DE', { minimumFractionDigits: d, maximumFractionDigits: d }));
+  const pc = (v, d = 1) => (v == null || !isFinite(v) ? '–' : nf(v * 100, d) + ' %');
+  const dmy = g => g ? g.slice(0, 10).split('-').reverse().join('.') : '–';
+  const mon = m => m ? m.slice(5, 7) + '/' + m.slice(0, 4) : '–';
+  $('#stamp').innerHTML = window.freshPill ? window.freshPill(IDX.generated) : '';
+  const KEY = 'mlc_pf', MAXN = 100;
+  const load = () => { try { return JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) { return {}; } };
+  const ST = Object.assign({ sel: [], idx: 'SPX', reserve: 20, betrag: 100000, simD: 'div', seed: 1, ref: 'gew' }, load());
+  const save = () => { try { localStorage.setItem(KEY, JSON.stringify(ST)); } catch (e) {} };
+  const byT = Object.fromEntries(IDX.firms.map(f => [f.t, f]));
+  { const seen = new Set(); ST.sel = (Array.isArray(ST.sel) ? ST.sel : []).filter(s => s && byT[s.t] && isFinite(+s.w) && !seen.has(s.t) && seen.add(s.t)).slice(0, MAXN); }
+  const INDS = IDX.indices && IDX.indices.length ? IDX.indices : [{ id: 'SPX', n: 'S&P 500', count: IDX.firms.length }];
+  if (!INDS.some(i => i.id === ST.idx)) ST.idx = INDS[0].id;
+  const SEK = { 'Communication Services': 'Kommunikation', 'Consumer Discretionary': 'Zyklischer Konsum', 'Consumer Staples': 'Basiskonsum',
+    'Energy': 'Energie', 'Financials': 'Finanzen', 'Health Care': 'Gesundheit', 'Industrials': 'Industrie', 'Information Technology': 'IT',
+    'Materials': 'Grundstoffe', 'Real Estate': 'Immobilien', 'Utilities': 'Versorger' };
+  const sek = s => SEK[s] || s || '–';
+  // feste Farbreihenfolge (geprueft auf Farbsehschwaeche gegen den dunklen Hintergrund); Linien zusaetzlich direkt beschriftet
+  const ST_DEF = {
+    own: { lab: 'Ihre Gewichte', col: '#338ced' },
+    div: { lab: 'λ* Dividenden', col: '#00a888' },
+    lam: { lab: 'λ* (erwartete rel. Dividenden)', col: '#00a888' },
+    gew: { lab: 'λ* Gewinn-Regel (GPO)', col: '#9887ef' },
+    mkt: { lab: 'Marktgewicht', col: '#d28e05' },
+    eq: { lab: '1/K gleich', col: '#e24d8b' },
+    mom: { lab: 'Momentum', col: '#e76624' },
+  };
+  const REFLAB = { gew: 'λ* Gewinn-Regel (GPO)', div: 'λ* Dividenden' };
+  const cache = new Map();
+  const chunk = c => { if (!cache.has(c)) cache.set(c, fetch(`firmen/${c}.json`, { cache: 'no-store' }).then(r => { if (!r.ok) throw new Error(c); return r.json(); })); return cache.get(c); };
+  $('#pfStamp').textContent = `${IDX.firms.length} Firmen · Stand ${dmy(IDX.generated)}`;
+
+  // ---------------------------------------------------------------- Auswahl
+  $('#pfIdx').innerHTML = INDS.map(i => `<option value="${esc(i.id)}"${i.id === ST.idx ? ' selected' : ''}>${esc(i.n)} (${i.count})</option>`).join('');
+  $('#pfList').innerHTML = [...IDX.firms].sort((a, b) => a.t.localeCompare(b.t)).map(f => `<option value="${esc(f.t)}">${esc(f.n)}</option>`).join('');
+  const inSel = t => ST.sel.some(s => s.t === t);
+  const msg = (t, bad) => { $('#pfMsg').innerHTML = t ? `<div class="note" style="max-width:none;color:var(--${bad ? 'warn' : 'fg-2'})">${t}</div>` : ''; };
+  function fillTable() {
+    const L = IDX.firms.filter(f => (f.x || []).includes(ST.idx)).sort((a, b) => (b.mcap || 0) - (a.mcap || 0));
+    $('#pfTable').innerHTML = `<table class="rc pf-tbl" style="min-width:0"><thead><tr><th>Im Portfolio</th><th>Ticker</th><th style="text-align:left">Name</th><th style="text-align:left">Sektor</th><th style="text-align:left">Land</th><th>Börsenwert</th></tr></thead><tbody>
+      ${L.map(f => `<tr class="fi-row${inSel(f.t) ? ' sel' : ''}" data-t="${esc(f.t)}"><td><input type="checkbox" aria-label="${esc(f.t)} ins Portfolio"${inSel(f.t) ? ' checked' : ''}></td><td><b>${esc(f.t)}</b></td><td style="text-align:left">${esc(f.n)}</td><td style="text-align:left" class="dim">${esc(sek(f.s))}</td><td style="text-align:left" class="dim">${esc(P.country(f.t, f.x))}</td><td>${f.mcap ? nf(f.mcap, 0) + ' Mrd. $' : '–'}</td></tr>`).join('')}</tbody></table>`;
+  }
+  const pick = q => {
+    const s = String(q || '').trim().toUpperCase(); if (!s) return null;
+    if (byT[s]) return s;
+    const F = IDX.firms;
+    const hit = F.find(f => f.n.toUpperCase() === s) || F.find(f => f.n.toUpperCase().startsWith(s)) || F.find(f => f.t.startsWith(s));
+    return hit ? hit.t : null;
+  };
+  function add(t) {
+    if (!t || inSel(t)) return false;
+    if (ST.sel.length >= MAXN) { msg(`Höchstens ${MAXN} Aktien (mehr ist für die Rechnung im Browser zu schwer).`, true); return false; }
+    ST.sel.push({ t, w: 1 }); return true;
+  }
+  const changed = () => { save(); fillTable(); renderSel(); schedule(); };
+  $('#pfIdx').addEventListener('change', e => { ST.idx = e.target.value; save(); fillTable(); });
+  const addSearch = () => { const t = pick($('#pfSearch').value); if (!t) { msg('Nicht gefunden. Bitte Ticker oder Namen aus der Liste wählen.', true); return; } msg(''); if (add(t)) { $('#pfSearch').value = ''; changed(); } else if (inSel(t)) msg(`${esc(t)} ist schon im Portfolio.`); };
+  $('#pfAdd').addEventListener('click', addSearch);
+  $('#pfSearch').addEventListener('keydown', e => { if (e.key === 'Enter') addSearch(); });
+  const top = n => { const L = IDX.firms.filter(f => (f.x || []).includes(ST.idx)).sort((a, b) => (b.mcap || 0) - (a.mcap || 0)).slice(0, n); let k = 0; for (const f of L) if (add(f.t)) k++; msg(`${k} Aktien hinzugefügt.`); changed(); };
+  $('#pfTop10').addEventListener('click', () => top(10));
+  $('#pfTop20').addEventListener('click', () => top(20));
+  $('#pfClear').addEventListener('click', () => { ST.sel = []; msg(''); changed(); });
+  $('#pfTable').addEventListener('click', e => {
+    const tr = e.target.closest('tr.fi-row'); if (!tr) return;
+    const t = tr.dataset.t;
+    if (inSel(t)) ST.sel = ST.sel.filter(s => s.t !== t); else add(t);
+    changed();
+  });
+  function renderSel() {
+    if (!ST.sel.length) { $('#pfSel').innerHTML = ''; return; }
+    const tot = ST.sel.reduce((a, s) => a + Math.max(+s.w || 0, 0), 0);
+    $('#pfSel').innerHTML = `<div class="fld"><label>Ihr Portfolio (${ST.sel.length} Aktien)</label></div>
+      <div class="note" style="max-width:none">Eigenes Gewicht: eine Zahl je Aktie (Standard 1 = alle gleich viel; 2 = doppelt so viel wie eine 1). Die Seite rechnet in Prozent um. Ein Klick auf × entfernt die Aktie.</div>
+      <div class="pf-scroll"><table class="rc pf-tbl" style="min-width:0"><thead><tr><th>Ticker</th><th style="text-align:left">Name</th><th>Eigenes Gewicht</th><th>Anteil</th><th></th></tr></thead><tbody>
+      ${ST.sel.map(s => { const f = byT[s.t]; return `<tr data-t="${esc(s.t)}"><td><b>${esc(s.t)}</b></td><td style="text-align:left" class="pf-nm" title="${esc(f.n)}">${esc(f.n)}</td><td><input class="pf-w" type="number" min="0" step="0.5" value="${esc(s.w)}" aria-label="Gewicht ${esc(s.t)}"></td><td>${tot > 0 ? pc(Math.max(+s.w || 0, 0) / tot) : '–'}</td><td><button type="button" class="linkbtn pf-x" aria-label="${esc(s.t)} entfernen">×</button></td></tr>`; }).join('')}
+      </tbody></table></div>
+      <div class="pf-btns"><button type="button" class="pf-btn" id="pfEq">Alle gleich gewichten</button></div>`;
+    $('#pfSel').querySelectorAll('input.pf-w').forEach(inp => inp.addEventListener('change', () => {
+      const s = ST.sel.find(x => x.t === inp.closest('tr').dataset.t); const v = +inp.value;
+      s.w = isFinite(v) && v >= 0 ? v : 1; save(); renderSel(); schedule();
+    }));
+    $('#pfSel').querySelectorAll('.pf-x').forEach(b => b.addEventListener('click', () => { const t = b.closest('tr').dataset.t; ST.sel = ST.sel.filter(s => s.t !== t); changed(); }));
+    $('#pfEq').addEventListener('click', () => { ST.sel.forEach(s => { s.w = 1; }); save(); renderSel(); schedule(); });
+  }
+
+  // ---------------------------------------------------------------- Grafik-Helfer
+  function niceTicks(lo, hi, n) {
+    const span = hi - lo || 1, s0 = span / n, mag = 10 ** Math.floor(Math.log10(s0)), e = s0 / mag;
+    const st = (e < 1.5 ? 1 : e < 3 ? 2 : e < 7 ? 5 : 10) * mag, out = [];
+    for (let v = Math.ceil(lo / st) * st; v <= hi + st * 1e-9; v += st) out.push(+v.toFixed(10));
+    return out;
+  }
+  const legend = ids => `<div class="pf-leg">${ids.map(id => `<span><i style="background:${ST_DEF[id].col}"></i>${esc(ST_DEF[id].lab)}</span>`).join('')}</div>`;
+  // Linien mit Fadenkreuz, Tooltip und Namen am Linienende; o = {x:[], xFmt, series:[{id, v}], log, yFmt, h}
+  function lineChart(box, o) {
+    const W = Math.max(320, Math.round(box.clientWidth || 760)), narrow = W < 560, H = o.h || (narrow ? 260 : 320), L = 52, R = narrow ? 14 : 170, T = 12, B = 26, n = o.x.length;
+    const all = o.series.flatMap(s => s.v).filter(v => v != null && isFinite(v) && (!o.log || v > 0));
+    let lo = Math.min(...all), hi = Math.max(...all);
+    if (o.y0 != null) { lo = Math.min(lo, o.y0); hi = Math.max(hi, o.y0); }
+    if (!(hi > lo)) { lo -= 1; hi += 1; }
+    const f = o.log ? Math.log : (v => v), pad = (f(hi) - f(lo)) * 0.05, yl = f(lo) - pad, yh = f(hi) + pad;
+    const X = i => L + (W - L - R) * (n > 1 ? i / (n - 1) : 0.5), Y = v => T + (H - T - B) * (1 - (f(v) - yl) / (yh - yl));
+    let tk;
+    if (o.log) {
+      tk = [];
+      for (let e = Math.floor(Math.log10(lo)) - 1; e <= Math.ceil(Math.log10(hi)); e++) for (const m of [1, 2, 5]) { const v = m * 10 ** e; if (f(v) >= yl && f(v) <= yh) tk.push(v); }
+      if (tk.length < 3) tk = niceTicks(Math.exp(yl), Math.exp(yh), 4).filter(v => v > 0 && f(v) >= yl && f(v) <= yh);
+    } else tk = niceTicks(lo, hi, 5);
+    let g = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(o.aria || 'Linien')}">`;
+    for (const v of tk) g += `<line x1="${L}" x2="${W - R}" y1="${Y(v).toFixed(1)}" y2="${Y(v).toFixed(1)}" stroke="${C('line')}"/><text x="${L - 6}" y="${(Y(v) + 4).toFixed(1)}" text-anchor="end" fill="${C('muted')}" font-size="11" font-family="${C('mono')}">${esc(o.yFmt(v))}</text>`;
+    const step = Math.max(1, Math.ceil(n / (narrow ? 4 : 6)));
+    for (let i = 0; i < n; i += step) g += `<text x="${X(i).toFixed(1)}" y="${H - 8}" text-anchor="middle" fill="${C('muted')}" font-size="11" font-family="${C('mono')}">${esc(o.xFmt(o.x[i], true))}</text>`;
+    const ends = [];
+    for (const s of [...o.series].reverse()) {   // erste Reihe zuletzt = obenauf
+      let d = '', pen = false;
+      s.v.forEach((v, i) => { if (v == null || !isFinite(v) || (o.log && v <= 0)) { pen = false; return; } d += (pen ? 'L' : 'M') + X(i).toFixed(1) + ' ' + Y(v).toFixed(1); pen = true; });
+      g += `<path d="${d}" fill="none" stroke="${ST_DEF[s.id].col}" stroke-width="2" stroke-linejoin="round"/>`;
+      const li = s.v.map((v, i) => [v, i]).filter(([v]) => v != null && isFinite(v)).pop();
+      if (li) ends.push({ id: s.id, y: Y(li[0]), v: li[0], x: X(li[1]) });
+    }
+    ends.sort((a, b) => a.y - b.y);
+    for (let i = 1; i < ends.length; i++) if (ends[i].y - ends[i - 1].y < 14) ends[i].y = ends[i - 1].y + 14;
+    for (const e of ends) g += narrow ? `<circle cx="${e.x.toFixed(1)}" cy="${Y(e.v).toFixed(1)}" r="3.5" fill="${ST_DEF[e.id].col}" stroke="${C('panel')}" stroke-width="2"/>` : `<circle cx="${e.x.toFixed(1)}" cy="${Y(e.v).toFixed(1)}" r="3.5" fill="${ST_DEF[e.id].col}" stroke="${C('panel')}" stroke-width="2"/><text x="${W - R + 8}" y="${(e.y + 4).toFixed(1)}" fill="${C('fg-2')}" font-size="11.5" font-family="${C('sans')}"><tspan fill="${ST_DEF[e.id].col}">●</tspan> ${esc(ST_DEF[e.id].short || ST_DEF[e.id].lab.replace(/ \(.*\)/, ''))} ${esc(o.yFmt(e.v, true))}</text>`;
+    g += `<g class="pf-x"></g><rect x="${L}" y="${T}" width="${W - L - R}" height="${H - T - B}" fill="transparent" class="pf-hit"/></svg><div class="tip" hidden></div>`;
+    box.innerHTML = g;
+    const svg = box.querySelector('svg'), tip = box.querySelector('.tip'), cross = box.querySelector('g.pf-x');
+    const move = ev => {
+      const r = svg.getBoundingClientRect(), k = r.width / W, x = (ev.clientX - r.left) / k;
+      const i = Math.max(0, Math.min(n - 1, Math.round((x - L) / (W - L - R) * (n - 1))));
+      cross.innerHTML = `<line x1="${X(i).toFixed(1)}" x2="${X(i).toFixed(1)}" y1="${T}" y2="${H - B}" stroke="${C('fg-2')}" stroke-dasharray="3 3"/>` +
+        o.series.map(s => s.v[i] != null && isFinite(s.v[i]) ? `<circle cx="${X(i).toFixed(1)}" cy="${Y(s.v[i]).toFixed(1)}" r="4" fill="${ST_DEF[s.id].col}" stroke="${C('panel')}" stroke-width="2"/>` : '').join('');
+      const rows = o.series.filter(s => s.v[i] != null).sort((a, b) => b.v[i] - a.v[i]);
+      tip.innerHTML = `<div class="t">${esc(o.xFmt(o.x[i]))}</div>` + rows.map(s => `<div class="r"><span><span style="color:${ST_DEF[s.id].col}">●</span> ${esc(ST_DEF[s.id].lab)}</span><b>${esc(o.yFmt(s.v[i], true))}</b></div>`).join('');
+      tip.hidden = false;
+      const px = X(i) * k, bw = box.clientWidth;
+      if (bw < 560) { tip.style.left = '0px'; tip.style.top = (r.height + 4) + 'px'; }
+      else { tip.style.top = '10px'; tip.style.left = (px + 14 + 250 > bw ? Math.max(0, px - 264) : px + 14) + 'px'; }
+    };
+    svg.addEventListener('pointermove', move);
+    svg.addEventListener('pointerdown', move);
+    svg.addEventListener('pointerleave', () => { tip.hidden = true; cross.innerHTML = ''; });
+  }
+  // waagerechte Balken je Gruppe (Sektor/Land): Ihre, Bezug lambda*, Markt; Schwellenlinie optional
+  function groupBars(box, rows, ids, thr) {
+    const W = Math.max(320, Math.round(box.clientWidth || 760)), Lb = W < 560 ? 122 : 150, R = 44, rowH = ids.length * 9 + 14, H = rows.length * rowH + 30;
+    const mx = Math.max(thr || 0, ...rows.flatMap(r => ids.map(id => r[id] || 0))) * 1.05 || 1;
+    const X = v => Lb + (W - Lb - R) * v / mx;
+    let g = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Anteile">`;
+    for (const v of niceTicks(0, mx, W < 560 ? 3 : 5)) g += `<line x1="${X(v).toFixed(1)}" x2="${X(v).toFixed(1)}" y1="6" y2="${H - 22}" stroke="${C('line')}"/><text x="${X(v).toFixed(1)}" y="${H - 6}" text-anchor="middle" fill="${C('muted')}" font-size="11" font-family="${C('mono')}">${nf(v * 100, 0)} %</text>`;
+    rows.forEach((r, j) => {
+      const y0 = 8 + j * rowH;
+      g += `<text x="${Lb - 8}" y="${y0 + rowH / 2}" text-anchor="end" fill="${C('fg-2')}" font-size="${W < 560 ? 11 : 12}" font-family="${C('sans')}">${esc(r.k)}</text>`;
+      ids.forEach((id, q) => {
+        const v = r[id] || 0, y = y0 + q * 9;
+        g += `<rect x="${Lb}" y="${y}" width="${Math.max(0, X(v) - Lb).toFixed(1)}" height="7" rx="2" fill="${ST_DEF[id].col}"><title>${esc(r.k)} · ${esc(ST_DEF[id].lab)}: ${pc(v)}</title></rect>`;
+        if (id === 'own') g += `<text x="${(X(v) + 5).toFixed(1)}" y="${y + 7}" fill="${C('fg')}" font-size="11" font-family="${C('mono')}">${pc(v, 0)}</text>`;
+      });
+    });
+    if (thr) g += `<line x1="${X(thr).toFixed(1)}" x2="${X(thr).toFixed(1)}" y1="4" y2="${H - 22}" stroke="${C('warn')}" stroke-dasharray="4 3"/><text x="${(X(thr) + 4).toFixed(1)}" y="${H - 26}" fill="${C('warn')}" font-size="11" font-family="${C('mono')}">${nf(thr * 100, 0)} %</text>`;
+    box.innerHTML = g + '</svg>';
+  }
+  // Punkte je Firma: Ihre Gewichte gegen Markt, 1/K, lambda*; Linie von Ihrem Gewicht zum gewaehlten lambda*
+  function dotPlot(box, F, W8, ref) {
+    const ids = ['mkt', 'eq', 'gew', 'div', 'own'].filter(id => W8[id]);   // Ihre zuletzt = obenauf
+    const idx = F.map((f, i) => i).sort((a, b) => W8.own[b] - W8.own[a]).slice(0, 40);
+    const Wd = Math.max(320, Math.round(box.clientWidth || 760)), Lb = Wd < 560 ? 64 : 90, R = 16, rowH = 22, H = idx.length * rowH + 34;
+    const mx = Math.max(...idx.flatMap(i => ids.map(id => W8[id][i]))) * 1.05 || 1;
+    const X = v => Lb + (Wd - Lb - R) * v / mx;
+    let g = `<svg viewBox="0 0 ${Wd} ${H}" role="img" aria-label="Gewichte je Firma">`;
+    for (const v of niceTicks(0, mx, Wd < 560 ? 3 : 6)) g += `<line x1="${X(v).toFixed(1)}" x2="${X(v).toFixed(1)}" y1="4" y2="${H - 24}" stroke="${C('line')}"/><text x="${X(v).toFixed(1)}" y="${H - 8}" text-anchor="middle" fill="${C('muted')}" font-size="11" font-family="${C('mono')}">${nf(v * 100, v < 0.1 ? 1 : 0)} %</text>`;
+    idx.forEach((i, j) => {
+      const y = 12 + j * rowH, f = F[i];
+      g += `<text x="${Lb - 8}" y="${y + 4}" text-anchor="end" fill="${C('fg-2')}" font-size="11.5" font-family="${C('mono')}">${esc(f.t)}</text>`;
+      if (W8[ref]) g += `<line x1="${X(W8.own[i]).toFixed(1)}" x2="${X(W8[ref][i]).toFixed(1)}" y1="${y}" y2="${y}" stroke="${C('fg-2')}" stroke-width="1.5" opacity=".6"/>`;
+      for (const id of ids) g += `<circle cx="${X(W8[id][i]).toFixed(1)}" cy="${y}" r="${id === 'own' ? 5.5 : 4.5}" fill="${ST_DEF[id].col}" stroke="${C('panel')}" stroke-width="2"><title>${esc(f.t)} · ${esc(ST_DEF[id].lab)}: ${pc(W8[id][i])}</title></circle>`;
+    });
+    box.innerHTML = g + '</svg>' + (F.length > 40 ? `<div class="note">Gezeigt: die 40 größten Ihrer Positionen; alle stehen in der Tabelle.</div>` : '');
+  }
+
+  // ---------------------------------------------------------------- Daten der gewaehlten Firmen
+  const last = s => { if (!s || !s.v) return null; for (let i = s.v.length - 1; i >= 0; i--) if (s.v[i] != null) return { v: s.v[i], d: s.d ? s.d[i] : null }; return null; };
+  function ret12(px) {
+    if (!px || !px.v) return null;
+    const v = px.v; let i = v.length - 1; while (i >= 0 && v[i] == null) i--;
+    return i >= 12 && v[i - 12] != null && v[i - 12] > 0 ? v[i] / v[i - 12] - 1 : null;
+  }
+  // Jahreszahlung je Firma: Dividenden = Gewinn x Ausschuettungsquote (Firma ohne Quote zahlt nichts), Gewinne = Jahresgewinn (Verlust = 0)
+  function annual(F, mode) {
+    const ni = F.m.ni, po = F.m.payout, out = new Map();
+    if (!ni || !ni.d) return out;
+    ni.d.forEach((d, i) => {
+      const v = ni.v[i]; if (v == null || !d) return;
+      let val;
+      if (mode === 'gew') val = Math.max(v, 0);
+      else if (!po || !po.d || !po.d.length) val = 0;
+      else { const j = po.d.indexOf(d); if (j >= 0 && po.v[j] != null) val = Math.max(v, 0) * po.v[j] / 100; else if (d < po.d[0]) val = 0; else return; }
+      out.set(+d.slice(0, 4) - (+d.slice(5, 7) < 7 ? 1 : 0), val);   // Geschaeftsjahr ueberwiegend in diesem Kalenderjahr
+    });
+    return out;
+  }
+
+  let timer = null, run = 0;
+  const schedule = () => { clearTimeout(timer); timer = setTimeout(analyse, 150); };
+  async function analyse() {
+    const my = ++run, out = $('#pfOut');
+    if (!ST.sel.length) {
+      out.innerHTML = `<section class="panel"><div class="pb"><div class="note" style="max-width:none">Noch keine Aktie gewählt. Oben eine Aktie suchen und „Hinzufügen“ drücken, im Index ankreuzen oder „Größte 10 des Index“ wählen. Danach erscheinen hier Gewichte, Prüfung, Reserve und Rebalancing, Simulation und Rückblick.</div></div></section>`;
+      return;
+    }
+    out.innerHTML = '<section class="panel"><div class="pb"><div class="note">Daten werden geladen …</div></div></section>';
+    const sel = ST.sel.slice();
+    const recs = await Promise.all(sel.map(async s => { const f0 = byT[s.t]; try { const d = await chunk(f0.c); return d.firms.find(x => x.t === s.t) || null; } catch (e) { return null; } }));
+    if (my !== run) return;
+    const miss = sel.filter((s, i) => !recs[i]).map(s => s.t);
+    const use = sel.map((s, i) => [s, recs[i]]).filter(([, r]) => r);
+    if (!use.length) { out.innerHTML = `<section class="panel"><div class="pb"><div class="panel err">Für ${esc(miss.join(', '))} liegen keine Daten vor.</div></div></section>`; return; }
+    const F = use.map(([s, r]) => {
+      const f0 = byT[s.t], roe = last(r.m.roe);
+      return { t: s.t, n: f0.n, s: f0.s, x: f0.x, cty: P.country(s.t, f0.x), mcap: f0.mcap, px: f0.px, roe: roe ? roe.v : null, roeD: roe ? roe.d : null,
+        dy: r.now && r.now.dy != null ? r.now.dy : (!r.m.payout || !(r.m.payout.d || []).length ? 0 : null), ret12: ret12(r.fv && r.fv.px), r, w: Math.max(+s.w || 0, 0) };
+    });
+    const K = F.length, W8 = P.weights(F, F.map(f => f.w));
+    const ref = W8[ST.ref] ? ST.ref : (W8.gew ? 'gew' : 'div');
+    const lamRef = W8[ref];
+    const ck = P.checks({ w: W8.own, sectors: F.map(f => sek(f.s)), countries: F.map(f => f.cty), lam: lamRef, mkt: W8.mkt, ret12: F.map(f => f.ret12) });
+    const res = Math.min(Math.max(+ST.reserve || 0, 0), 50) / 100, betrag = Math.max(+ST.betrag || 0, 0);
+    // Index-Vergleich: Sektoranteile des gewaehlten Index nach Boersenwert
+    const IF = IDX.firms.filter(f => (f.x || []).includes(ST.idx) && f.mcap > 0), IN = INDS.find(i => i.id === ST.idx);
+    const idxSec = P.groupShares(P.norm(IF.map(f => f.mcap)), IF.map(f => sek(f.s)));
+    const secW = k => (idxSec.find(x => x.k === k) || { w: 0 }).w;
+
+    // ---------- Pruefung
+    const card = (k, cls, chip, h) => `<div class="pf-card"><div class="k">${esc(k)}</div><div><span class="fv-chip ${cls}">${esc(chip)}</span></div><div class="h">${h}</div></div>`;
+    const cards = [];
+    {
+      const few = K < 10, conc = ck.effN < 8;
+      cards.push(card('Streuung', few || conc ? 'r1' : 'g1', few ? 'zu wenig gestreut' : conc ? 'konzentriert' : 'breit gestreut',
+        `${K} Aktien, effektiv ${nf(ck.effN, 1)} gleich große Positionen (1 ÷ Summe der quadrierten Gewichte). Faustregel: unter 10 Aktien oder effektiv unter 8 = zu wenig.`));
+      const bigBad = ck.maxW > 0.10, over40 = ck.big5 > 0.40;
+      cards.push(card('Größte Positionen', bigBad ? 'r1' : over40 ? 'n0' : 'g1', bigBad ? 'Klumpen' : over40 ? 'über 5/10/40' : 'in Ordnung',
+        `Größte Position ${pc(ck.maxW)}; alle Positionen über 5 % zusammen ${pc(ck.big5)}. Orientierung: die 5/10/40-Grenze der EU-Fondsrichtlinie (OGAW): einzeln höchstens 10 %, alles über 5 % zusammen höchstens 40 %.`));
+      const s0 = ck.sec[0], secBad = s0.w > 0.30, fewSec = K >= 4 && ck.nSec < 4;
+      cards.push(card('Sektoren', secBad || fewSec ? 'r1' : 'g1', secBad ? `zu viel ${s0.k}` : fewSec ? 'wenige Sektoren' : 'gestreut',
+        `${ck.nSec} von 11 Sektoren; größter: ${esc(s0.k)} ${pc(s0.w)} (im ${esc(IN ? IN.n : 'Index')} nach Börsenwert ${pc(secW(s0.k))}). Faustregel: über 30 % in einem Sektor oder unter 4 Sektoren = Klumpen.`));
+      const c0 = ck.cty[0], one = ck.nCty === 1;
+      cards.push(card('Länder', one ? 'r1' : c0.w > 0.7 ? 'n0' : 'g1', one ? `nur ${c0.k}` : c0.w > 0.7 ? `${c0.k}-lastig` : 'international',
+        `${ck.nCty} ${ck.nCty === 1 ? 'Land' : 'Länder'} (Börsenplatz); größter Anteil ${esc(c0.k)} ${pc(c0.w)}. Die Quellen empfehlen, auch international zu streuen; eine Zahl nennen sie nicht (Faustregel: über 70 % in einem Land = einseitig).`));
+      const as = ck.asLam, fund = as == null ? null : as <= 0.25 ? ['g2', 'nah an λ*'] : as <= 0.5 ? ['n0', 'teilweise'] : ['r1', 'weit weg von λ*'];
+      const lossW = F.reduce((a, f, i) => a + (f.roe != null && f.roe <= 0 ? W8.own[i] : 0), 0);
+      cards.push(card('Fundamental', fund ? fund[0] : 'n0', fund ? fund[1] : 'keine Daten',
+        `Abweichung Ihrer Gewichte von ${esc(REFLAB[ref])}: ${pc(as)} (Hälfte der Summe aller Unterschiede; 0 % = genau λ*, 100 % = nichts gemeinsam). Faustregel: bis 25 % nah, über 50 % weit.${lossW > 0 ? ` ${pc(lossW)} Ihres Geldes steckt in Firmen mit Verlust im letzten Geschäftsjahr (λ* gibt ihnen 0 %).` : ''}`));
+      const cm = ck.cMom, kz = cm == null ? ['n0', 'zu wenig Daten'] : cm > 0.3 ? ['r1', 'prozyklisch'] : cm < -0.3 ? ['g1', 'kontrazyklisch'] : ['n0', 'neutral'];
+      cards.push(card('Kontrazyklisch', kz[0], kz[1],
+        `${cm == null ? 'Für die Rechnung braucht es mindestens 3 Aktien mit 12-Monats-Kurs.' : `Zusammenhang zwischen Ihren Übergewichten (gegenüber λ*) und der Kursentwicklung der letzten 12 Monate: ${nf(cm, 2)} (−1 bis +1). Positiv = Sie halten mehr von den Gewinnern (Trend folgen), negativ = mehr von den Verlierern (kontrazyklisch).`} Kontrazyklisch heißt in den Quellen vor allem: regelmäßig auf feste Zielgewichte zurück umschichten. Reserve ${nf(res * 100, 0)} %${res >= 0.1 ? ' vorhanden' : ': zu klein, um in Krisen nachzukaufen'}.`));
+      const am = ck.asMkt, near = am != null && am < 0.2;
+      cards.push(card('Nähe zum Marktgewicht', near ? 'n0' : 'g1', near ? 'fast Index-Gewichtung' : 'eigenständig',
+        `Abweichung vom Marktgewicht (nach Börsenwert) derselben Aktien: ${pc(am)}. Hens im Video: Wer nur nach Börsenwert kauft (z. B. MSCI World), kauft, was schon gestiegen ist, und folgt damit dem Trend. Faustregel: unter 20 % Abweichung = praktisch Index-Gewichtung.`));
+    }
+    let h = `<section class="panel"><div class="ph"><span>Prüfung: breit, fundamental, kontrazyklisch?</span><span class="eyebrow">${K} Aktien${miss.length ? ' · ohne Daten: ' + esc(miss.join(', ')) : ''}</span></div><div class="pb">
+      <div class="pf-cards">${cards.join('')}</div>
+      <div class="note" style="max-width:none"><b>Wichtig:</b> Die drei Regeln (breit streuen, fundamental gewichten, kontrazyklisch umschichten) stehen im Paper und im Video. Die Schwellen in den Karten sind <b>eigene Faustregeln</b>; die Quellen nennen dafür keine Zahlen. Einzige Zahl aus den Quellen: 20 % Anleihen-Reserve beim Global Portfolio One (GPO). Keine Anlageberatung.</div></div></section>`;
+
+    // ---------- Gewichte je Firma
+    const dev = F.map((f, i) => lamRef ? W8.own[i] - lamRef[i] : null);
+    const hint = f => [f.roe == null ? 'keine Eigenkapitalrendite' : f.roe <= 0 ? 'Verlust' : f.roe > 100 ? 'Eigenkapitalrendite über 100 % (kleines Eigenkapital, z. B. nach Aktienrückkäufen)' : '', f.dy == null ? 'Dividende unbekannt' : f.dy <= 0 ? 'keine Dividende' : ''].filter(Boolean).join(' · ');
+    const chipDev = d => d == null ? '–' : `<span class="fv-chip ${d > 0.02 ? 'r1' : d < -0.02 ? 'g1' : 'n0'}">${d > 0 ? '+' : ''}${nf(d * 100, 1)} Pp.</span>`;
+    h += `<section class="panel"><div class="ph"><span>Gewichte je Aktie: Ihre, Markt, 1/K, λ*</span><span class="eyebrow">Bezug für Über-/Untergewicht</span></div><div class="pb">
+      <div class="seg" id="pfRef">${['gew', 'div'].filter(k => W8[k]).map(k => `<button type="button" data-v="${k}" aria-pressed="${k === ref}">${esc(REFLAB[k])}</button>`).join('')}</div>
+      ${legend(['own', 'mkt', 'eq', 'gew', 'div'].filter(id => W8[id]))}
+      <div class="pf-chart" id="pfDots"></div>
+      <div class="pf-scroll"><table class="rc pf-tbl" style="min-width:0"><thead><tr><th>Ticker</th><th style="text-align:left">Name</th><th style="text-align:left">Sektor</th><th style="text-align:left">Land</th><th>Ihre</th><th>Betrag</th><th>Markt</th><th>1/K</th><th>λ* Gewinn (GPO)</th><th>λ* Dividenden</th><th>Über/Unter zu λ*</th><th>Kurs 12 Monate</th><th style="text-align:left">Hinweis</th></tr></thead><tbody>
+      ${F.map((f, i) => `<tr><td><b>${esc(f.t)}</b></td><td style="text-align:left" class="pf-nm" title="${esc(f.n)}">${esc(f.n)}</td><td style="text-align:left" class="dim">${esc(sek(f.s))}</td><td style="text-align:left" class="dim">${esc(f.cty)}</td><td><b>${pc(W8.own[i])}</b></td><td>${nf(W8.own[i] * (1 - res) * betrag, 0)}</td><td>${W8.mkt ? pc(W8.mkt[i]) : '–'}</td><td>${pc(W8.eq[i])}</td><td>${W8.gew && f.roe != null ? pc(W8.gew[i]) : '–'}</td><td>${W8.div && f.dy != null ? pc(W8.div[i]) : '–'}</td><td>${chipDev(dev[i])}</td><td class="${f.ret12 > 0 ? 'fi-up' : f.ret12 < 0 ? 'fi-dn' : ''}">${f.ret12 == null ? '–' : (f.ret12 > 0 ? '+' : '') + pc(f.ret12)}</td><td style="text-align:left" class="dim">${esc(hint(f))}</td></tr>`).join('')}
+      </tbody></table></div>
+      <div class="note" style="max-width:none"><b>So gerechnet.</b> <b>Ihre</b> = Ihre Zahlen in Prozent; Betrag = Anteil × Anlagebetrag × (1 − Reserve). <b>Markt</b> = Börsenwert ÷ Summe (wie ein Indexfonds). <b>1/K</b> = jede Aktie gleich (im Paper „illusionäre Diversifikation“). <b>λ* Gewinn (GPO)</b> = Eigenkapitalrendite des letzten Geschäftsjahres × Börsenwert, auf 100 % gerechnet; das ist die Regel, die das Paper (S. 11) für den GPO herleitet: λ* = erwarteter Anteil am Gewinnvolumen. Firmen mit Verlust bekommen 0 %. <b>λ* Dividenden</b> = heutige Dividendensumme (Dividendenrendite 12 Monate × Börsenwert), auf 100 % gerechnet: die relative Dividende, nach der λ* im Modell definiert ist. <b>Über/Unter</b> = Ihr Gewicht minus λ* in Prozentpunkten (rot = mehr als λ*, grün = weniger). Pp. = Prozentpunkte.${W8.flags.divNA.length ? ` <b>Dividende unbekannt</b> (in λ* Dividenden mit 0 % gerechnet): ${esc(W8.flags.divNA.join(', '))}.` : ''}${W8.flags.gewNA.length ? ` <b>Ohne Eigenkapitalrendite</b> (in der GPO-Regel mit 0 %): ${esc(W8.flags.gewNA.join(', '))}.` : ''}</div>
+    </div></section>`;
+
+    // ---------- Sektoren und Laender
+    const grp = keys => {
+      const ids = ['own', ref, 'mkt'].filter(id => W8[id]);
+      const m = new Map();
+      keys.forEach((k, i) => { if (!m.has(k)) m.set(k, { k }); const r = m.get(k); ids.forEach(id => { r[id] = (r[id] || 0) + W8[id][i]; }); });
+      return { ids, rows: [...m.values()].sort((a, b) => b.own - a.own || (b[ref] || 0) - (a[ref] || 0)) };
+    };
+    h += `<div class="grid2b"><section class="panel"><div class="ph"><span>Sektoren</span><span class="eyebrow">gestrichelt: 30 % (Faustregel)</span></div><div class="pb">${legend(['own', ref, 'mkt'].filter(id => W8[id]))}<div class="pf-chart" id="pfSec"></div></div></section>
+      <section class="panel"><div class="ph"><span>Länder (Börsenplatz)</span></div><div class="pb">${legend(['own', ref, 'mkt'].filter(id => W8[id]))}<div class="pf-chart" id="pfCty"></div><div class="note">Land = Börsenplatz des Tickers (z. B. .DE = Deutschland, .T = Japan). Ein US-Konzern mit Weltgeschäft zählt als USA.</div></div></section></div>`;
+
+    // ---------- Reserve und Rebalancing
+    const reb = F.map((f, i) => ({ f, d: lamRef ? (lamRef[i] - W8.own[i]) : 0 })).filter(x => Math.abs(x.d) > 0.0005).sort((a, b) => Math.abs(b.d) - Math.abs(a.d)).slice(0, 12);
+    h += `<section class="panel"><div class="ph"><span>Reserve und Rebalancing</span><span class="eyebrow">GPO: 20 % Anleihen als Reserve</span></div><div class="pb">
+      <div class="pf-ctl"><div class="fld"><label for="pfRes">Reserve (Anleihen oder Tagesgeld)</label><div class="pf-rng"><input type="range" id="pfRes" min="0" max="50" step="5" value="${Math.round(res * 100)}"><b id="pfResV">${nf(res * 100, 0)} %</b></div></div>
+      <div class="fld"><label for="pfBetrag">Anlagebetrag (Ihre Währung)</label><input id="pfBetrag" class="pf-num" type="number" min="0" step="1000" value="${betrag}"></div></div>
+      <div class="pf-kv fi-kv"><span class="pill">Aktien <b>${nf((1 - res) * betrag, 0)}</b> (${nf((1 - res) * 100, 0)} %)</span><span class="pill">Reserve <b>${nf(res * betrag, 0)}</b> (${nf(res * 100, 0)} %)</span></div>
+      <div class="note" style="max-width:none"><b>Die Regel aus den Quellen.</b> Der GPO von Andreas Beck folgt denselben drei Regeln wie λ*: breit streuen, fundamental gewichten, kontrazyklisch anlegen. Das Kontrazyklische erreicht er laut Paper mit 20 % Anleihen als Sicherheitsreserve: Fallen die Aktien stark, wird aus der Reserve nachgekauft; steigen sie, wird zurück in die Reserve umgeschichtet. Dazu regelmäßig zurück auf die Zielgewichte (Rebalancing): Was gestiegen ist, wird verkauft; was gefallen ist, wird nachgekauft. <b>Eigene Faustregel für den Zeitpunkt</b> (die Quellen nennen keinen): einmal im Jahr, oder sobald eine Position mehr als 5 Prozentpunkte oder die Reserve mehr als 5 Prozentpunkte vom Ziel abweicht.</div>
+      ${reb.length ? `<div class="fld"><label>Um auf ${esc(REFLAB[ref])} zu kommen (größte Schritte)</label></div><div class="pf-scroll"><table class="rc pf-tbl" style="min-width:0"><thead><tr><th>Ticker</th><th style="text-align:left">Name</th><th>Ihre</th><th>λ*</th><th>Schritt</th><th>Betrag</th></tr></thead><tbody>
+        ${reb.map(x => { const i = F.indexOf(x.f); return `<tr><td><b>${esc(x.f.t)}</b></td><td style="text-align:left">${esc(x.f.n)}</td><td>${pc(W8.own[i])}</td><td>${pc(lamRef[i])}</td><td><span class="fv-chip ${x.d > 0 ? 'g1' : 'r1'}">${x.d > 0 ? 'kaufen' : 'verkaufen'}</span></td><td>${x.d > 0 ? '+' : '−'}${nf(Math.abs(x.d) * (1 - res) * betrag, 0)}</td></tr>`; }).join('')}
+      </tbody></table></div><div class="note">Nur eine Rechnung: so sähe die Umschichtung aus, wenn Sie Ihre Gewichte durch λ* ersetzen. Steuern und Kosten sind nicht berücksichtigt.</div>` : '<div class="note">Ihre Gewichte entsprechen bereits λ*.</div>'}
+    </div></section>`;
+
+    // ---------- Simulation wie Abbildung 2
+    h += `<section class="panel"><div class="ph"><span>Simulation wie Abbildung 2 im Paper (EHSH-Modell)</span><span class="eyebrow">Mittel aus 30 Läufen · 100 Jahre</span></div><div class="pb">
+      <div class="pf-ctl"><div class="seg" id="pfSimD"><button type="button" data-v="div" aria-pressed="${ST.simD === 'div'}">Dividenden</button><button type="button" data-v="gew" aria-pressed="${ST.simD === 'gew'}">Gewinne</button></div>
+      <button type="button" class="pf-btn" id="pfSeed">Neu würfeln (Lauf ${ST.seed})</button></div>
+      <div id="pfSimBox"></div></div></section>`;
+
+    // ---------- Rueckblick
+    h += `<section class="panel"><div class="ph"><span>Rückblick mit echten Kursen</span><span class="eyebrow">jährlich im Mai umgeschichtet</span></div><div class="pb"><div id="pfBtBox"></div></div></section>`;
+    h += `<section class="panel"><div class="ph"><span>Worum es geht (Quellen)</span></div><div class="pb note" style="max-width:none;display:grid;gap:8px">
+      <div><b>Evolutionäre Finanzmarkttheorie</b> (Hens &amp; Schenk-Hoppé, „Evolutionäre Finanzmarktforschung“, 2026; Gespräch Beck/Hens „100 Jahre Portfoliotheorie“): Anlagestrategien konkurrieren um die Dividenden. Das Vermögen jeder Strategie wächst mit dem, was sie an Dividenden und Kursgewinnen einsammelt (Gl. 16–25). Langfristig setzt sich die Strategie λ* durch, die ihr Geld nach den erwarteten relativen Dividenden aufteilt; die Preise tendieren dann ebenfalls zu λ*.</div>
+      <div><b>Drei Regeln.</b> Breit streuen (Sektoren, Länder, Anlageklassen; mit Faustregeln, nicht mit Optimierung), fundamental gewichten (nach Dividenden oder Gewinnen statt nach Kurs) und kontrazyklisch umschichten (Rebalancing, Reserve). Mittelwert-Varianz-Strategien schneiden in den Simulationen des Papers schlecht ab.</div>
+      <div><b>GPO-Regel.</b> Das Paper zeigt (S. 11), dass λ* mit Produktionsfunktionen fast genau dem entspricht, was der Global Portfolio One umsetzt: Gewicht nach Eigenkapitalrendite × Marktkapitalisierung, dazu 20 % Anleihen als Reserve.</div>
+      <div><b>Grenzen.</b> Nicht anwendbar auf Anlagen ohne Zahlungen (Gold, Bitcoin). Die Strukturen A–E von Cortés und den Wirkungstest (Gl. 25/26) zeigt die Seite nicht: dafür nennt das Paper keine Schwellen bzw. es fehlen Daten zu Mittelzuflüssen. Keine Anlageberatung.</div></div></section>`;
+    out.innerHTML = h;
+
+    dotPlot($('#pfDots'), F, W8, ref);
+    const sg = grp(F.map(f => sek(f.s))), cg = grp(F.map(f => f.cty));
+    groupBars($('#pfSec'), sg.rows, sg.ids, 0.30);
+    groupBars($('#pfCty'), cg.rows, cg.ids, null);
+    $('#pfRef').querySelectorAll('button').forEach(b => b.addEventListener('click', () => { ST.ref = b.dataset.v; save(); analyse(); }));
+    $('#pfRes').addEventListener('input', e => { $('#pfResV').textContent = e.target.value + ' %'; });
+    $('#pfRes').addEventListener('change', e => { ST.reserve = +e.target.value; save(); analyse(); });
+    $('#pfBetrag').addEventListener('change', e => { const v = +e.target.value; ST.betrag = isFinite(v) && v >= 0 ? v : 100000; save(); analyse(); });
+    $('#pfSimD').querySelectorAll('button').forEach(b => b.addEventListener('click', () => { ST.simD = b.dataset.v; save(); analyse(); }));
+    $('#pfSeed').addEventListener('click', () => { ST.seed = (ST.seed || 1) + 1; save(); analyse(); });
+
+    // Simulation
+    const sb = $('#pfSimBox');
+    try {
+      if (K < 2) throw new Error('Für die Simulation braucht es mindestens 2 Aktien.');
+      const maps = F.map(f => annual(f.r, ST.simD));
+      const yrs = [...maps[0].keys()].filter(y => maps.every(m => m.has(y))).sort((a, b) => a - b);
+      const joint = yrs.length >= 5;
+      const o = { T: 100, runs: 30, seed: ST.seed, lambda0: 0.05,
+        fixed: [{ id: 'own', w: W8.own }, ...(W8.gew ? [{ id: 'gew', w: W8.gew }] : []), { id: 'eq', w: W8.eq }] };
+      if (joint) { o.mode = 'joint'; o.hist = yrs.map(y => maps.map(m => m.get(y))); }
+      else { o.mode = 'indep'; o.perFirm = maps.map(m => [...m.values()]); }
+      const noData = F.filter((f, i) => !maps[i].size).map(f => f.t);
+      const S = P.simulate(o);
+      const ids = S.ids;
+      const order = ['lam', 'own', 'gew', 'eq', 'mkt', 'mom'].filter(id => ids.includes(id));
+      const short = F.map((f, i) => [f.t, maps[i].size]).sort((a, b) => a[1] - b[1]).slice(0, 3).map(([t, n]) => `${t} ${n}`).join(', ');
+      const yrTxt = joint ? `${yrs.length} gemeinsame Geschäftsjahre ${yrs[0]}–${yrs[yrs.length - 1]}` : `je Firma die eigenen Jahre, weil nur ${yrs.length} Jahre für alle Firmen zugleich vorliegen (kürzeste Reihen in Jahren: ${short})`;
+      const fin = S.mean[S.mean.length - 1];
+      sb.innerHTML = `${legend(order)}<div class="pf-chart" id="pfSim"></div>
+        <div class="pf-scroll"><table class="rc pf-tbl" style="min-width:0"><thead><tr><th style="text-align:left">Strategie</th><th>Anteil am Vermögen nach 100 Jahren (Mittel)</th><th>Vorne in … von 30 Läufen</th></tr></thead><tbody>
+        ${order.map(id => { const i = ids.indexOf(id); return `<tr><td style="text-align:left"><span style="color:${ST_DEF[id].col}">●</span> ${esc(ST_DEF[id].lab)}</td><td><b>${pc(fin[i])}</b></td><td>${S.wins[i]}</td></tr>`; }).join('')}
+        </tbody></table></div>
+        <div class="note" style="max-width:none"><b>Was hier läuft.</b> Wie in Abbildung 2: Sechs Strategien starten mit gleich viel Vermögen und handeln nur Ihre ${K} Aktien. Jedes Jahr zahlt jede Firma eine ${ST.simD === 'div' ? 'Dividende (Gewinn × Ausschüttungsquote)' : 'Zahlung in Höhe ihres Gewinns (Verlust = 0; Paper S. 11: Dividenden folgen den Gewinnen)'}, zufällig gezogen aus den echten Werten der Firmen (${esc(yrTxt)}${joint ? '; immer ein ganzes Jahr für alle Firmen zugleich, wie im Paper mit dem SMI 1989–2001' : '; je Firma einzeln gezogen'}). Die Preise bilden sich jedes Jahr aus Angebot und Nachfrage (Gl. 19, 25), alle Strategien haben dieselbe Konsumrate von 5 % (wie im Skript ehsh_simulation.py). Die Linien zeigen den Anteil jeder Strategie am Gesamtvermögen, gemittelt über 30 Läufe. <b>λ*</b> = Durchschnitt der relativen Zahlungen in denselben Jahren (aus der Stichprobe geschätzt, also mit Wissen über diese Jahre). <b>Marktgewicht</b> = Gewichte nach den Preisen der Vorperiode; <b>Momentum</b> = übergewichtet, was zuletzt gestiegen ist. Ihre Gewichte, 1/K und die GPO-Regel bleiben fest auf dem heutigen Stand.${noData.length ? ` Ohne Gewinnhistorie (zahlt hier nichts): ${esc(noData.join(', '))}.` : ''} Das Modell zeigt, wer im Wettbewerb um die Zahlungen langfristig Vermögen gewinnt; es ist keine Kursprognose.</div>`;
+      lineChart($('#pfSim'), { x: S.mean.map((_, t) => t), xFmt: (t, s) => s ? String(t) : `Jahr ${t}`, series: order.map(id => ({ id, v: S.mean.map(r => r[ids.indexOf(id)]) })),
+        yFmt: v => nf(v * 100, 0) + ' %', y0: 0, h: 330, aria: 'Relative Vermögen der Strategien' });
+    } catch (e) {
+      const m = String(e.message || e);
+      sb.innerHTML = `<div class="note" style="max-width:none">${m.startsWith('keine Dividenden') ? 'Keine der gewählten Firmen hat in ihrer Historie Dividenden gezahlt; λ* nach Dividenden ist dann nicht bestimmt. Mit dem Schalter „Gewinne“ rechnet die Simulation mit den Jahresgewinnen (Paper S. 11).' : esc(m)}</div>`;
+    }
+
+    // Rueckblick
+    const bb = $('#pfBtBox');
+    try {
+      const firms = F.map(f => ({ t: f.t, px: f.r.fv && f.r.fv.px, dy: f.r.m.dy, roe: f.r.m.roe, ni: f.r.m.ni, payout: f.r.m.payout, shares: f.r.m.shares, mcap: f.mcap, pxNow: f.px }));
+      const noPx = firms.filter(f => !f.px || !f.px.v || !f.px.v.length).map(f => f.t);
+      if (noPx.length) throw new Error(`Kursreihe fehlt für ${noPx.join(', ')}.`);
+      const B = P.backtest({ firms, own: W8.own, reserve: res, costBp: 10, rebMonth: 5, lag: 4, ids: ['own', 'eq', 'mkt', 'gew', 'div'] });
+      const ids = ['own', 'gew', 'div', 'mkt', 'eq'].filter(id => B.res[id]);
+      const yrs = B.months.length / 12;
+      bb.innerHTML = `${legend(ids)}<div class="pf-chart" id="pfBt"></div>
+        <div class="pf-scroll"><table class="rc pf-tbl" style="min-width:0"><thead><tr><th style="text-align:left">Strategie</th><th>Rendite pro Jahr</th><th>Schwankung pro Jahr</th><th>Sharpe (ohne Zins)</th><th>Größter Verlust</th><th>Aus 100 wurden</th><th>Umschichtung je Jahr</th></tr></thead><tbody>
+        ${ids.map(id => { const m = B.res[id].metrics; return `<tr><td style="text-align:left"><span style="color:${ST_DEF[id].col}">●</span> ${esc(ST_DEF[id].lab)}</td><td><b>${pc(m.cagr)}</b></td><td>${pc(m.vol)}</td><td>${nf(m.sharpe, 2)}</td><td class="fi-dn">${pc(m.mdd)}</td><td>${nf(m.end, 0)}</td><td>${pc(m.turn, 0)}</td></tr>`; }).join('')}
+        </tbody></table></div>
+        <div class="pf-warn"><b>Vorsicht, Rückblick ist kein Beweis (Backtest-Illusion).</b> Hens, Schenk-Hoppé und Woesthoff (2020) zeigen: Ein guter Rückblick sagt wenig über die Zukunft. Hier kommen weitere Verzerrungen dazu: <b>(1) Überlebende:</b> Sie wählen aus heutigen Indexmitgliedern; Firmen, die gefallen, übernommen oder pleite gegangen sind, fehlen. Das schönt jede Strategie. <b>(2) Rückschau:</b> Ihre eigenen Gewichte wählen Sie heute, mit dem Wissen von heute. <b>(3) Kurze Zeit:</b> ${nf(yrs, 1)} Jahre (${mon(B.start)} bis ${mon(B.end)}); begrenzt durch die kürzeste Kurs- oder Berichtsreihe (${esc(B.flags.lim.join(', '))}; ohne diese Aktie(n) reicht der Rückblick weiter zurück). Außerhalb der USA gibt es meist nur rund 5 Jahre Berichte.</div>
+        <div class="note" style="max-width:none"><b>So gerechnet.</b> Monatskurse in Dollar plus Dividende als Näherung (Dividendenrendite der letzten 12 Monate ÷ 12, wieder angelegt). Jedes Jahr im Mai zurück auf die Zielgewichte; die Reserve (${nf(res * 100, 0)} %) bringt 0 % Zins (vorsichtig gerechnet, Anleihen wären besser oder schlechter gelaufen). Kosten 0,1 % je gehandeltem Betrag (eigene Annahme). <b>Kein Blick in die Zukunft:</b> Zahlen eines Geschäftsjahres gelten erst 4 Monate nach dessen Ende (gesetzliche Frist für den Jahresbericht). Marktgewicht = Aktienzahl laut letztem Bericht × damaliger Kurs${B.flags.mktApprox.length ? ` (ohne Aktienzahl genähert mit heutigem Börsenwert: ${esc(B.flags.mktApprox.join(', '))})` : ''}. λ* Gewinn = damalige Eigenkapitalrendite × damaliger Börsenwert${B.flags.gewZero.length ? ` (zeitweise 0 % wegen Verlust oder fehlender Zahl: ${esc(B.flags.gewZero.join(', '))})` : ''}. λ* Dividenden = mittlere Dividendensumme der letzten bis zu 3 veröffentlichten Jahre.${!B.res.div ? ' λ* Dividenden fehlt: zum Start zahlte keine der Firmen eine Dividende.' : ''} Sharpe ohne Zins = Rendite ÷ Schwankung.</div>`;
+      lineChart($('#pfBt'), { x: B.months, xFmt: (m, s) => s ? (B.months.length < 72 ? m.slice(5, 7) + '/' + m.slice(2, 4) : m.slice(0, 4)) : mon(m), series: ids.map(id => ({ id, v: B.res[id].V })), log: true,
+        yFmt: v => nf(v, v < 10 ? 1 : 0), h: 330, aria: 'Wertentwicklung im Rückblick' });
+    } catch (e) { bb.innerHTML = `<div class="note">Rückblick nicht möglich: ${esc(e.message || e)}</div>`; }
+  }
+
+  fillTable();
+  renderSel();
+  await analyse();
+};
 </script>
 
 <script>
@@ -3000,7 +3450,7 @@ window.renderRohstoffe = async function () {
   let D;
   let MODE = 'alfred';  // Standard: strengere Echtzeit-Variante
   try { MODE = localStorage.getItem('mlc_mode') || 'alfred'; } catch (e) {}
-  if (['#alfred', '#fred', '#faktoren', '#termine', '#statistik', '#makrodaten', '#rohstoffe', '#firmen', '#sentiment', '#krypto'].includes(location.hash)) MODE = location.hash.slice(1);
+  if (['#alfred', '#fred', '#faktoren', '#termine', '#statistik', '#makrodaten', '#rohstoffe', '#firmen', '#portfolio', '#sentiment', '#krypto'].includes(location.hash)) MODE = location.hash.slice(1);
   document.querySelectorAll('#modeSeg button').forEach(b => {
     b.setAttribute('aria-pressed', b.dataset.m === MODE);
     b.addEventListener('click', () => { if (b.dataset.m === MODE) return; try { localStorage.setItem('mlc_mode', b.dataset.m); } catch (e) {} location.hash = b.dataset.m; location.reload(); });
@@ -3018,6 +3468,13 @@ window.renderRohstoffe = async function () {
     document.querySelector('.brand .sub').textContent = 'Unternehmensbewertung · S&P 500, Nasdaq 100, Dow Jones · SEC-Jahresberichte';
     try { await window.renderFirmen(); }
     catch (e) { $('#fiView').innerHTML = '<div class="panel err">Die Unternehmensdaten (firmen_index.json) konnten nicht geladen werden. Bitte die Seite neu laden.</div>'; console.error(e); }
+    return;
+  }
+  if (MODE === 'portfolio') {
+    $('#macroView').hidden = true; $('#pfView').hidden = false;
+    document.querySelector('.brand .sub').textContent = 'Portfolio-Zusammensetzung · Markt · 1/K · λ* · Reserve · Simulation';
+    try { await window.renderPortfolio(); }
+    catch (e) { $('#pfView').insertAdjacentHTML('beforeend', '<div class="panel err">Die Portfolio-Seite konnte nicht geladen werden (firmen_index.json oder portfolio.js). Bitte die Seite neu laden.</div>'); console.error(e); }
     return;
   }
   if (MODE === 'krypto') {
