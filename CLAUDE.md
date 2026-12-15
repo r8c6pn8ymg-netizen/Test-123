@@ -63,7 +63,7 @@ Erwartete Fehlschläge (xfail) sind von tatsächlichen Testfehlern zu unterschei
 * Behaupte niemals, dass etwas vollständig geprüft wurde, wenn tatsächlich nur Teilbereiche getestet wurden.
 * Verändere keine historischen Daten, Reports, Strategieergebnisse oder produktiven Dateien ohne ausdrückliche Notwendigkeit.
 * Erstelle, merge oder veröffentliche keine neuen Pull Requests ohne meine ausdrückliche Zustimmung.
-* Committe und pushe Änderungen nur, wenn ich es ausdrücklich beauftrage.
+* Committe und pushe Code-Änderungen automatisch ohne Rückfrage (Weisung vom 15.12.2026), aber nur, wenn alle Prüfungen bestanden sind (Testsuite, Ruff, Seitenprüfung und die fachlichen Abgleiche). Danach den Live-Stand umstellen, veröffentlichen und berichten. Scheitert eine Prüfung, nicht committen, sondern den Fehler berichten. Änderungen, die Strategieparameter oder historische Ergebnisse verändern, brauchen weiterhin vorher meine Zustimmung (Regel 4).
 
 ## Praktische Prüfbefehle in diesem Repository
 
