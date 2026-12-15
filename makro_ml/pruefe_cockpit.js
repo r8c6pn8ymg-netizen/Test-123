@@ -1,0 +1,376 @@
+// Oeffnet cockpit.html mit den Dateien aus output/ in allen fuenf Reitern (Desktop und Handy) und meldet
+// jeden JavaScript-Fehler und jede seitliche Verschiebung auf dem Handy. Exit-Code 1 bei einem Fehler.
+// Aufruf aus makro_ml/:  node pruefe_cockpit.js
+const { chromium } = require('playwright');
+const fs = require('fs');
+const path = require('path');
+const ROOT = __dirname + path.sep;
+(async () => {
+  const b = await chromium.launch();
+  let bad = 0;
+  const ANDERE_DA = fs.existsSync(ROOT + 'output/data_andere.json');   // Reiter "Andere Modelle" (Familie 2)
+  for (const tab0 of ['alfred', 'fred', 'alfred-top50', 'fred-top50', 'alfred-alle', 'fred-alle',
+    ...(ANDERE_DA ? ['alfred-andere', 'fred-andere'] : []), 'faktoren', 'termine', 'statistik', 'makrodaten', 'rohstoffe', 'firmen', 'portfolio', 'sentiment', ...(fs.existsSync(ROOT + 'output/krypto/bitcoin.json') ? ['krypto'] : [])]) {
+    // FX: ohne Zusatz = offizielle Auswahl (Standard beim Laden), -top50 = Top 50 je Waehrung (fruehere Regel), -alle = alle Kandidaten
+    if (process.env.NUR && !process.env.NUR.split(',').includes(tab0)) continue;   // Entwicklung: nur einzelne Reiter (NUR=portfolio,firmen)
+    const tab = tab0.split('-')[0], VIEW = tab0.split('-')[1] || 'offiziell', ALLE = VIEW !== 'offiziell', FX = tab === 'alfred' || tab === 'fred';
+    for (const [name, vp] of [['Desktop', { width: 1300, height: 900 }], ['Handy', { width: 390, height: 900 }]]) {
+      const p = await b.newPage({ viewport: vp });
+      const errs = [];
+      p.on('pageerror', e => errs.push(e.message));
+      await p.route('http://cockpit.test/**', r => {
+        const f = new URL(r.request().url()).pathname.slice(1);
+        const file = f === 'index.html' ? ROOT + 'cockpit.html' : f === 'strategie.js' || f === 'portfolio.js' ? ROOT + f : ROOT + 'output/' + f;
+        if (!fs.existsSync(file)) return r.fulfill({ status: 404, body: '' });
+        r.fulfill({ body: fs.readFileSync(file), contentType: f.endsWith('.json') ? 'application/json' : f.endsWith('.js') ? 'text/javascript' : 'text/html; charset=utf-8' });
+      });
+      await p.goto('http://cockpit.test/index.html' + (FX && VIEW !== 'offiziell' ? '?ansicht=' + VIEW : '') + '#' + tab);  // offiziell = ohne Parameter (Standard)
+      await p.waitForTimeout(tab === 'statistik' ? 4000 : tab === 'firmen' || tab === 'portfolio' ? 2500 : 1500);
+      const w = await p.evaluate(() => document.documentElement.scrollWidth);
+      if (ALLE) {  // Ansichten "Top 50 je Waehrung", "Alle Kandidaten", "Andere Modelle" (Familie 2, data_andere.json)
+        const d = JSON.parse(fs.readFileSync(ROOT + `output/data_${VIEW === 'andere' ? 'andere' : tab}.json`, 'utf8'));
+        const F = d.forschung, ti = F.felder.indexOf('top50');
+        if (VIEW === 'top50') F.rows = F.rows.filter(r => r[ti] != null);
+        const nAll = F.rows.length + d.models.length;
+        const pressed = await p.evaluate(() => (document.querySelector('#viewSeg button[aria-pressed="true"]') || {}).dataset?.v);
+        if (pressed !== VIEW) errs.push(`${tab0}: Ansicht ${VIEW} nicht aktiv (${pressed})`);
+        const [aw, nb, hm, lb] = await p.evaluate(() => ['#fxAuswahl', '#stamp', '#heatmap', '#leader'].map(s => document.querySelector(s).textContent));
+        if (!d.models.length && !aw.includes('Kein belastbares Signal')) errs.push(`${tab0}: offizielles Ergebnis "Kein belastbares Signal" fehlt`);
+        if (!nb.includes(`${d.models.length} belastbare Modelle`)) errs.push(`${tab0}: Zahl der belastbaren Modelle im Kopf falsch`);
+        // gelber Hinweiskasten: in "Alle Kandidaten" Pflicht, in "Top 50" (wie frueher) nicht
+        for (const [k, t] of [['Heatmap', hm], ['Rangliste', lb]]) {
+          if ((VIEW === 'alle' || VIEW === 'andere') && !t.includes('NICHT BELASTBAR')) errs.push(`${tab0}: ${k} ohne Hinweiskasten`);
+          if (VIEW === 'top50' && (t.includes('NICHT BELASTBAR') || t.includes('Kein belastbares Signal'))) errs.push(`${tab0}: ${k} mit Hinweiskasten`);
+        }
+        if (!/\d+ (Mod\.|neutral)/.test(hm)) errs.push(`${tab0}: Heatmap leer`);
+        if (VIEW === 'top50' && !/\d+%/.test(hm)) errs.push(`${tab0}: Heatmap ohne Richtung (Top 50 wie frueher erwartet)`);
+        const fi = F.felder.indexOf('asset');
+        for (const f of ['p_sel', 'p_a', 'p_b', 'p_by', 'p_hh', 'pred', 'prob', 'da_alle', 'nt_da', 'plac_anteil'])
+          if (F.felder.indexOf(f) < 0) errs.push(`${tab0}: Feld ${f} fehlt in data_${tab}.json`);
+        if (VIEW === 'top50') for (const a of d.assets) if (F.rows.filter(r => r[F.felder.indexOf('asset')] === a).length > 50) errs.push(`${tab0}: ${a} mehr als 50`);
+        await p.fill('#fH', '155'); await p.fill('#fW', '145'); await p.selectOption('#fTier', 'alle');
+        let sum = 0;
+        for (const a of d.assets) {
+          await p.selectOption('#fAsset', a); await p.waitForTimeout(80);
+          const soll = F.rows.filter(r => r[fi] === a).length + d.models.filter(m => m.asset === a).length;
+          const [txt, rows, nbRows, banner] = await p.evaluate(() => [document.querySelector('#nRes').textContent, document.querySelectorAll('#tbl tbody tr').length,
+            [...document.querySelectorAll('#tbl tbody tr')].filter(r => r.textContent.includes('nicht belastbar')).length, document.querySelector('#tblBanner').textContent]);
+          if (soll === 0 && VIEW === 'top50') continue;   // Waehrung ohne Kandidat nach frueherer Regel
+          sum += soll;
+          if (!soll) { errs.push(`${tab0}: ${a} ohne Kandidaten`); continue; }
+          if (!txt.startsWith(`${soll} Ergebnisse`)) errs.push(`${tab0}: ${a} zeigt "${txt}", erwartet ${soll}`);
+          if (rows !== Math.min(soll, 500)) errs.push(`${tab0}: ${a} ${rows} Zeilen statt ${Math.min(soll, 500)}`);
+          const nbSoll = Math.min(soll, 500) - d.models.filter(m => m.asset === a).length;
+          if (nbRows < nbSoll) errs.push(`${tab0}: ${a} nur ${nbRows} von ${nbSoll} Zeilen als "nicht belastbar" gekennzeichnet`);
+          if ((VIEW === 'alle' || VIEW === 'andere') !== banner.includes('NICHT BELASTBAR')) errs.push(`${tab0}: ${a} Hinweiskasten der Tabelle falsch`);
+        }
+        if (sum !== nAll) errs.push(`${tab0}: Summe ${sum} statt ${nAll}`);
+        // Stichprobe je Waehrung: Kandidat mit kleinstem p, seine Werte muessen unveraendert in der Tabelle stehen
+        const de = (v, k) => Number(v).toLocaleString('de-DE', { minimumFractionDigits: k, maximumFractionDigits: k });
+        for (const a of d.assets) {
+          const row0 = F.rows.find(r => r[fi] === a); if (!row0) continue;
+          const r0 = Object.fromEntries(F.felder.map((f, i) => [f, row0[i]]));
+          await p.selectOption('#fAsset', a); await p.fill('#fH', String(r0.h)); await p.fill('#fW', '0'); await p.waitForTimeout(60);
+          const row = await p.evaluate(b => { const r = [...document.querySelectorAll('#tbl tbody tr')].find(x => x.querySelector('td.b') && x.querySelector('td.b').firstChild.textContent === b); return r ? r.textContent : ''; }, r0.basis);
+          const want = [de(r0.p_sel, 4), de(r0.p_by, 3), de(r0.p_a, 4), de(r0.p_b, 4), de(r0.prob * 100, 2) + '%', r0.pred, 'nicht belastbar'];
+          if (r0.nt_da != null) want.push(de(r0.nt_da, 1) + '%');
+          if (r0.plac_anteil != null) want.push(de(r0.plac_anteil, 1) + '%');
+          for (const w_ of want) if (!row.includes(w_)) errs.push(`${tab0}: Stichprobe ${a} ${r0.basis} ${r0.h}d ohne "${w_}"`);
+        }
+        const nAs = d.assets.filter(a => F.rows.some(r => r[F.felder.indexOf('asset')] === a)).length;
+        const [nSc, hOpt, vOpt, hSvg, eSvg] = await p.evaluate(() => [document.querySelectorAll('#scatter path, #scatter rect, #scatter circle, #scatter polygon').length,
+          document.querySelectorAll('#hAsset option').length, document.querySelectorAll('#vAsset option').length,
+          document.querySelectorAll('#hist polyline').length, document.querySelectorAll('#eq polyline').length]);
+        if (nSc < Math.min(100, nAll)) errs.push(`${tab0}: Scatter fast leer (${nSc})`);
+        if (hOpt !== nAs || vOpt !== nAs) errs.push(`${tab0}: Verlauf/Backtest nicht für alle Währungen (${hOpt}/${vOpt} von ${nAs})`);
+        if (!hSvg || !eSvg) errs.push(`${tab0}: Verlauf oder Backtest-Grafik leer`);
+      }
+      if (FX && !ALLE) {  // Audit 3: Hauptanzeige nur belastbare Modelle, sonst "Kein belastbares Signal"
+        const d = JSON.parse(fs.readFileSync(ROOT + `output/data_${tab}.json`, 'utf8'));
+        if (d.auswahl) {
+          const [hm, aw, nb] = await p.evaluate(() => [document.querySelector('#heatmap').textContent, document.querySelector('#fxAuswahl').textContent,
+            document.querySelector('#stamp').textContent]);
+          if (!d.models.length && !hm.includes('Kein belastbares Signal')) errs.push(`${tab}: leere Auswahl ohne "Kein belastbares Signal"`);
+          if (!d.models.length && !(await p.evaluate(() => ['#heatmap', '#leader', '#tblBanner', '#histBanner', '#valBanner'].every(s => document.querySelector(s + ' .warnbox')))))
+            errs.push(`${tab}: leere offizielle Ansicht ohne gelben Hinweiskasten`);
+          if (d.models.length && hm.includes('Kein belastbares Signal')) errs.push(`${tab}: belastbare Modelle, aber "Kein belastbares Signal"`);
+          if (!aw.includes('Modellauswahl')) errs.push(`${tab}: Zusammenfassung der Auswahl fehlt`);
+          if (!nb.includes(`${d.models.length} belastbare Modelle`)) errs.push(`${tab}: Zahl der belastbaren Modelle im Kopf falsch`);
+          // Vorwaertstest (Registrierung Abschnitt 8): vor 30 Fenstern "laeuft - noch keine Aussage", Kette geprueft
+          const vf = ROOT + 'output/vorwaerts_auswertung.json';
+          const vw = await p.evaluate(() => (document.querySelector('#fxVorwaerts') || {}).textContent || '');
+          if (fs.existsSync(vf)) {
+            const v = JSON.parse(fs.readFileSync(vf, 'utf8'));
+            const bew = (v.modelle || []).filter(m => m.p != null).length;
+            if (!bew && !vw.includes('läuft – noch keine Aussage')) errs.push(`${tab}: Vorwärtstest ohne "läuft – noch keine Aussage"`);
+            if (bew && !vw.includes(`${bew} Modell(e) bewertet`)) errs.push(`${tab}: Vorwärtstest-Ergebnisse fehlen`);
+            if (v.kette === 'ok' && !vw.includes('geprüft, unverändert')) errs.push(`${tab}: Prüfsummenkette nicht angezeigt`);
+            if (!vw.includes(`Einträge: ${(v.eintraege ?? 0).toLocaleString('de-DE')}`)) errs.push(`${tab}: Zahl der Protokolleinträge falsch`);
+          } else if (!vw.includes('nicht verfügbar')) errs.push(`${tab}: fehlendes Vorwärtsprotokoll nicht gemeldet`);
+        }
+      }
+      if (tab === 'statistik') {  // Inhalt muss da sein: Kennzahlen-Spalte, Histogramm, Backtest-Ergebnis
+        const filled = await p.evaluate(() => ['#sSide', '#sChart', '#btOut', '#sTabBody'].every(s => (document.querySelector(s) || {}).innerHTML.length > 200));
+        if (!filled) errs.push('Statistik-Reiter unvollstaendig gefuellt');
+      }
+      if (tab === 'makrodaten') {  // jede Grafik mit mindestens einer Linie
+        const [n, all] = await p.evaluate(() => { const b = [...document.querySelectorAll('#mdCharts .chartbox[data-md]')]; return [b.filter(x => x.querySelector('svg path[d^="M"]')).length, b.length]; });
+        if (all < 11 || n < all) errs.push(`Makrodaten: nur ${n} von ${all} Grafiken mit Linien`);
+        if (fs.existsSync(ROOT + 'output/stimmung.json')) {  // Block "Marktstimmung USA": jede Grafik mit Linie und Einordnung
+          const st = JSON.parse(fs.readFileSync(ROOT + 'output/stimmung.json', 'utf8'));
+          const [sn, sall, snow, shid] = await p.evaluate(() => { const b = [...document.querySelectorAll('#stCharts .chartbox[data-md]')]; return [b.filter(x => x.querySelector('svg path[d^="M"]')).length, b.length, document.querySelectorAll('#stCharts .md-now > div').length, document.querySelector('#stBlock').hidden]; });
+          const nSt = Object.keys(st.charts).length, nSer = Object.values(st.charts).reduce((a, c) => a + Object.keys(c.now || {}).length, 0);
+          if (shid || sall !== nSt || sn < sall) errs.push(`Marktstimmung: nur ${sn} von ${sall} Grafiken mit Linien (erwartet ${nSt})`);
+          if (snow !== nSer) errs.push(`Marktstimmung: Einordnung für ${snow} von ${nSer} Reihen`);
+        }
+      }
+      if (tab === 'rohstoffe') {  // jede Grafik mit Linie, je Reihe die Einordnung "hoeher als X %", Metall-Auswahl wirkt
+        const rs = JSON.parse(fs.readFileSync(ROOT + 'output/rohstoffe.json', 'utf8'));
+        const nCh = Object.keys(rs.charts).length;
+        const [n, all, nNow] = await p.evaluate(() => { const b = [...document.querySelectorAll('#rsCharts .chartbox[data-md]')]; return [b.filter(x => x.querySelector('svg path[d^="M"]')).length, b.length, document.querySelectorAll('#rsCharts .md-now > div').length]; });
+        if (all !== nCh || n < all) errs.push(`Rohstoffe: nur ${n} von ${all} Grafiken mit Linien (erwartet ${nCh})`);
+        const nSer = Object.values(rs.charts).reduce((a, c) => a + Object.keys(c.now || {}).length, 0);
+        if (nNow !== nSer) errs.push(`Rohstoffe: Einordnung für ${nNow} von ${nSer} Reihen`);
+        if (!(await p.evaluate(() => document.querySelector('#rsHinweis').textContent)).includes('kein Signal')) errs.push('Rohstoffe: Hinweis "kein Signal" fehlt');
+        await p.click('#rsMetal button[data-v="SILVER"]'); await p.waitForTimeout(300);
+        const goldLines = await p.evaluate(() => { const st = JSON.parse(localStorage.getItem('mlc_rs1_preis') || '{}'); return (st.on || []).includes('GOLD'); });
+        if (goldLines) errs.push('Rohstoffe: Metall-Auswahl "Silber" wirkt nicht');
+        await p.click('#rsMetal button[data-v="beide"]'); await p.waitForTimeout(300);
+      }
+      if (tab === 'firmen') {  // gewaehlte Firma: mindestens 15 Kennzahl-Grafiken mit Linie
+        const [n, all] = await p.evaluate(() => { const b = [...document.querySelectorAll('#fiCharts .chartbox[data-fi]')]; return [b.filter(x => x.querySelector('svg path[d^="M"]') || x.dataset.einzel === '1').length, b.length]; });
+        if (all < 15 || n < all) errs.push(`Unternehmen: nur ${n} von ${all} Grafiken mit Linien`);   // einzel = taegliche Aufzeichnung mit erst einem Wert
+        const px = await p.evaluate(() => !!document.querySelector('#fi_px svg path[d^="M"]'));
+        if (!px) errs.push('Unternehmen: Kurschart fehlt');
+        // Fairer Wert: Uebersicht aller Firmen (Zeilen = Firmen im Index) und Band-Chart der gewaehlten Firma
+        const fvc = await p.evaluate(() => [document.querySelectorAll('#fiFairAll tr.fi-row').length, document.querySelectorAll('#fiFairAll .fv-chip').length,
+          !!document.querySelector('#fi_fv svg path[d^="M"]'), document.querySelectorAll('#fiFair .fv-card').length]);
+        const FI = JSON.parse(fs.readFileSync(ROOT + 'output/firmen_index.json', 'utf8'));
+        const nFirms = FI.firms.length, inI = (f, k) => (f.x || ['SPX']).includes(k);
+        const nSpx = FI.firms.filter(f => inI(f, 'SPX')).length;   // Standard-Auswahl beim ersten Aufruf: S&P 500
+        if (fvc[0] !== nSpx) errs.push(`Fairer Wert: ${fvc[0]} von ${nSpx} S&P-500-Firmen in der Übersicht`);
+        // Index-Auswahl: je Index so viele Zeilen in Liste und Fairer-Wert-Uebersicht wie Mitglieder in der Datei
+        for (const ind of (FI.indices || [])) {
+          await p.selectOption('#fiIdx', ind.id); await p.waitForTimeout(300);
+          const want = FI.firms.filter(f => inI(f, ind.id)).length;
+          const got = await p.evaluate(() => [document.querySelectorAll('#fiFairAll tr.fi-row').length, document.querySelectorAll('#fiTable tr.fi-row').length, document.querySelector('#fiTitle').textContent]);
+          if (got[0] !== want || got[1] !== want || want !== ind.count || !got[2].includes(ind.n)) errs.push(`Index ${ind.n}: ${got[0]}/${got[1]} Zeilen statt ${want} (Datei ${ind.count})`);
+          if (ind.id === 'DJI' && want !== 30) errs.push(`Index Dow Jones: ${want} statt 30 Firmen`);
+          if (ind.id === 'NDX' && (want < 95 || want > 105)) errs.push(`Index Nasdaq 100: ${want} Firmen`);
+          if (ind.id === 'DAX' && want !== 40) errs.push(`Index DAX: ${want} statt 40 Firmen`);
+          if (ind.id === 'SX5E' && want !== 50) errs.push(`Index Euro Stoxx 50: ${want} statt 50 Firmen`);
+          if (ind.id === 'N225' && (want < 220 || want > 225)) errs.push(`Index Nikkei 225: ${want} Firmen`);
+          if (ind.id === 'HSI' && (want < 70 || want > 100)) errs.push(`Index Hang Seng: ${want} Firmen`);
+        }
+        if ((FI.indices || []).length) { await p.selectOption('#fiIdx', 'SPX'); await p.waitForTimeout(300); }
+        if (fvc[1] < nFirms / 2) errs.push(`Fairer Wert: nur ${fvc[1]} Einordnungen`);
+        if (!fvc[2] || fvc[3] !== 4) errs.push('Fairer Wert: Band-Chart oder Karten fehlen');
+        // Piotroski F-Score: Feld im Kopf der Firma und Tabelle der 9 Fragen (Punkte + nicht gemeldete = 9)
+        const fsc = await p.evaluate(() => [document.querySelectorAll('#fiFs .fs-tab tbody tr').length, document.querySelectorAll('#fiFs .fs-pt').length,
+          document.querySelectorAll('#fiFs .fs-tab td:last-child > span.dim').length, !!document.querySelector('#fiFs .fs-tab'), [...document.querySelectorAll('#fiHead .pill')].some(x => x.textContent.startsWith('F-Score'))]);
+        const nFs = JSON.parse(fs.readFileSync(ROOT + 'output/firmen_index.json', 'utf8')).firms.filter(f => f.fs).length;
+        if (nFs < nFirms * 0.8) errs.push(`F-Score: nur ${nFs} von ${nFirms} Firmen mit Wert`);
+        if (fsc[3] && (fsc[0] !== 12 || fsc[1] + fsc[2] !== 9 || !fsc[4])) errs.push(`F-Score: Fragentabelle oder Feld unvollständig (${fsc[0]} Zeilen, ${fsc[1]}+${fsc[2]} Fragen)`);
+        // Altman Z-Score: Feld im Kopf der Firma und Tabelle der 5 Kennzahlen + Summe; Wert = Summe der Beitraege
+        const azc = await p.evaluate(() => [document.querySelectorAll('#fiAz .az-tab tbody tr').length, !!document.querySelector('#fiAz .az-tab'),
+          [...document.querySelectorAll('#fiHead .pill')].some(x => x.textContent.startsWith('Z-Score'))]);
+        const nAz = JSON.parse(fs.readFileSync(ROOT + 'output/firmen_index.json', 'utf8')).firms.filter(f => f.az).length;
+        if (nAz < nFirms * 0.7) errs.push(`Z-Score: nur ${nAz} von ${nFirms} Firmen mit Wert`);
+        if (azc[1] && (azc[0] !== 6 || !azc[2])) errs.push(`Z-Score: Tabelle oder Feld unvollständig (${azc[0]} Zeilen)`);
+        // Beneish M-Score: Feld im Kopf der Firma und Tabelle der 8 Kennzahlen + Konstante + Summe
+        const msc = await p.evaluate(() => [document.querySelectorAll('#fiMs .ms-tab tbody tr').length, !!document.querySelector('#fiMs .ms-tab'),
+          [...document.querySelectorAll('#fiHead .pill')].some(x => x.textContent.startsWith('M-Score'))]);
+        const nMs = JSON.parse(fs.readFileSync(ROOT + 'output/firmen_index.json', 'utf8')).firms.filter(f => f.ms).length;
+        if (nMs < nFirms * 0.7) errs.push(`M-Score: nur ${nMs} von ${nFirms} Firmen mit Wert`);
+        if (msc[1] && (msc[0] !== 10 || !msc[2])) errs.push(`M-Score: Tabelle oder Feld unvollständig (${msc[0]} Zeilen)`);
+        await p.click('#fvMeth button[data-v="gz"]'); await p.waitForTimeout(300);
+        if (!(await p.evaluate(() => document.querySelector('#fiFair .fv-card[data-v="gz"]').getAttribute('aria-pressed') === 'true'))) errs.push('Fairer Wert: Methodenwahl wirkt nicht auf die Firma');
+        await p.click('#fvMeth button[data-v="kgv"]'); await p.waitForTimeout(300);
+        // Audit 2: "aktuell" nur mit heutigem Wert und Status ok; ohne heutigen Wert nie "aktuell" (Stichprobe)
+        if (name === 'Desktop') {
+          const idx = JSON.parse(fs.readFileSync(ROOT + 'output/firmen_index.json', 'utf8'));
+          const kind = Object.fromEntries(idx.metrics.map(m => [m.id, m.kind]));
+          for (const t of ['VRSN', 'GM', 'DVN', 'BRK.B', 'V', 'AAPL', 'TKO']) {
+            const f0 = idx.firms.find(x => x.t === t); if (!f0) continue;
+            const rec = JSON.parse(fs.readFileSync(ROOT + `output/firmen/${f0.c}.json`, 'utf8')).firms.find(x => x.t === t);
+            await p.fill('#fiSearch', t); await p.dispatchEvent('#fiSearch', 'change'); await p.waitForTimeout(700);
+            const labs = await p.evaluate(() => Object.fromEntries([...document.querySelectorAll('#fiCharts section[data-k]')].map(s => [s.dataset.k, (s.querySelector('.fi-st') || {}).textContent || ''])));
+            for (const [k, txt] of Object.entries(labs)) {
+              if (kind[k] === 'jahr') continue;
+              const now = rec.now && rec.now[k] != null, mt = rec.meta && rec.meta[k], ok = now && (!mt || mt.st === 'ok');
+              if (txt.startsWith('aktuell') && !ok) errs.push(`Unternehmen ${t}/${k}: "aktuell" ohne gültigen heutigen Wert`);
+              if (ok && !txt.startsWith('aktuell')) errs.push(`Unternehmen ${t}/${k}: heutiger Wert nicht als aktuell gezeigt`);
+              if (!now && mt && mt.st !== 'ok' && !txt.startsWith(mt.st)) errs.push(`Unternehmen ${t}/${k}: Status "${mt.st}" fehlt (${txt})`);
+            }
+          }
+          // Heimatboersen: Kurschart in Heimatwaehrung mit eigener Zeitachse (Europa, Tokio, Hongkong), Kennzahlen vorhanden
+          for (const [t, cur] of [['SIE.DE', '€'], ['7203.T', '¥'], ['0700.HK', 'HK$']]) {
+            if (!idx.firms.find(x => x.t === t)) { errs.push(`Unternehmen ${t}: fehlt in der Liste`); continue; }
+            await p.fill('#fiSearch', t); await p.dispatchEvent('#fiSearch', 'change'); await p.waitForTimeout(900);
+            const r = await p.evaluate(() => ({ px: !!document.querySelector('#fi_px svg path[d^="M"]'), head: (document.querySelector('#fiPxHead') || {}).textContent || '',
+              ivs: document.querySelectorAll('#fiIv button').length, charts: document.querySelectorAll('#fiCharts .chartbox[data-fi] svg path[d^="M"]').length }));
+            if (!r.px || !r.head.includes(cur)) errs.push(`Unternehmen ${t}: Kurschart fehlt oder nicht in ${cur} (${r.head.slice(0, 40)})`);
+            if (r.ivs < 5) errs.push(`Unternehmen ${t}: nur ${r.ivs} Zeiteinheiten im Kurschart`);
+            if (r.charts < 5) errs.push(`Unternehmen ${t}: nur ${r.charts} Kennzahl-Grafiken mit Linien`);
+            for (const iv of ['1h', '1D']) {
+              if (!(await p.$(`#fiIv button[data-v="${iv}"]`))) { errs.push(`Unternehmen ${t}: Zeiteinheit ${iv} fehlt`); continue; }
+              await p.click(`#fiIv button[data-v="${iv}"]`); await p.waitForTimeout(250);
+              if (!(await p.evaluate(() => !!document.querySelector('#fi_px svg path[d^="M"]')))) errs.push(`Unternehmen ${t}: Kurschart ${iv} leer`);
+            }
+          }
+          await p.click('#fiIv button[data-v="1D"]').catch(() => {});
+        }
+      }
+      if (tab === 'sentiment') {
+        // Sentiment Overall: Ring, je Quelle ein Balken, Gesamtchart, Einzelcharts, Backtest-Tabelle; Werte wie in der Datei
+        const S = JSON.parse(fs.readFileSync(ROOT + 'output/sentiment.json', 'utf8'));
+        const sc = await p.evaluate(() => ({ ring: document.querySelectorAll('#seRing path').length, bars: document.querySelectorAll('#seBars .se-bar').length,
+          small: document.querySelectorAll('#seSmall .se-card svg').length, main: !!document.querySelector('#seMain svg'),
+          bt: document.querySelectorAll('#seBt tbody tr').length, big: (document.querySelector('#seHead .se-big') || {}).textContent }));
+        if (!sc.ring) errs.push('Sentiment: Ring-Diagramm fehlt');
+        if (sc.bars !== S.sources.length || sc.small !== S.sources.length) errs.push(`Sentiment: ${sc.bars} Balken / ${sc.small} Einzelcharts für ${S.sources.length} Quellen`);
+        if (!sc.main) errs.push('Sentiment: Gesamtchart fehlt');
+        if (sc.bt < 6) errs.push(`Sentiment: Backtest-Tabelle mit nur ${sc.bt} Zeilen`);
+        if (sc.big !== String(Math.round(S.now.score))) errs.push(`Sentiment: Kopfwert ${sc.big} statt ${Math.round(S.now.score)}`);
+        if (S.sources.filter(s => s.in_consensus).length < 4) errs.push('Sentiment: weniger als 4 Quellen im Gesamtwert');
+        await p.click('#sePer button[data-v="max"]'); await p.waitForTimeout(200);
+        await p.click('#seH button[data-v="26"]'); await p.waitForTimeout(200);
+        if (!(await p.evaluate(() => /26 Wochen/.test(document.querySelector('#seBtNote').textContent)))) errs.push('Sentiment: Horizont-Wahl wirkt nicht');
+      }
+      if (tab === 'krypto') {
+        // Krypto: Konsens-Chart, Ring, sechs Grafen, Backtest; Kopfzahl wie in der Datei
+        const KI = fs.existsSync(ROOT + 'output/krypto/index.json') ? JSON.parse(fs.readFileSync(ROOT + 'output/krypto/index.json', 'utf8')).assets : [{ id: 'btc' }];
+        // jede Krypto der Liste einmal waehlen (Desktop), auf dem Handy nur die erste
+        const iR = KI.findIndex(a => a.gruppe === 'rohstoffe');   // Handy: erste Krypto und erster Rohstoff
+        for (const [ai, A] of KI.entries()) {
+        if (ai > 0 && name !== 'Desktop' && ai !== iR) continue;
+        const grp = A.gruppe || 'krypto';
+        const cur = await p.evaluate(() => { const b = document.querySelector('#krGrp button[aria-pressed="true"]'); return b ? b.dataset.v : 'krypto'; });
+        if (grp !== cur) { await p.click(`#krGrp button[data-v="${grp}"]`); await p.waitForFunction(g => document.querySelector(`#krGrp button[data-v="${g}"]`)?.getAttribute('aria-pressed') === 'true' && document.querySelector('#krC_kons svg'), grp, { timeout: 10000 }).catch(() => errs.push(`Krypto/Rohstoffe: Umschalten auf ${grp} wirkt nicht`)); await p.waitForTimeout(300); }
+        if (ai > 0 && (await p.evaluate(() => document.querySelector('#krAsset').value)) !== A.id) { await p.selectOption('#krAsset', A.id); await p.waitForFunction(id => document.querySelector('#krAsset') && document.querySelector('#krAsset').value === id && document.querySelector('#krC_kons svg'), A.id, { timeout: 10000 }).catch(() => errs.push(`Krypto ${A.id}: Auswahl laedt nicht`)); await p.waitForTimeout(300); }
+        const K = JSON.parse(fs.readFileSync(ROOT + `output/krypto/${fs.existsSync(ROOT + 'output/krypto/index.json') ? A.id : 'bitcoin'}.json`, 'utf8'));
+        const kc = await p.evaluate(() => ({ kons: document.querySelectorAll('#krC_kons svg path').length, ring: document.querySelectorAll('#krDonut circle').length,
+          six: [...document.querySelectorAll('.kr-g2 .kr-fig svg')].length, bt: document.querySelectorAll('.kr-bt tbody tr').length,
+          h: (document.querySelector('.kr-h') || {}).textContent || '' }));
+        const nb = K.n[K.n.length - 1];
+        if (!kc.kons) errs.push(`Krypto ${A.id}: Konsens-Chart fehlt`);
+        const nz = await p.evaluate(() => document.querySelectorAll('.kr-g3 .kr-fig svg path').length);
+        if (nz < (K.zusatz || []).length) errs.push(`Krypto ${A.id}: ${nz} Zusatzgrafen für ${(K.zusatz || []).length} Reihen`);
+        if (!kc.ring) errs.push(`Krypto ${A.id}: Ring fehlt`);
+        if (kc.six !== 6) errs.push(`Krypto ${A.id}: ${kc.six} statt 6 Einzelgrafen`);
+        if (kc.bt !== 8) errs.push(`Krypto ${A.id}: Backtest-Tabelle mit ${kc.bt} statt 8 Zeilen`);
+        if (!kc.h.includes(`${nb} von 6`)) errs.push(`Krypto ${A.id}: Kopfzeile "${kc.h}" passt nicht zu ${nb} von 6`);
+        const txt = await p.evaluate(() => document.querySelector('#krView').textContent);
+        if (grp === 'rohstoffe' && (!txt.includes('vorderster Future') || txt.includes('Crypto Fear & Greed (') || !txt.trim().startsWith('Rohstoffe'))) errs.push(`Rohstoff ${A.id}: Texte passen nicht zum Rohstoff`);
+        if (grp === 'krypto' && !txt.includes('Crypto Fear & Greed (')) errs.push(`Krypto ${A.id}: Fear & Greed fehlt`);
+        if (A.id === 'gold' || (name !== 'Desktop' && ai === iR)) {   // "Ins Portfolio" schreibt das Yahoo-Symbol
+          await p.click('#krPf'); await p.waitForTimeout(100);
+          const st = await p.evaluate(() => JSON.parse(localStorage.getItem('mlc_pf') || '{}'));
+          if (!(st.sel || []).some(x => x.t === K.yahoo)) errs.push(`Rohstoff ${A.id}: "Ins Portfolio" speichert nichts`);
+          await p.click('#krPf');
+        }
+        await p.click('#krRange button[data-v="0"]'); await p.waitForTimeout(200);
+        if (!(await p.evaluate(() => document.querySelector('#krRange button[data-v="0"]').getAttribute('aria-pressed') === 'true'))) errs.push(`Krypto ${A.id}: Zeitraum-Wahl wirkt nicht`);
+        if ((K.zusatz || []).length) {
+          await p.click('#krZRange button[data-v="1"]'); await p.waitForTimeout(200);
+          if (!(await p.evaluate(() => document.querySelector('#krZRange button[data-v="1"]').getAttribute('aria-pressed') === 'true'))) errs.push(`Krypto ${A.id}: Zeitraum Zusatzdaten wirkt nicht`);
+          const nz1 = await p.evaluate(() => document.querySelectorAll('.kr-g3 .kr-fig svg path').length);
+          if (nz1 < K.zusatz.length) errs.push(`Krypto ${A.id}: Zusatzgrafen bei 1 Monat leer`);
+          await p.click('#krZRange button[data-v="0"]'); await p.waitForTimeout(150);
+        }
+                }
+      }
+      if (tab === 'portfolio') {  // leere Auswahl -> Hinweis; "Groesste 10" -> alle Teile mit Grafiken; Suche fuegt Aktien anderer Indizes hinzu
+        const ev = q => p.evaluate(q);
+        if (!(await ev(() => document.querySelector('#pfOut').textContent)).includes('Noch keine Aktie gewählt')) errs.push('Portfolio: Hinweis bei leerer Auswahl fehlt');
+        await p.click('#pfTop10'); await p.waitForTimeout(2500);
+        const r = await ev(() => ({ cards: document.querySelectorAll('#pfOut .pf-card').length, sel: document.querySelectorAll('#pfSel tbody tr').length,
+          rows: document.querySelectorAll('#pfOut .pf-tbl')[0]?.querySelectorAll('tbody tr').length || 0, dots: document.querySelectorAll('#pfDots circle').length,
+          sec: document.querySelectorAll('#pfSec rect').length, sim: document.querySelectorAll('#pfSim svg path[d^="M"]').length,
+          bt: document.querySelectorAll('#pfBt svg path[d^="M"]').length, warn: (document.querySelector('#pfBtBox .pf-warn') || {}).textContent || '',
+          simTxt: document.querySelector('#pfSimBox').textContent, st: JSON.parse(localStorage.getItem('mlc_pf') || '{}') }));
+        if (r.sel !== 10 || (r.st.sel || []).length !== 10) errs.push(`Portfolio: ${r.sel} statt 10 Aktien übernommen`);
+        if (r.cards !== 8) errs.push(`Portfolio: ${r.cards} statt 8 Prüfkarten`);
+        if (r.rows !== 10) errs.push(`Portfolio: Gewichtstabelle mit ${r.rows} statt 10 Zeilen`);
+        if (r.dots < 40) errs.push(`Portfolio: Punktgrafik mit ${r.dots} Punkten`);
+        if (r.sec < 3) errs.push('Portfolio: Sektorgrafik leer');
+        if (r.sim < 6) errs.push(`Portfolio: Simulation mit ${r.sim} statt 6 Linien (${r.simTxt.slice(0, 120)})`);
+        if (r.bt < 4) errs.push(`Portfolio: Rückblick mit ${r.bt} Linien`);
+        const rr = await ev(() => [document.querySelectorAll('#pfRr .pf-pt').length, document.querySelectorAll('#pfHist rect').length, !!document.querySelector('#pfHist path')]);
+        if (rr[0] < 15 || rr[1] < 5 || !rr[2]) errs.push(`Portfolio: Rendite-Risiko (${rr[0]} Punkte) oder Häufigkeit (${rr[1]} Balken) fehlt`);
+        await p.locator('#pfRr .pf-pt').first().click({ force: true }); await p.waitForTimeout(150);
+        if (!(await ev(() => document.querySelector('#pfRrInfo').textContent)).includes('Risiko')) errs.push('Portfolio: Antippen eines Punkts zeigt nichts');
+        if (!r.warn.includes('Backtest-Illusion') || !r.warn.includes('Überlebende')) errs.push('Portfolio: Warnhinweis Rückblick fehlt');
+        await p.fill('#pfSearch', 'SAP'); await p.click('#pfAdd'); await p.fill('#pfSearch', '7203.T'); await p.press('#pfSearch', 'Enter'); await p.waitForTimeout(2000);
+        const c2 = await ev(() => [document.querySelectorAll('#pfSel tbody tr').length, [...document.querySelectorAll('#pfOut .pf-card')].find(x => x.textContent.startsWith('Länder'))?.textContent || '']);
+        if (c2[0] !== 12 || !/3 Länder/.test(c2[1])) errs.push(`Portfolio: Suche/Länder falsch (${c2[0]} Aktien, "${c2[1].slice(0, 60)}")`);
+        await p.click('#pfSimD button[data-v="gew"]'); await p.waitForTimeout(1500);
+        if ((await ev(() => document.querySelectorAll('#pfSim svg path[d^="M"]').length)) < 6) errs.push('Portfolio: Simulation mit Gewinnen leer');
+        await p.click('#pfRef button[data-v="div"]'); await p.waitForTimeout(1500);
+        if ((await ev(() => document.querySelector('#pfRef button[data-v="div"]').getAttribute('aria-pressed'))) !== 'true') errs.push('Portfolio: Bezug λ* Dividenden wirkt nicht');
+        if (await p.locator('#pfSim svg').count()) {
+          const bb = await p.locator('#pfSim svg').boundingBox();
+          await p.locator('#pfSim svg').hover({ position: { x: bb.width * 0.4, y: bb.height / 2 } }); await p.waitForTimeout(150);
+          if (await ev(() => document.querySelector('#pfSim .tip').hidden)) errs.push('Portfolio: Tooltip der Simulation fehlt');
+        } else errs.push('Portfolio: Simulation fehlt');
+        // Krypto und Rohstoffe: eigene Liste, Kennzahlen, lambda* 0 %, Simulation und Rueckblick laufen weiter
+        if (fs.existsSync(ROOT + 'output/krypto/index.json') && JSON.parse(fs.readFileSync(ROOT + 'output/krypto/index.json', 'utf8')).assets.some(a => a.gruppe === 'rohstoffe')) {
+          await p.selectOption('#pfIdx', 'ROH'); await p.waitForTimeout(300);
+          const nR = await ev(() => document.querySelectorAll('#pfTable tbody tr').length);
+          if (nR !== 23) errs.push(`Portfolio: Rohstoff-Liste mit ${nR} statt 23 Einträgen`);
+          await ev(() => document.querySelector('#pfTable tr[data-t="GC=F"]').click()); await p.waitForTimeout(300);
+          await p.fill('#pfSearch', 'Bitcoin'); await p.click('#pfAdd'); await p.waitForTimeout(3000);
+          const x = await ev(() => { const pan = [...document.querySelectorAll('#pfOut .panel')].find(e => e.textContent.startsWith('Krypto und Rohstoffe: Kennzahlen'));
+            const wt = [...document.querySelectorAll('#pfOut .pf-tbl')][0], row = t => [...wt.querySelectorAll('tbody tr')].find(r => r.cells[0].textContent === t);
+            return { sel: document.querySelectorAll('#pfSel tbody tr').length, rows: pan ? pan.querySelectorAll('tbody tr').length : 0, kons: pan ? pan.textContent.includes('von 6') : false,
+              lam: row('BTC-USD') ? row('BTC-USD').cells[8].textContent : '', card: [...document.querySelectorAll('#pfOut .pf-card')].find(c => c.textContent.startsWith('Anlageklassen'))?.textContent || '',
+              sim: document.querySelectorAll('#pfSim svg path[d^="M"]').length, bt: document.querySelectorAll('#pfBt svg path[d^="M"]').length, btTxt: document.querySelector('#pfBtBox').textContent.slice(0, 120),
+              pts: [...document.querySelectorAll('#pfRr .pf-pt')].length }; });
+          if (x.sel !== 14 || x.rows !== 2 || !x.kons) errs.push(`Portfolio: Krypto/Rohstoffe nicht übernommen (${x.sel} Werte, ${x.rows} Kennzahl-Zeilen)`);
+          if (!/^0,0\s?%/.test(x.lam)) errs.push(`Portfolio: λ* für Bitcoin "${x.lam}" statt 0 %`);
+          if (!x.card.includes('Krypto') || !x.card.includes('Rohstoffe')) errs.push('Portfolio: Karte Anlageklassen fehlt');
+          if (x.sim < 6 || x.bt < 4) errs.push(`Portfolio mit Krypto/Gold: Simulation ${x.sim} oder Rückblick ${x.bt} Linien (${x.btTxt})`);
+          await p.selectOption('#pfIdx', 'SPX'); await p.waitForTimeout(200);
+        }
+        const w2 = await ev(() => document.documentElement.scrollWidth);
+        if (w2 > vp.width) errs.push(`Portfolio: mit Inhalt seitlich verschiebbar (${w2}px)`);
+        await p.click('#pfClear'); await p.waitForTimeout(500);
+        if (!(await ev(() => document.querySelector('#pfOut').textContent)).includes('Noch keine Aktie gewählt')) errs.push('Portfolio: "Alle entfernen" wirkt nicht');
+      }
+      if (tab === 'firmen') {  // Knopf "Ins Portfolio" schreibt in den gemeinsamen Speicher
+        await p.click('#fiPf'); await p.waitForTimeout(150);
+        const st = await p.evaluate(() => JSON.parse(localStorage.getItem('mlc_pf') || '{}'));
+        if (!(st.sel || []).length) errs.push('Unternehmen: "Ins Portfolio" speichert nichts');
+        await p.click('#fiPf');
+      }
+      const ok = !errs.length && w <= vp.width;
+      if (!ok) bad++;
+      console.log(`${ok ? 'OK    ' : 'FEHLER'} ${tab0.padEnd(11)} ${name.padEnd(8)}${errs.length ? ' JS: ' + errs.join(' | ') : ''}${w > vp.width ? ` seitlich verschiebbar (${w}px)` : ''}`);
+      await p.close();
+    }
+  }
+  // Audit 3 (R1): meldet status.json einen Rueckgriff auf den gespeicherten Stand, erscheint der Hinweis (simuliert)
+  for (const tab of ['alfred', 'faktoren', 'termine', 'makrodaten']) {
+    const p = await b.newPage({ viewport: { width: 1300, height: 900 } });
+    const errs = [];
+    p.on('pageerror', e => errs.push(e.message));
+    await p.route('http://cockpit.test/**', r => {
+      const f = new URL(r.request().url()).pathname.slice(1);
+      if (f === 'status.json') return r.fulfill({ body: JSON.stringify({ generated: '2026-11-30T06:50Z', stale: { 'quelle:fred_DEXUSEU.csv': { seit: '2026-11-27', grund: 'Test' } } }), contentType: 'application/json' });
+      const file = f === 'index.html' ? ROOT + 'cockpit.html' : f === 'strategie.js' || f === 'portfolio.js' ? ROOT + f : ROOT + 'output/' + f;
+      if (!fs.existsSync(file)) return r.fulfill({ status: 404, body: '' });
+      r.fulfill({ body: fs.readFileSync(file), contentType: f.endsWith('.json') ? 'application/json' : f.endsWith('.js') ? 'text/javascript' : 'text/html; charset=utf-8' });
+    });
+    await p.goto('http://cockpit.test/index.html#' + tab);
+    await p.waitForTimeout(1500);
+    const txt = await p.evaluate(() => (document.querySelector('#staleBar') || {}).textContent || '');
+    if (!txt.includes('fred_DEXUSEU.csv') || !txt.includes('2026-11-27')) errs.push('Hinweis auf veraltete Daten fehlt');
+    const ok = !errs.length;
+    if (!ok) bad++;
+    console.log(`${ok ? 'OK    ' : 'FEHLER'} ${tab.padEnd(9)} Hinweis veraltete Daten${errs.length ? ' JS: ' + errs.join(' | ') : ''}`);
+    await p.close();
+  }
+  await b.close();
+  console.log(bad ? `GESAMT: ${bad} FEHLER` : 'GESAMT: ALLES OK');
+  process.exit(bad ? 1 : 0);
+})();
