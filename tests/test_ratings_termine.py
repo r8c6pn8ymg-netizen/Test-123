@@ -66,3 +66,59 @@ def test_snb_renditen_neuer_wuerfel(monkeypatch):
     assert "rendeiduebm" in seen[0]
     assert list(y[2].round(3)) == [0.35, 0.376] and y[2].index[-1].strftime("%Y-%m") == "2026-11"   # KTA nicht dabei
     assert float(y[10].iloc[-1]) == 0.583
+
+
+def _feed(*items):
+    body = "".join(f"<item><title>{t}</title><cb:news><cb:occurrenceDate>{d}</cb:occurrenceDate></cb:news></item>"
+                   for t, d in items)
+    return f"<rdf:RDF>{body}</rdf:RDF>"
+
+
+def test_boc_feed_liest_zinstermine_seitenweise(monkeypatch):
+    """Ersatzquelle BoC: nur 'Interest Rate Announcement…', alle Seiten bis zur leeren (404), Reichweite = letzter Eintrag."""
+    pages = {1: _feed(("Interest Rate Announcement and Monetary Policy Report", "2027-01-27"),
+                      ("Family Day", "2027-02-15")),
+             2: _feed(("Interest Rate Announcement", "2027-03-03"), ("Publication: Summary of Deliberations",
+                                                                    "2027-03-17"))}
+    monkeypatch.setattr(pt, "feed_page", lambda n: pages.get(n, ""))
+    d, last = pt.boc_feed()
+    assert sorted(map(str, d)) == ["2027-01-27", "2027-03-03"] and str(last) == "2027-03-17"
+
+
+def test_feed_page_404_ist_ende(monkeypatch):
+    def urlopen(req, timeout):
+        raise urllib.error.HTTPError(req.full_url, 404, "Not Found", None, None)
+    monkeypatch.setattr(pt.urllib.request, "urlopen", urlopen)
+    assert pt.feed_page(5) == ""
+    try:
+        pt.feed_page(1)  # erste Seite fehlt = echter Fehler, nicht leeres Ende
+    except urllib.error.HTTPError:
+        return
+    raise AssertionError("404 auf Seite 1 wurde verschluckt")
+
+
+def _official_boc(monkeypatch, feed):
+    def page(name):
+        if name == "boc":
+            raise urllib.error.HTTPError(pt.URLS[name], 403, "Forbidden", None, None)
+        return ""
+    monkeypatch.setattr(pt, "page", page)
+    monkeypatch.setattr(pt, "UNREACHABLE", {})
+    monkeypatch.setattr(pt, "ERSATZ", {})
+    monkeypatch.setattr(pt, "boc_feed", feed)
+    return pt.official_cb()
+
+
+def test_boc_gesperrt_ersatz_ueber_feed(monkeypatch):
+    from datetime import date
+    days = {date(2027, 1, 27), date(2027, 3, 3)}
+    off = _official_boc(monkeypatch, lambda: (days, date(2027, 3, 17)))
+    assert off["CAD"] == days and "boc" not in pt.UNREACHABLE
+    assert pt.ERSATZ["boc"][1] == date(2027, 3, 17) and "403" in pt.ERSATZ["boc"][0]
+
+
+def test_boc_feed_auch_weg_bleibt_nicht_erreichbar(monkeypatch):
+    def feed():
+        raise urllib.error.URLError("weg")
+    off = _official_boc(monkeypatch, feed)
+    assert off["CAD"] == set() and "boc" in pt.UNREACHABLE and "Feed" in pt.UNREACHABLE["boc"] and not pt.ERSATZ

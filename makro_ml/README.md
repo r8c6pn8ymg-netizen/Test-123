@@ -222,7 +222,7 @@ schreibt `output/status.json` (Feld `stale`), die Seite zeigt „Alt vom …“.
 ## Ratings und Terminprüfung
 
 - Ratings: eingebaute Liste `RATINGS` in `makro_daten.py`; liegt `output/ratings.json` (`{"asof": …, "rows": […]}`, gleiches Format) vor, gilt diese Datei. Die tägliche Automatik trägt montags gefundene Rating-Änderungen dort ein, veröffentlicht sie mit und meldet sie oben im Morgenbericht.
-- `pruefe_termine.py`: Ist eine einzelne Seite nicht erreichbar (z. B. HTTP 403 der Bank of Canada), wird nur diese Notenbank bzw. Quelle übersprungen und unter „NICHT ERREICHBAR“ gemeldet; alle anderen werden geprüft. Exit-Code 1 nur bei echter Abweichung.
+- `pruefe_termine.py`: Ist eine einzelne Seite nicht erreichbar (z. B. HTTP 403 der Bank of Canada), wird nur diese Notenbank bzw. Quelle übersprungen und unter „NICHT ERREICHBAR“ gemeldet; alle anderen werden geprüft. Exit-Code 1 nur bei echter Abweichung. Sperrt die Bank of Canada ihre Seite, prüft das Skript ihre Zinstermine ersatzweise über ihren offiziellen RSS-Feed „Upcoming Events“ (bankofcanada.ca, seitenweise, nur bis zum letzten Eintrag im Feed) und meldet das als „ERSATZQUELLE“.
 
 ## Makrodaten: Marktstimmung USA (`stimmung.py` → `output/stimmung.json`)
 

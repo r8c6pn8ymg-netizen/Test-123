@@ -8,11 +8,15 @@ aus termine.py) und vergleicht:
 Exit-Code 0 = alles stimmt, 1 = Abweichung (Details in der Ausgabe).
 Ist eine einzelne Seite nicht erreichbar (z. B. HTTP 403), wird nur dieser Teil uebersprungen und als
 "NICHT ERREICHBAR" gemeldet; die uebrigen Seiten werden trotzdem geprueft. Das allein ist keine Abweichung.
+Bank of Canada: Sperrt die Seite (HTTP 403), wird ersatzweise der offizielle RSS-Feed "Upcoming Events"
+der Bank (bankofcanada.ca, RSS-CB mit cb:occurrenceDate, seitenweise) gelesen und nur bis zum letzten
+dort eingetragenen Termin verglichen.
 """
 import html
 import json
 import re
 import sys
+import urllib.error
 import urllib.request
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -40,12 +44,15 @@ M = {m: i + 1 for i, m in enumerate("January February March April May June July 
 MN = "|".join(M)
 CB_PAGE = {"EUR": "ecb", "GBP": "boe", "JPY": "boj", "CHF": "snb", "CAD": "boc", "AUD": "rba", "USD": "fomc"}
 UNREACHABLE: dict[str, str] = {}  # Seite -> Fehler (Abruf gescheitert, Teil nicht geprueft)
+ERSATZ: dict[str, tuple[str, date]] = {}  # Seite -> (Hinweis, letzter Termin der Ersatzquelle)
+BOC_FEED = "https://www.bankofcanada.ca/content_type/upcoming-events/feed/"
+UA = {"User-Agent": "Mozilla/5.0 (compatible; makro-ml-cockpit)"}
 BOJ_M = {"Jan": 1, "Feb": 2, "Mar": 3, "Apr": 4, "May": 5, "June": 6, "July": 7, "Aug": 8,
          "Sept": 9, "Oct": 10, "Nov": 11, "Dec": 12}
 
 
 def page(name: str) -> str:
-    req = urllib.request.Request(URLS[name], headers={"User-Agent": "Mozilla/5.0 (compatible; makro-ml-cockpit)"})
+    req = urllib.request.Request(URLS[name], headers=UA)
     raw = urllib.request.urlopen(req, timeout=60).read().decode("utf-8", "ignore")
     raw = re.sub(r"<(script|style).*?</\1>", "", raw, flags=re.S)
     return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", raw)).replace("\xa0", " "))
@@ -59,6 +66,37 @@ def fetch(name: str) -> str:
     except OSError as e:  # urllib.error.URLError/HTTPError, TimeoutError, ConnectionError sind OSError
         UNREACHABLE[name] = f"{type(e).__name__}: {str(e)[:80]}"
         return ""
+
+
+def feed_page(n: int) -> str:
+    """Seite n des BoC-Feeds; leerer Text, wenn die Seite nicht mehr existiert (HTTP 404 = Ende der Liste)."""
+    url = BOC_FEED + (f"?paged={n}" if n > 1 else "")
+    try:
+        return urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=60).read().decode("utf-8", "ignore")
+    except urllib.error.HTTPError as e:
+        if e.code == 404 and n > 1:
+            return ""
+        raise
+
+
+def boc_feed(pages: int = 12) -> tuple[set, date | None]:
+    """Zinstermine aus dem offiziellen Feed "Upcoming Events" der Bank of Canada.
+    Liefert (Termine, letzter Termin irgendeiner Art im Feed = Reichweite der Quelle)."""
+    dates, last = set(), None
+    for n in range(1, pages + 1):
+        items = re.findall(r"<item\b.*?</item>", feed_page(n), re.S)
+        if not items:
+            break
+        for it in items:
+            t = re.search(r"<title>(.*?)</title>", it, re.S)
+            d = re.search(r"<cb:occurrenceDate>(\d{4}-\d\d-\d\d)</cb:occurrenceDate>", it)
+            if not (t and d):
+                continue
+            d = date.fromisoformat(d.group(1))
+            last = max(last or d, d)
+            if html.unescape(t.group(1)).strip().startswith("Interest Rate Announcement"):
+                dates.add(d)
+    return dates, last
 
 
 def between(x: str, a: str, b: str) -> str:
@@ -93,6 +131,16 @@ def official_cb() -> dict:
     for y, end in ((Y0, f"Schedule for {Y1}"), (Y1, "See Blackout")):
         off["CAD"] |= {date(y, M[m], int(d)) for m, d in
                        re.findall(r"(\w+) (\d{1,2}) Interest rate announcement", between(x, f"Schedule for {y}", end)) if m in M}
+    if "boc" in UNREACHABLE:  # Hauptseite gesperrt -> offizieller Feed derselben Bank
+        try:
+            d, last = boc_feed()
+        except OSError as e:
+            UNREACHABLE["boc"] += f"; Feed: {type(e).__name__}: {str(e)[:60]}"
+        else:
+            if d and last:
+                ERSATZ["boc"] = (f"Seite gesperrt ({UNREACHABLE.pop('boc')}), geprüft über den offiziellen "
+                                 f"RSS-Feed der Bank bis {last}", last)
+                off["CAD"] = d
     # RBA schreibt die Ueberschrift mal "schedules", mal "schedule" (Nov. 2026 geaendert) -> beide akzeptieren
     x = fetch("rba").replace("Board meeting schedules", "Board meeting schedule")
     off["AUD"] = set()
@@ -122,10 +170,18 @@ def main() -> bool:
         if CB_PAGE.get(ccy) in UNREACHABLE:
             print(f"{bank:16s} NICHT ERREICHBAR ({UNREACHABLE[CB_PAGE[ccy]]}) – heute nicht geprüft")
             continue
+        note = ""
+        if CB_PAGE.get(ccy) in ERSATZ:  # Ersatzquelle reicht nur bis zu ihrem letzten Eintrag
+            note, last = ERSATZ[CB_PAGE[ccy]]
+            mine = [d for d in mine if d <= last]
+            note = f" ({note})"
+            if not mine:
+                print(f"{bank:16s} nicht geprüft – Ersatzquelle reicht nicht bis zum nächsten Termin{note}")
+                continue
         o = sorted(d for d in off[ccy] if TODAY <= d <= max(mine or [TODAY]))
         good = bool(mine) and o == mine
         ok &= good
-        print(f"{bank:16s} {'OK' if good else 'ABWEICHUNG'}  offiziell {len(o)} / Cockpit {len(mine)}"
+        print(f"{bank:16s} {'OK' if good else 'ABWEICHUNG'}  offiziell {len(o)} / Cockpit {len(mine)}{note}"
               + ("" if good else f"\n   offiziell: {[str(d) for d in o]}\n   Cockpit:   {[str(d) for d in mine]}"))
 
     ev = json.load(open(HERE / "output" / "termine.json"))
@@ -192,6 +248,8 @@ def main() -> bool:
             print("FEHLT:", b, "Industrieproduktion")
     ok &= missing == 0
     print("nichts" if missing == 0 else "")
+    for k, (v, _last) in ERSATZ.items():
+        print(f"\nERSATZQUELLE {k}: {v}")
     if UNREACHABLE:
         print("\nNICHT ERREICHBAR (nur diese Teile ungeprüft, keine Abweichung):",
               "; ".join(f"{k} – {v}" for k, v in UNREACHABLE.items()))
