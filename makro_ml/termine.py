@@ -335,8 +335,9 @@ def latest_values(spec: list, get=None, upto: pd.Timestamp | None = None) -> lis
 
 
 def build(today: date | None = None, days: int = 14, fred_rows: list[dict] | None = None,
-          pages: dict | None = None, get=None) -> dict:
-    """``fred_rows``/``pages``/``get`` nur fuer Tests (sonst werden die Quellen live geladen)."""
+          pages: dict | None = None, get=None, values: bool = True, welt: list[dict] | None = None) -> dict:
+    """``fred_rows``/``pages``/``get`` nur fuer Tests (sonst werden die Quellen live geladen). ``values=False``: nur
+    Termine ohne FRED-Werte (fuer die Makrodaten). ``welt``: Termine der anderen Laender (termine_welt.collect)."""
     if today is None:
         now = datetime.now(BERLIN)
         today = now.date()
@@ -432,7 +433,7 @@ def build(today: date | None = None, days: int = 14, fred_rows: list[dict] | Non
             ev = dict(date=bd, time=bt, ccy="USD", kind="data", imp=r["imp"], title=r["label"], src=src,
                       note="Datum nach ISM-Regel berechnet (1. bzw. 3. US-Geschäftstag), nicht von ISM abgerufen"
                       if src == "ISM-Regel" else None)
-            if r["vals"]:
+            if values and r["vals"]:
                 try:
                     if k not in vals_cache:
                         vals_cache[k] = latest_values(r["vals"], get)
@@ -448,13 +449,23 @@ def build(today: date | None = None, days: int = 14, fred_rows: list[dict] | Non
                     ev["vnext"] = _period(exp, v[0]["freq"])
                 except Exception:
                     ev["vnote"] = "Wert konnte heute nicht von FRED geladen werden."
-            elif k in NO_VALUE:
+            elif values and k in NO_VALUE:
                 ev["vnote"] = NO_VALUE[k]
+            ev["key"] = k
             events.append(ev)
+    for w in welt or []:   # andere Laender (nur Termine, keine Werte)
+        if start.isoformat() <= w["date"] <= end.isoformat() and w["cc"] != "USD":
+            events.append(dict(date=w["date"], time=w["time"], ccy="EUR" if w["cc"] == "DEU" else w["cc"],
+                               kind="cb" if w["key"] == "lpr" else "data",
+                               imp=w["imp"], title=w["title"], src=w["src"], note=w.get("note")))
     if _STALE:
         warnings.append("FRED heute nicht erreichbar für " + ", ".join(sorted(_STALE))
                         + " – die Werte dazu sind vom letzten erfolgreichen Abruf.")
     events.sort(key=lambda e: (e["date"], e["time"] or "99:99", -e["imp"]))
+    lpr = [w for w in welt or [] if w["key"] == "lpr"][:2]
+    if lpr:   # Volksbank China: keine Sitzungsliste, Termin nach ihrer Regel (siehe termine_welt)
+        next_cb.append(dict(ccy="CNY", bank="Volksbank China (LPR)", date=lpr[0]["date"], time=lpr[0]["time"],
+                            src=lpr[0]["src"], upcoming=[dict(date=w["date"], time=w["time"]) for w in lpr], rule=True))
     for c in next_cb:
         c["days"] = (date.fromisoformat(c["date"]) - today).days
     return dict(generated=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -477,8 +488,25 @@ _FRED_FALLBACK = {
 
 def main() -> dict:
     OUT.mkdir(exist_ok=True)
-    t = build()
+    import termine_welt
+    today = datetime.now(BERLIN).date()
+    welt, warn = termine_welt.collect(today)
+    t = build(welt=welt)
+    t["warnings"] += warn
     (OUT / "termine.json").write_text(to_json(t))
+    # US-Termine der naechsten Wochen (ohne Werte) fuer die Felder im Reiter Makrodaten
+    us = []
+    try:
+        for e in build(days=77, values=False)["events"]:
+            k = termine_welt.US_KEYS.get(e.get("key"))
+            if k and e["date"] >= today.isoformat():
+                us.append(dict(cc="USD", key=k, date=e["date"], time=e["time"], label=termine_welt.LABEL[k], src=e["src"],
+                               title=e["title"]))
+    except Exception as ex:
+        warn.append(f"US-Termine für die Makrodaten nicht ermittelt ({type(ex).__name__}).")
+    (OUT / "termine_welt.json").write_text(to_json(dict(generated=t["generated"], today=today.isoformat(),
+                                                        events=sorted(welt + us, key=lambda e: (e["date"], e["time"] or "")),
+                                                        next_cb=t["next_cb"], warnings=warn)))
     print(f"Termine: {len(t['events'])} Einträge {t['week_start']} bis {t['week_end']}")
     for w in t["warnings"]:
         print("  !", w)

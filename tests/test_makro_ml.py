@@ -448,18 +448,24 @@ def test_makrodaten_struktur_und_plausibel():
     if not f.exists():
         pytest.skip("makro_daten.py noch nicht gelaufen")
     d = json.loads(f.read_text())
-    assert set(d["charts"]) == {"infl", "core", "rate", "real", "yld", "spread", "curve", "gdp", "unr", "ca", "cmd", "debt", "cape"}
+    neu = ["retail", "sent", "ind", "trade", "credit", "lend"]
+    assert set(d["charts"]) == {"infl", "core", "rate", "real", "yld", "spread", "curve", "gdp", "unr", "ca", "cmd", "debt", "cape",
+                                *neu}
     assert list(d["charts"])[-1] == "cape"                         # Shiller-KGV als letzte Grafik
+    assert list(d["charts"])[-7:-1] == neu                         # Konjunktur-Grafiken direkt davor
+    assert {c["id"] for c in d["countries"]} >= {"USD", "EUR", "CNY"}
     refs = {r["lab"].split(":")[0]: r["v"] for r in d["charts"]["cape"]["refs"]}
     assert refs["Rekord 12/1999"] == pytest.approx(44.2, abs=0.3) and refs["Hoch 09/1929"] == pytest.approx(32.6, abs=0.3)
     for k, ch in d["charts"].items():
-        assert len(ch["series"]) >= (1 if k == "cape" else 7 if k == "spread" or k == "curve" else 8), k   # CAPE: nur S&P 500
+        mind = {"cape": 1, "spread": 7, "curve": 7, "lend": 4, "ind": 10, "sent": 20, "trade": 20, "credit": 20}.get(k, 8)
+        assert len(ch["series"]) >= mind, k   # CAPE: nur S&P 500; Kreditnachfrage: nur USA und Euroraum
         for cid, s in ch["series"].items():
             assert len(s["d"]) == len(s["v"]) and s["d"] == sorted(s["d"]), (k, cid)
             v = [x for x in s["v"] if x is not None]
             lim = {"infl": (-40, 300), "rate": (-2, 60), "real": (-300, 60), "yld": (-1.5, 25), "unr": (0, 30),
                    "core": (-15, 60), "spread": (-20, 20), "curve": (-8, 8), "gdp": (-30, 30), "ca": (-25, 25),
-                   "debt": (0, 300), "cmd": (-100, 100000), "cape": (3, 60)}[k]
+                   "debt": (0, 300), "cmd": (-100, 100000), "cape": (3, 60), "retail": (-60, 100), "sent": (85, 115),
+                   "ind": (-60, 100), "trade": (-80, 400), "credit": (-20, 130), "lend": (-100, 100)}[k]
             assert lim[0] <= min(v) and max(v) <= lim[1], (k, cid, min(v), max(v))
     # Renditen: je Land die 10-J-Reihe, dazu 2/5/30 J wo verfuegbar
     y = d["charts"]["yld"]["series"]

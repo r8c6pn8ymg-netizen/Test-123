@@ -35,7 +35,8 @@ COUNTRIES = [
     ("CAD", "Kanada", "CA", "CA"),
     ("AUD", "Australien", "AU", "AU"),
     ("NZD", "Neuseeland", "NZ", "NZ"),
-    ("DEU", "Deutschland (vor dem Euro)", "DE", "DE"),
+    ("DEU", "Deutschland", "DE", "DE"),
+    ("CNY", "China", "CN", "CN"),
 ]
 
 # Je Grafik: Titel, Einheit, einfache Erklaerung mit Beispiel, Quelle (kurz)
@@ -132,6 +133,77 @@ CHARTS = {
                          "sie Druck auf Anleihen und Währung bringen.",
                  source="BIS (Kredite an den Staat zum Nominalwert, quartalsweise); die bekannten Maastricht-Quoten liegen "
                         "teils höher. Euroraum und Deutschland ab 2000"),
+    # --- Konjunktur je Land (vor dem Shiller-KGV) ---
+    "retail": dict(title="Einzelhandelsumsätze (real)", unit="% ggü. Vorjahr, preisbereinigt",
+                   explain="Wie viel mehr oder weniger die Geschäfte verkaufen als ein Jahr zuvor, ohne den Effekt höherer "
+                           "Preise. Das ist der direkteste Blick auf den privaten Konsum, der in den meisten Ländern mehr als "
+                           "die Hälfte der Wirtschaftsleistung ausmacht. Beispiel: +2 % heißt, die Menschen kaufen real 2 % mehr "
+                           "als vor einem Jahr; Werte unter 0 deuten auf Kaufzurückhaltung. Steigende Umsätze stützen Wachstum "
+                           "und oft die Währung, weil die Notenbank dann eher hohe Zinsen hält.",
+                   source="OECD (Einzelhandel ohne Kfz, Volumen, saisonbereinigt), USA FRED (RRSFS, inkl. Gastronomie). "
+                          "Australien: Die ABS hat die Einzelhandelsstatistik 2025 eingestellt, Werte nur bis dahin. "
+                          "Neuseeland quartalsweise",
+                   suffix=" %"),
+    "sent": dict(title="Stimmung: Verbraucher und Unternehmen", unit="Index · 100 = langjähriger Durchschnitt",
+                 explain="Zwei Umfragen in einer Grafik: Das Verbrauchervertrauen fragt Haushalte nach ihrer finanziellen Lage, "
+                         "der Wirtschaft und ob sie größere Anschaffungen planen. Das Geschäftsklima fragt Unternehmen nach "
+                         "Aufträgen, Produktion und Erwartungen – es ist das, was Einkaufsmanagerindizes (PMI), ifo oder ZEW "
+                         "messen. Die OECD rechnet die nationalen Umfragen so um, dass 100 der langjährige Durchschnitt ist. "
+                         "Beispiel: 98 heißt, die Stimmung ist schlechter als normal; über 100 besser. Stimmung läuft der "
+                         "echten Wirtschaft oft einige Monate voraus. Die PMI von S&P Global und Sentix sind kostenpflichtig "
+                         "und deshalb hier nicht als Zahl enthalten – ihre Termine stehen unten.",
+                 source="OECD (Verbrauchervertrauen CCI und Geschäftsklima BCI, aus den nationalen Umfragen, "
+                        "amplitudenbereinigt)",
+                 suffix="", nozero=True, refs=[{"v": 100, "lab": "100 = langjähriger Durchschnitt"}],
+                 multi=dict(name="Umfrage", opts=["cons", "bus"], def_=["cons", "bus"],
+                            labels={"cons": "Verbraucher", "bus": "Unternehmen"}, dash={"cons": "", "bus": "7 3"})),
+    "ind": dict(title="Industrie: Produktion und Auftragseingänge", unit="% ggü. Vorjahr",
+                explain="Die Industrieproduktion zeigt, wie viel Fabriken, Bergbau und Energieversorger herstellen, "
+                        "preisbereinigt. Auftragseingänge zeigen, wie viele neue Bestellungen hereinkommen – sie laufen der "
+                        "Produktion voraus: Holen die Unternehmen weniger Aufträge herein, wird meist einige Monate später "
+                        "weniger produziert. Beispiel: Aufträge −5 % ggü. Vorjahr, Produktion noch +1 % – die Produktion "
+                        "dürfte nachgeben. Wichtig vor allem für Industrieländer wie Deutschland, Japan und China.",
+                source="Produktion: OECD (Industrie ohne Bau, saisonbereinigt), USA FRED (INDPRO); Australien und "
+                       "Neuseeland quartalsweise. Auftragseingänge: USA FRED (AMTMNO, alle Industriezweige, nominal), "
+                       "Deutschland Bundesbank/Destatis (Industrie, preisbereinigt, kalender- und saisonbereinigt)",
+                suffix=" %",
+                multi=dict(name="Reihe", opts=["prod", "ord"], def_=["prod", "ord"],
+                           labels={"prod": "Produktion", "ord": "Auftragseingänge"}, dash={"prod": "", "ord": "7 3"})),
+    "trade": dict(title="Außenhandel: Exporte und Importe", unit="% ggü. Vorjahr, in Landeswährung",
+                  explain="Wie stark sich der Wert der ausgeführten (Exporte) und eingeführten Waren (Importe) gegenüber dem "
+                          "Vorjahr verändert. Steigende Exporte heißen: Das Ausland kauft mehr, das bringt Geld ins Land und "
+                          "stützt oft die Währung. Steigende Importe zeigen eine kräftige Nachfrage im Inland – Unternehmen "
+                          "holen mehr Vorprodukte herein, Verbraucher kaufen mehr ausländische Waren. Beispiel: Exporte +8 %, "
+                          "Importe −3 %: Der Handelsüberschuss wächst. Es sind Werte, nicht Mengen – steigende Preise (z. B. "
+                          "Öl) erhöhen sie auch ohne mehr Handel.",
+                  source="OECD (Warenhandel, saisonbereinigt, in Landeswährung); Euroraum = Handel mit Ländern außerhalb "
+                         "des Euroraums",
+                  suffix=" %",
+                  multi=dict(name="Richtung", opts=["x", "m"], def_=["x", "m"],
+                             labels={"x": "Exporte", "m": "Importe"}, dash={"x": "", "m": "7 3"})),
+    "credit": dict(title="Kredite an Haushalte und Unternehmen", unit="% ggü. Vorjahr",
+                   explain="Wie stark die Schulden der privaten Haushalte (vor allem Hypotheken und Konsumkredite) und der "
+                           "Unternehmen gegenüber dem Vorjahr wachsen. Wächst die Kreditvergabe kräftig, wird viel investiert "
+                           "und konsumiert; schrumpft sie, bremsen Banken oder Kreditnehmer – oft eine Folge hoher Zinsen. "
+                           "Beispiel: Haushalte +1 % heißt, es werden kaum neue Kredite aufgenommen. Sehr schnelles "
+                           "Kreditwachstum (über 10 %) ging in der Vergangenheit oft Krisen voraus.",
+                   source="BIS (Kredite aller Geldgeber an Haushalte bzw. nichtfinanzielle Unternehmen, um Brüche "
+                          "bereinigt, quartalsweise). China Haushalte: Der Sprung Anfang 2007 (über +100 %) ist ein Bruch "
+                          "zu Beginn der BIS-Reihe, kein echtes Kreditwachstum",
+                   suffix=" %",
+                   multi=dict(name="Kreditnehmer", opts=["hh", "nfc"], def_=["hh", "nfc"],
+                              labels={"hh": "Haushalte", "nfc": "Unternehmen"}, dash={"hh": "", "nfc": "7 3"})),
+    "lend": dict(title="Kreditnachfrage laut Bankumfrage", unit="Saldo in % der Banken · über 0 = mehr Nachfrage",
+                 explain="Die Notenbanken fragen jedes Quartal die Banken, ob die Nachfrage nach Krediten gestiegen oder "
+                         "gesunken ist. Der Saldo ist der Anteil „gestiegen“ minus „gesunken“. Beispiel: −20 heißt, 20 % "
+                         "mehr Banken melden sinkende als steigende Nachfrage – Unternehmen investieren weniger, Haushalte "
+                         "kaufen weniger auf Kredit. Die Umfrage zeigt Veränderungen früher als die Kreditstatistik.",
+                 source="USA: Fed-Umfrage SLOOS über FRED (Unternehmen: große und mittlere Firmen, DRSDCILM; Haushalte: "
+                        "Hypotheken GSE-fähig, SUBLPDHMDENQ); Euroraum: EZB-Bankumfrage BLS (Unternehmen gesamt; "
+                        "Haushalte: Wohnungsbaukredite)",
+                 suffix="",
+                 multi=dict(name="Kreditnehmer", opts=["nfc", "hh"], def_=["nfc", "hh"],
+                            labels={"nfc": "Unternehmen", "hh": "Haushalte (Wohnungsbau)"}, dash={"nfc": "", "hh": "7 3"})),
     "cape": dict(title="Shiller-KGV des S&P 500 (CAPE)", unit="Kurs ÷ 10-Jahres-Gewinn",
                  explain="Das Shiller-KGV (CAPE) misst, wie teuer der US-Aktienmarkt im Verhältnis zu seinen Gewinnen ist. "
                          "Statt nur des letzten Jahresgewinns nimmt es den Durchschnitt der Gewinne der letzten 10 Jahre, jeweils "
@@ -182,7 +254,8 @@ def load_ratings(path: Path = RATINGS_FILE) -> tuple[str, list[dict]]:
 
 
 # Reihenfolge der Grafiken im Cockpit
-ORDER = ["infl", "core", "rate", "real", "yld", "spread", "curve", "gdp", "unr", "ca", "debt", "cmd", "cape"]
+ORDER = ["infl", "core", "rate", "real", "yld", "spread", "curve", "gdp", "unr", "ca", "debt", "cmd",
+         "retail", "sent", "ind", "trade", "credit", "lend", "cape"]
 # Rohstoffe: id, Name, FRED-ID (IWF), wichtig fuer, Farbe, standardmaessig an
 COMMODITIES = [
     ("OIL_BRENT", "Öl Brent", "POILBREUSDM", "CAD", "#d95926", True),
@@ -211,8 +284,10 @@ COMMODITY_UNITS = {
     "CORN": "$/Tonne", "BEEF": "US-Cent/Pfund", "LAMB": "US-Cent/Pfund", "WOOL": "US-Cent/kg", "LOGS": "$/Kubikmeter",
     "FOOD": "Indexpunkte (2016 = 100)", "ALL": "Indexpunkte (2016 = 100)",
 }
-OECD_CC = {"USD": "USA", "EUR": "EA", "JPY": "JPN", "GBP": "GBR", "CHF": "CHE", "CAD": "CAN", "AUD": "AUS", "NZD": "NZL", "DEU": "DEU"}
-BIS_TC = {"USD": "US", "EUR": "XM", "JPY": "JP", "GBP": "GB", "CHF": "CH", "CAD": "CA", "AUD": "AU", "NZD": "NZ", "DEU": "DE"}
+OECD_CC = {"USD": "USA", "EUR": "EA", "JPY": "JPN", "GBP": "GBR", "CHF": "CHE", "CAD": "CAN", "AUD": "AUS", "NZD": "NZL", "DEU": "DEU",
+           "CNY": "CHN"}
+BIS_TC = {"USD": "US", "EUR": "XM", "JPY": "JP", "GBP": "GB", "CHF": "CH", "CAD": "CA", "AUD": "AU", "NZD": "NZ", "DEU": "DE",
+          "CNY": "CN"}
 
 
 def monthly_end(s: pd.Series) -> pd.Series:
@@ -367,6 +442,115 @@ def yields_gb(refresh: bool) -> dict[int, pd.Series]:
     return {t: monthly_end(pd.to_numeric(d[float(t)], errors="coerce")) for t in TENORS if float(t) in d.columns}
 
 
+def yields_cn(refresh: bool) -> dict[int, pd.Series]:
+    """ChinaBond (Kurve des Finanzministeriums, taeglich ab 2010) -> Monatsdurchschnitt; gleiche Quelle wie anleihen.py.
+    Nutzt deren Zwischenspeicher (20 Std.), damit die Seite nicht zweimal am Tag abgefragt wird."""
+    import anleihen
+    got, _ = anleihen.kurve_cn(False)
+    return {t: monthly_mean(got[float(t)]) for t in TENORS if float(t) in got}
+
+
+def yoy(s: pd.Series) -> pd.Series:
+    """Veraenderung ggue. Vorjahr in % (Wert gegen genau denselben Monat/dasselbe Quartal ein Jahr frueher; geht auch,
+    wenn eine Reihe erst quartalsweise und spaeter monatlich vorliegt)."""
+    s = s.dropna().sort_index()
+    prev = s.copy()
+    prev.index = prev.index + pd.DateOffset(years=1)
+    return (s / prev.reindex(s.index) - 1).mul(100).dropna()
+
+
+# Laender ohne frei abrufbare Reihe: Grund wird auf der Seite genannt (keine Schaetzung, kein Ersatzwert)
+NBS = "nur beim chinesischen Statistikamt NBS (Datenbank data.stats.gov.cn, hier nicht abrufbar; die Termine stehen dabei)"
+GAPS = {
+    ("core", "CNY"): f"Kerninflation {NBS}",
+    ("unr", "CNY"): f"Arbeitslosenquote (städtisch, Umfrage) {NBS}",
+    ("retail", "CNY"): f"Einzelhandelsumsätze {NBS}",
+    ("ind", "CNY_prod"): f"Industrieproduktion {NBS}",
+    ("ind", "ord"): "Auftragseingänge gibt es frei abrufbar nur für die USA (FRED) und Deutschland (Bundesbank); für den "
+                    "Euroraum gibt es seit 2012 keine amtliche Reihe mehr",
+    ("lend", "andere"): "Bankumfragen zur Kreditnachfrage frei abrufbar nur für USA (Fed) und Euroraum (EZB)",
+}
+
+
+def bbk(flow: str, key: str, refresh: bool) -> pd.Series:
+    """Bundesbank-Zeitreihendatenbank (SDMX, CSV mit Semikolon), Monatswerte."""
+    import urllib.request
+    url = f"https://api.statistiken.bundesbank.de/rest/data/{flow}/{key}"
+    path = ds.CACHE / f"bbk_{flow}_{key}.csv"
+    import time
+    if path.exists() and not refresh and time.time() - path.stat().st_mtime < 20 * 3600:
+        raw = path.read_bytes()
+    else:
+        try:
+            req = urllib.request.Request(url, headers={"Accept": "application/vnd.sdmx.data+csv;version=1.0.0",
+                                                       "User-Agent": "Mozilla/5.0 (compatible; makro-ml-cockpit)"})
+            raw = urllib.request.urlopen(req, timeout=120).read()
+            if b"OBS_VALUE" not in raw[:2000]:
+                raise ValueError("Bundesbank: unerwartete Antwort")
+            path.write_bytes(raw)
+        except Exception as e:
+            if not path.exists():
+                raise
+            ds.note_fallback(path, e)
+            raw = path.read_bytes()
+    d = pd.read_csv(io.BytesIO(raw), sep=";", encoding="utf-8-sig")
+    return pd.Series(pd.to_numeric(d["OBS_VALUE"], errors="coerce").values,
+                     index=pd.to_datetime(d["TIME_PERIOD"], format="%Y-%m")).dropna().sort_index()
+
+
+def load_konjunktur(put, missing: list, refresh: bool) -> None:
+    """Grafiken Einzelhandel, Stimmung, Industrie, Aussenhandel, Kredite, Kreditnachfrage (vor dem Shiller-KGV)."""
+    allc = "+".join(dict.fromkeys(OECD_CC.values()))           # USA+EA+JPN+...+CHN
+    oe = lambda cid: OECD_CC[cid]                                  # noqa: E731
+    def get(name, fn):
+        try:
+            return fn()
+        except Exception as e:
+            missing.append(f"{name} ({type(e).__name__})")
+            return {}
+    # Einzelhandel real: OECD (Volumen, saisonbereinigt), USA FRED (aktueller)
+    ret = get("retail:OECD", lambda: oecd("OECD.SDD.STES,DSD_STES@DF_INDSERV",
+                                          f"{allc.replace('+EA+', '+EA20+')}..TOVM.IX.G47.Y.....", "oecd_retail.csv", refresh))
+    stim = get("sent:OECD", lambda: {m: oecd("OECD.SDD.STES,DSD_STES@DF_CLI", f"{allc.replace('+EA+', '+EA20+')}.M.{m}......",
+                                              f"oecd_{m.lower()}.csv", refresh) for m in ("CCICP", "BCICP")})
+    prod = get("ind:OECD", lambda: oecd("OECD.SDD.STES,DSD_STES@DF_INDSERV",
+                                        f"{allc.replace('+EA+', '+EA20+')}..PRVM.IX.BTE.Y.....", "oecd_prod.csv", refresh))
+    trd = get("trade:OECD", lambda: {f: oecd("OECD.SDD.TPS,DSD_IMTS@DF_IMTS", f"{allc}.W.{f}.C.M.XDC.Y.N",
+                                             f"oecd_trade_{f}.csv", refresh) for f in ("X", "M")})
+    def bis_credit():
+        raw = _csv("bis_tc_private.csv", "https://stats.bis.org/api/v2/data/dataflow/BIS/WS_TC/2.0/Q."
+                   + "+".join(BIS_TC.values()) + ".H+N.A.M.XDC.A?format=csv", refresh).decode("utf-8-sig")
+        d = pd.read_csv(io.StringIO(raw))
+        return {(c, b): pd.Series(pd.to_numeric(g["OBS_VALUE"], errors="coerce").values,
+                                  index=_period_index(g["TIME_PERIOD"])).dropna().sort_index()
+                for (c, b), g in d.groupby(["BORROWERS_CTY", "TC_BORROWERS"])}
+    cred = get("credit:BIS", bis_credit)
+    ea = lambda d, cid: d.get(oe(cid)) if oe(cid) in d else (d.get("EA20") if cid == "EUR" else None)   # noqa: E731
+    for cid, *_ in COUNTRIES:
+        if (("retail", cid)) not in GAPS:
+            if cid == "USD":
+                put("retail", cid, lambda: yoy(monthly_end(ds.fred("RRSFS", refresh))))
+            else:
+                put("retail", cid, lambda: yoy(ea(ret, cid)) if ea(ret, cid) is not None else None)
+        for m, o in (("CCICP", "cons"), ("BCICP", "bus")):
+            put("sent", f"{cid}_{o}", lambda: ea(stim.get(m, {}), cid))
+        if ("ind", f"{cid}_prod") not in GAPS:
+            if cid == "USD":
+                put("ind", "USD_prod", lambda: yoy(monthly_end(ds.fred("INDPRO", refresh))))
+            else:
+                put("ind", f"{cid}_prod", lambda: yoy(ea(prod, cid)) if ea(prod, cid) is not None else None)
+        for f, o in (("X", "x"), ("M", "m")):
+            put("trade", f"{cid}_{o}", lambda: yoy(trd[f][oe(cid)]) if oe(cid) in trd.get(f, {}) else None)
+        for b, o in (("H", "hh"), ("N", "nfc")):
+            put("credit", f"{cid}_{o}", lambda: yoy(cred[(BIS_TC[cid], b)]) if (BIS_TC[cid], b) in cred else None)
+    put("ind", "USD_ord", lambda: yoy(monthly_end(ds.fred("AMTMNO", refresh))))
+    put("ind", "DEU_ord", lambda: yoy(bbk("BBDE1", "M.DE.Y.AEA1.A2P300000.F.C.I21.A", refresh)))
+    put("lend", "USD_nfc", lambda: ds.fred("DRSDCILM", refresh))
+    put("lend", "USD_hh", lambda: ds.fred("SUBLPDHMDENQ", refresh))
+    put("lend", "EUR_nfc", lambda: ds.ecb("BLS", "Q.U2.ALL.O.E.Z.B3.ZZ.D.WFNET", refresh))
+    put("lend", "EUR_hh", lambda: ds.ecb("BLS", "Q.U2.ALL.Z.H.H.B3.ZZ.D.WFNET", refresh))
+
+
 def load(refresh: bool) -> tuple[dict, list]:
     data = {k: {} for k in CHARTS}
     missing = []
@@ -387,9 +571,13 @@ def load(refresh: bool) -> tuple[dict, list]:
         put("rate", cid, lambda: monthly_end(ds.bis("WS_CBPOL", f"M.{bis_cc}", refresh)))
         if cid == "EUR":  # EZB-Reihe ist aktuell (OECD-Euroraum endet 01/2026); Euroraum gibt es erst ab 1990/99
             put("yld", f"{cid}_10", lambda: monthly_end(ds.ecb("IRS", "M.U2.L.L40.CI.0000.EUR.N.Z", refresh)))
+        elif cid == "CNY":  # China: alle Laufzeiten unten aus ChinaBond; Arbeitslosenquote nur beim NBS (siehe GAPS)
+            pass
         else:
             put("yld", f"{cid}_10", lambda: monthly_end(ds.fred("GS10" if cid == "USD" else f"IRLTLT01{oe}M156N", refresh)))
-        if cid == "USD":
+        if cid == "CNY":
+            pass
+        elif cid == "USD":
             put("unr", cid, lambda: monthly_end(ds.fred("UNRATE", refresh)))
         elif cid == "EUR":
             put("unr", cid, lambda: monthly_end(ds.ecb("LFSI", "M.I9.S.UNEHRT.TOTAL0.15_74.T", refresh)))
@@ -405,13 +593,14 @@ def load(refresh: bool) -> tuple[dict, list]:
     for t in (2, 5, 30):
         put("yld", f"USD_{t}", lambda: monthly_end(ds.fred(f"GS{t}", refresh)))
         put("yld", f"EUR_{t}", lambda: monthly_mean(ds.ecb("YC", f"B.U2.EUR.4F.G_N_A.SV_C_YM.SR_{t}Y", refresh)))
-    for cid, fn in (("JPY", yields_jp), ("GBP", yields_gb), ("CHF", yields_ch), ("CAD", yields_ca), ("AUD", yields_au)):
+    for cid, fn in (("JPY", yields_jp), ("GBP", yields_gb), ("CHF", yields_ch), ("CAD", yields_ca), ("AUD", yields_au),
+                    ("CNY", yields_cn)):
         try:
             got = fn(refresh)
         except Exception as e:
             missing.append(f"yld:{cid} 2/5/30 ({type(e).__name__})")
             continue
-        for t in (2, 5, 30):
+        for t in ((2, 5, 10, 30) if cid == "CNY" else (2, 5, 30)):   # China hat keine lange 10-J-Reihe bei FRED/OECD
             if t in got:
                 put("yld", f"{cid}_{t}", lambda: got[t])
         if 10 in got:
@@ -491,6 +680,7 @@ def load(refresh: bool) -> tuple[dict, list]:
         put("gdp", cid, lambda: gdp.get(code) if code in gdp else gdp.get("EA20") if cid == "EUR" else None)
         put("ca", cid, lambda: ca.get(code) if code in ca else ca.get("EA20") if cid == "EUR" else None)
         put("debt", cid, lambda: bis_debt(BIS_TC[cid], refresh))
+    load_konjunktur(put, missing, refresh)
     # Shiller-KGV des S&P 500 (Yale); Quelle nicht erreichbar -> letzter Stand bleibt, als veraltet gemeldet
     try:
         cape = shiller_cape(refresh)
@@ -556,6 +746,41 @@ def cape_refs(s: pd.Series) -> list[dict]:
     return out   # Reihen, die heute nicht neu geladen werden konnten (letzter Stand weiterverwendet)
 
 
+# Welche Termine zu welcher Grafik gehoeren (Schluessel aus termine_welt.LABEL)
+NEXT_KEYS = {"infl": ["cpi"], "core": ["cpi"], "gdp": ["gdp"], "unr": ["unr"], "retail": ["retail", "hsi", "nbs"],
+             "sent": ["cons", "pmi_f", "pmi_m", "pmi_s", "pmi_c"], "ind": ["prod", "ord", "nbs"], "trade": ["trade"]}
+
+
+def next_dates(charts: dict, path: Path | None = None, today: str | None = None) -> dict:
+    """Je Grafik und Land die naechsten Termine (je Art der naechste), aus output/termine_welt.json. Leitzins: die
+    naechsten zwei Notenbank-Termine. Fehlt die Datei, bleiben die Felder ohne Termine (keine Schaetzung)."""
+    try:
+        d = json.loads((path or OUT / "termine_welt.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    today = today or pd.Timestamp.now(tz="Europe/Berlin").strftime("%Y-%m-%d")
+    evs = [e for e in d.get("events", []) if e["date"] >= today]
+    out: dict = {}
+    for k, keys in NEXT_KEYS.items():
+        if k not in charts:
+            continue
+        for cid, *_ in COUNTRIES:
+            got = []
+            for key in keys:
+                e = next((e for e in evs if e["cc"] == cid and e["key"] == key), None)
+                if e:
+                    got.append(dict(d=e["date"], t=e["time"], lab=e["label"], src=e["src"]))
+            if got:
+                out.setdefault(k, {})[cid] = sorted(got, key=lambda x: (x["d"], x["t"] or ""))[:4]
+    for c in d.get("next_cb", []):
+        if "rate" in charts:
+            ups = [u for u in c.get("upcoming", [c]) if u["date"] >= today][:2]
+            if ups:
+                out.setdefault("rate", {})[c["ccy"]] = [dict(d=u["date"], t=u["time"], lab=f"{c['bank']}: Zinsentscheid",
+                                                             src=c["src"]) for u in ups]
+    return out
+
+
 def previous_series(chart: str, sid: str) -> pd.Series | None:
     """Reihe aus der zuletzt geschriebenen makro.json (Ersatz bei Ausfall einer Quelle)."""
     try:
@@ -581,6 +806,11 @@ def main(refresh: bool = True) -> dict:
            "commodities": [{"id": c, "label": lab, "rel": rel, "color": col, "on": on, "unit": COMMODITY_UNITS[c]}
                            for c, lab, _, rel, col, on in COMMODITIES],
            "missing": missing}
+    for k, nxt in next_dates(out["charts"]).items():   # naechste Termine je Land (aus termine.py / termine_welt.py)
+        out["charts"][k]["next"] = nxt
+    for k, key in GAPS:   # Laender bzw. Reihen ohne freie Quelle: Grund nennen
+        lab = dict((c, lab) for c, lab, *_ in COUNTRIES).get(key.split("_")[0])
+        out["charts"][k].setdefault("gaps", []).append(f"{lab}: {GAPS[(k, key)]}" if lab else GAPS[(k, key)])
     if "USD" in data["cape"]:   # Vergleichslinien (Durchschnitt, Hoch 1929, Rekord)
         out["charts"]["cape"]["refs"] = cape_refs(data["cape"]["USD"])
     OUT.mkdir(exist_ok=True)

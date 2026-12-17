@@ -48,6 +48,17 @@ Reiter **Makrodaten**: `makro_daten.py` (läuft in `pipeline.py` mit, einzeln ca
 Arbeitslosenquote, Leistungsbilanz, Rohstoffpreise (18, IWF/FRED, Gold Yahoo), Staatsverschuldung je Währungsraum, ab 1914 je nach Land; Quellen BIS, FRED, EZB,
 OECD, Finanzministerium Japan, Bank of England, SNB, Bank of Canada, RBA). Jede Grafik hat
 ihre eigene Auswahl (Länder, Laufzeit, Zeitraum, Skala) und ein Fadenkreuz beim Antippen. Veröffentlicht als `makro.json` → `output/makro.json`. Nur Anzeige, keine Modelle.
+Seit 17.12.2026 zusätzlich China (CNY) in allen Grafiken, soweit frei verfügbar (Renditen aus ChinaBond; Kerninflation,
+Arbeitslosenquote, Einzelhandel und Industrieproduktion gibt es nur beim Statistikamt NBS – die Grafik nennt das unter
+„Ohne Daten“), und vor dem Shiller-KGV sechs Konjunktur-Grafiken je Land: Einzelhandelsumsätze real (OECD, USA FRED),
+Stimmung Verbraucher/Unternehmen (OECD CCI/BCI, 100 = Durchschnitt; PMI und Sentix sind lizenziert, nur ihre Termine),
+Industrie: Produktion/Auftragseingänge (OECD, USA FRED), Außenhandel Exporte/Importe (OECD), Kredite an Haushalte/Unternehmen
+(BIS) und Kreditnachfrage laut Bankumfrage (Fed SLOOS, EZB BLS). Unter jeder Grafik stehen die nächsten Termine je Land
+(Leitzins: Notenbank-Termine). Termine: `termine_welt.py` liest die offiziellen Kalender (Eurostat, ONS, Statistics Canada,
+ABS, Zoll Japan, NBS, S&P-Global-PMI, Volksbank-LPR nach Regel) und schreibt beim Lauf von `termine.py` zusätzlich
+`output/termine_welt.json` (alle kommenden Termine, auch US aus `termine.py`); die Termine der nächsten zwei Wochen stehen
+auch im Reiter Termine. Destatis, BFS, Stats NZ, METI, OECD, BIS, ZEW, ifo und Sentix laden ihre Kalender nur per
+JavaScript oder sperren Abrufe und fehlen deshalb.
 Die Reiter „Makro ML · FRED/ALFRED“ heißen auf der Seite jetzt „Währungsdaten FRED/ALFRED“.
 
 Reiter **Rohstoffe** (Gold und Silber): `rohstoffe.py` (läuft in `pipeline.py` als weicher Teil mit, einzeln ca. 1 Min.)

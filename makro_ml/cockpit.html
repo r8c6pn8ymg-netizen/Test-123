@@ -27,7 +27,7 @@
   --neutral: #c9ccd1;
   --warn: #e0a83a;
   --c-DXY: #199e70; --c-EUR: #3987e5; --c-JPY: #c98500; --c-NZD: #9085e9;
-  --c-CAD: #d95926; --c-AUD: #e66767; --c-CHF: #0ca30c; --c-GBP: #d55181;
+  --c-CAD: #d95926; --c-AUD: #e66767; --c-CHF: #0ca30c; --c-GBP: #d55181; --c-CNY: #22b8cf;
   --sans: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
   --mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 }
@@ -127,6 +127,8 @@ label.chk.off { opacity: .45; }
 .mdc { display: inline-flex; align-items: center; gap: 6px; font: 500 12px var(--sans); padding: 5px 11px; border-radius: 999px; border: 1px solid var(--line-2); background: none; color: var(--fg); cursor: pointer; }
 .md-now { font-size: 13px; line-height: 1.6; margin: 8px 0; overflow-wrap: anywhere; }
 .md-now .dim { color: var(--muted); }
+.md-next { font-size: 13px; line-height: 1.6; margin: 8px 0; overflow-wrap: anywhere; }
+.md-next .dim { color: var(--muted); }
 .md-explain { color: var(--fg-2); font-size: 13px; line-height: 1.55; max-width: 95ch; background: var(--accent-bg); border-left: 3px solid var(--accent); padding: 8px 12px; border-radius: 0 8px 8px 0; }
 .md-explain b { color: var(--fg); }
 .mdc i { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
@@ -888,7 +890,7 @@ window.renderTermine = async function () {
     const soon = days <= 7;
     return `<div class="cbc${soon ? ' soon' : ''}"><div class="cbh"><span class="tag" style="color:var(--c-${c.ccy === 'USD' ? 'DXY' : c.ccy})">${c.ccy}</span><span>${esc(c.bank)}</span></div>
       <div class="cbd">${SHORT(c.date)}<span class="cbt">${c.time ? c.time + ' Uhr' : ''}</span></div>
-      <div class="cbs">${days === 0 ? 'heute' : days === 1 ? 'morgen' : 'in ' + days + ' Tagen'}${c.time ? '' : ' · Uhrzeit offen'}</div></div>`;
+      <div class="cbs">${days === 0 ? 'heute' : days === 1 ? 'morgen' : 'in ' + days + ' Tagen'}${c.time ? '' : ' · Uhrzeit offen'}${c0.rule ? ' · nach Regel berechnet' : ''}</div></div>`;
   }).join('');
   // Wertezeile: Aktuell (letzter veroeffentlichter Wert) und Davor (Wert der Veroeffentlichung davor)
   const vline = e => {
@@ -924,10 +926,10 @@ window.renderTermine = async function () {
   draw();
   $('#tNote').innerHTML = `${T.warnings.map(w => `<div class="err" style="padding:8px 10px;border-radius:8px">${esc(w)}</div>`).join('')}
     <div><b>US-Daten:</b> Termine direkt von den Statistikämtern, wo das geht: Census (Einzelhandel, Bau, Aufträge), BEA (BIP, PCE, Handelsbilanz) und Fed (Industrieproduktion). Die Seite der Arbeitsmarkt-Statistik (BLS) sperrt automatische Abrufe. Deshalb kommen CPI, Arbeitsmarkt, PPI und JOLTS sowie Erstanträge und Umfragen aus dem Kalender der Fed St. Louis (FRED). Uhrzeiten sind überall die offiziellen New Yorker Zeiten, umgerechnet in deutsche Zeit (8:30 Uhr New York ist meist 14:30 Uhr, in den Wochen der unterschiedlichen Zeitumstellung 13:30 Uhr).</div>
-    <div><b>Einkaufsmanagerindizes (PMI):</b> Die ISM-Termine sind nach der festen ISM-Regel berechnet: Industrie am 1., Dienstleistung am 3. US-Geschäftstag des Monats um 10:00 Uhr New Yorker Zeit (meist 16:00 Uhr deutscher Zeit). Die ISM-Seite selbst ist nicht abrufbar. Die Werte sind lizenziert und nicht frei verfügbar, genau wie die S&amp;P-Global-PMIs (Flash-PMIs für Eurozone, Großbritannien, Japan, Australien). Diese Termine fehlen deshalb.</div>
+    <div><b>Einkaufsmanagerindizes (PMI):</b> Die ISM-Termine sind nach der festen ISM-Regel berechnet: Industrie am 1., Dienstleistung am 3. US-Geschäftstag des Monats um 10:00 Uhr New Yorker Zeit (meist 16:00 Uhr deutscher Zeit). Die ISM-Seite selbst ist nicht abrufbar. Die Werte sind lizenziert und nicht frei verfügbar, genau wie die S&amp;P-Global-PMIs. Deren Termine (Euroraum, Deutschland, Großbritannien, Japan, Australien, Kanada, China, Flash-PMIs) stehen hier, direkt aus dem offiziellen PMI-Kalender von S&amp;P Global – ohne Werte.</div>
     <div><b>Werte:</b> <b>Aktuell</b> ist die zuletzt veröffentlichte Zahl, <b>Davor</b> die Zahl der Veröffentlichung davor, jeweils mit dem Monat (bzw. Quartal oder der Woche), für den sie gilt. Das grüne <b>neu</b> heißt: Diese Zahl kam an genau diesem Termin heraus. Bei Terminen, die noch kommen, steht darunter, welcher Monat neu erscheint. „Zum Vormonat“ bzw. „zum Vorjahr“ ist die prozentuale Veränderung. Alle Zahlen kommen aus FRED, Veränderungen sind aus den Indexständen berechnet und können um 0,1 Prozentpunkte von der Pressemeldung abweichen. <b>Prognosen</b> (Schätzungen vorab) gibt es nicht kostenlos, die stehen weiter in TradingView.</div>
     <div><b>Zinsentscheide:</b> bei sieben Notenbanken von deren offiziellen Seiten übernommen (Stand ${T.list_as_of.split('-').reverse().join('.')}). Die Seite der RBNZ sperrt automatische Abrufe, ihre Termine stammen aus deren veröffentlichter Terminliste (über eine Websuche). Die Bank of Japan nennt keine feste Uhrzeit.</div>
-    <div><b>Nicht enthalten:</b> Datentermine anderer Länder (z. B. Inflation in Großbritannien oder Japan). Dafür gibt es keine gemeinsame, kostenlose und erlaubte Schnittstelle.</div>`;
+    <div><b>Andere Länder (nur Termine, ohne Werte):</b> direkt aus den offiziellen Veröffentlichungskalendern – Euroraum: Eurostat (Inflation, Arbeitsmarkt, Einzelhandel, Industrieproduktion, Außenhandel, BIP); Großbritannien: ONS; Kanada: Statistics Canada (nur die nächsten zwei Wochen); Australien: ABS; Japan: Zoll (Außenhandel); China: Statistikamt NBS (Wirtschaftsdaten des Monats, Kalender des laufenden Jahres). Die Volksbank China legt ihren Leitzins (Loan Prime Rate) am 20. jedes Monats fest; das Datum ist nach dieser Regel berechnet, chinesische Feiertage sind nicht berücksichtigt. <b>Nicht enthalten</b>, weil die Seiten ihre Termine nur per JavaScript laden oder Abrufe sperren: Deutschland (Destatis), Schweiz (BFS), Neuseeland (Stats NZ), Japans Einzelhandel/Produktion (METI) sowie ZEW, ifo und Sentix. Die Werte dieser Länder stehen im Reiter Makrodaten.</div>`;
 };
 
 // Aktualitaets-Anzeige: taegliche Aktualisierung laeuft Mo–Fr um 07:47 Uhr (deutsche Zeit)
@@ -2452,13 +2454,20 @@ window.mdChartsView = async function (cfg) {
   if (ITEMS) M.countries = ITEMS;
   const css = getComputedStyle(document.documentElement);
   const C = n => css.getPropertyValue('--' + n).trim();
-  const COLOR = { USD: C('c-DXY'), EUR: C('c-EUR'), JPY: C('c-JPY'), GBP: C('c-GBP'), CHF: C('c-CHF'), CAD: C('c-CAD'), AUD: C('c-AUD'), NZD: C('c-NZD'), DEU: '#8a8f98' };
+  const COLOR = { USD: C('c-DXY'), EUR: C('c-EUR'), JPY: C('c-JPY'), GBP: C('c-GBP'), CHF: C('c-CHF'), CAD: C('c-CAD'), AUD: C('c-AUD'), NZD: C('c-NZD'), DEU: '#8a8f98', CNY: C('c-CNY') };
   for (const it of ITEMS || []) COLOR[it.id] = it.color;
   // Grafiken mit zweiter Auswahl: Laufzeit (Renditen, Zinsdifferenz) bzw. Kurvenabschnitt (Zinskurve)
   const MULTI = { yld: { name: 'Laufzeit', opts: ['2', '5', '10', '30'], def: ['2', '10'], lab: v => v + ' J' },
                   spread: { name: 'Laufzeit', opts: ['2', '5', '10', '30'], def: ['2', '10'], lab: v => v + ' J' },
                   curve: { name: 'Abschnitt', opts: ['10-2', '30-10'], def: ['10-2'], lab: v => v === '10-2' ? '10 J − 2 J' : '30 J − 10 J' } };
   const DASH = { '2': '2 3', '5': '7 3', '10': '', '30': '12 3 2 3', '10-2': '', '30-10': '7 3' };
+  // Grafiken mit eigener Zweitauswahl aus makro.json (z. B. Exporte/Importe, Verbraucher/Unternehmen): Kennung je Linie "<Land>_<Wahl>"
+  const DASHK = {};
+  for (const [k, ch] of Object.entries(M.charts)) if (ch.multi) {
+    MULTI[k] = { name: ch.multi.name, opts: ch.multi.opts, def: ch.multi.def_ || ch.multi.opts, lab: v => ch.multi.labels[v] || v };
+    DASHK[k] = ch.multi.dash || {};
+  }
+  const dashOf = (k, t) => (DASHK[k] && t in DASHK[k] ? DASHK[k][t] : DASH[t]);
   const UNIT = k => M.charts[k] && M.charts[k].suffix != null ? (M.charts[k].idx && ST[k] && ST[k].mode === 'idx' ? '' : M.charts[k].suffix)
     : (k === 'spread' || k === 'curve') ? ' Pp' : k === 'cape' || (k === 'cmd' && ST.cmd && ST.cmd.mode === 'idx') ? '' : ' %';
   // Rohstoffe: Auswahl nach Rohstoff statt nach Land
@@ -2472,7 +2481,7 @@ window.mdChartsView = async function (cfg) {
   const short = id => ITEMS ? ((ITEMS.find(i => i.id === id) || {}).label || id) : id === 'DEU' ? 'DE' : id === 'USD' ? 'USA' : id;
   const label = id => (M.countries.find(c => c.id === id) || {}).label || id;
   // Euroraum-Renditen: 10 J ist der Durchschnitt aller Euroländer, 2/5/30 J die AAA-Zinskurve -> an der Linie benennen
-  const tenLab = (k, cid, t) => k === 'curve' ? MULTI.curve.lab(t)
+  const tenLab = (k, cid, t) => k === 'curve' ? MULTI.curve.lab(t) : DASHK[k] ? MULTI[k].lab(t)
     : cid === 'EUR' ? (t === '10' ? '10 J (Ø Euroraum)' : `${t} J (AAA)`) + (k === 'spread' ? ' vs. USA' : '')
     : (cid === 'CAD' && t === '30' ? '30 J (langfristig)' : `${t} J`) + (k === 'spread' ? ' vs. USA' : '');
   const SER = {};
@@ -2499,7 +2508,7 @@ window.mdChartsView = async function (cfg) {
       : cids.map(c => `${short(c)} ${lastD(c).split('-').reverse().join('/')}`).join(' · ');
     const chips = isC ? CMD.filter(c => cids.includes(c.id)).map(c => `<button type="button" class="mdc" data-id="${c.id}" title="wichtig für ${esc(c.rel)}" aria-pressed="${st.on.includes(c.id)}"><i style="background:${c.color}"></i>${esc(c.label)}</button>`).join('')
       : M.countries.filter(c => cids.includes(c.id)).map(c => `<button type="button" class="mdc" data-id="${c.id}" title="${esc(c.label)}" aria-pressed="${st.on.includes(c.id)}"><i style="background:${COLOR[c.id]}"></i>${short(c.id)}</button>`).join('');
-    const tens = mu ? `<div class="fld"><label>${mu.name}</label><div class="seg" data-ctl="ten">${mu.opts.map(t => `<button type="button" data-v="${t}" aria-pressed="${st.ten.includes(t)}"><svg width="22" height="8" aria-hidden="true" style="margin-right:5px;vertical-align:middle"><line x1="0" x2="22" y1="4" y2="4" stroke="currentColor" stroke-width="1.8" ${DASH[t] ? `stroke-dasharray="${DASH[t]}"` : ''}/></svg>${mu.lab(t)}</button>`).join('')}</div></div>` : '';
+    const tens = mu ? `<div class="fld"><label>${mu.name}</label><div class="seg" data-ctl="ten">${mu.opts.map(t => `<button type="button" data-v="${t}" aria-pressed="${st.ten.includes(t)}"><svg width="22" height="8" aria-hidden="true" style="margin-right:5px;vertical-align:middle"><line x1="0" x2="22" y1="4" y2="4" stroke="currentColor" stroke-width="1.8" ${dashOf(k, t) ? `stroke-dasharray="${dashOf(k, t)}"` : ''}/></svg>${mu.lab(t)}</button>`).join('')}</div></div>` : '';
     return `<section class="panel" data-key="${k}"><div class="ph"><span>${esc(ch.title)}</span><span class="eyebrow">${esc(ch.unit)}</span></div>
       <div class="pb">
         ${k === 'cape' || (ITEMS && cids.length < 2) ? '' : `<div class="filters"><div class="fld"><label>${isC ? 'Rohstoffe' : ITEMS ? 'Reihen' : 'Länder'}</label><div class="seg" data-ctl="on">${chips}</div></div>${tens}</div>`}
@@ -2511,8 +2520,9 @@ window.mdChartsView = async function (cfg) {
         </div>
         <div class="chartbox" id="${cfg.prefix}_${k}" data-md="${k}"></div>
         ${ch.now ? `<div class="md-now">${Object.entries(ch.now).map(([id, n]) => `<div><span style="color:${COLOR[id] || C('accent')}">&#9679;</span> <b>${esc(short(id))}</b>: ${nf(n.v)}${esc(ch.suffix || '')} <span class="dim">(Stand ${esc(n.d.split('-').reverse().join('.'))})</span>${n.rank == null ? '' : ` – höher als <b>${nf(n.rank, 0)} %</b> aller Werte seit ${esc(n.seit.slice(0, 4))}`} <span class="dim">· Spanne ${nf(n.min)} bis ${nf(n.max)}${esc(ch.suffix || '')}</span>${n.extra ? ` <span class="dim">· ${esc(n.extra)}</span>` : ''}</div>`).join('')}</div>` : ''}
+        ${ch.next && Object.keys(ch.next).length ? `<div class="md-next"><b>Nächste Termine</b> <span class="dim">(deutsche Zeit)</span>${Object.entries(ch.next).map(([id, xs]) => `<div><span style="color:${COLOR[id] || C('accent')}">&#9679;</span> <b>${esc(short(id))}</b>: ${xs.map(x => `${esc(x.d.split('-').reverse().join('.'))}${x.t ? ' ' + esc(x.t) + ' Uhr' : ''} ${esc(x.lab)} <span class="dim">(${esc(x.src)})</span>`).join(' · ')}</div>`).join('')}</div>` : ''}
         <div class="md-explain"><b>Was heißt das?</b> ${esc(ch.explain)}</div>
-        <div class="note">Quelle: ${esc(ch.source)} · Neuester Wert: ${esc(ends)}</div>
+        <div class="note">Quelle: ${esc(ch.source)} · Neuester Wert: ${esc(ends)}${(ch.gaps || []).length ? `<br>Ohne Daten: ${ch.gaps.map(esc).join(' · ')}` : ''}</div>
       </div></section>`;
   }).join('');
   // Bedienung je Grafik
@@ -2578,7 +2588,8 @@ window.mdChartsView = async function (cfg) {
     const sym = st.scale === 'gestaucht';
     const f = sym ? v => Math.sign(v) * Math.log1p(Math.abs(v)) : v => v;           // gestaucht: symmetrisch logarithmisch
     const finv = sym ? u => Math.sign(u) * Math.expm1(Math.abs(u)) : u => u;
-    let lo = isIdx ? Math.min(...vis) : Math.min(0, ...vis), hi = isIdx ? Math.max(...vis) : Math.max(0, ...vis);
+    const free = isIdx || ch.nozero;   // z. B. Stimmungsindizes um 100: Achse nicht bis 0 strecken
+    let lo = free ? Math.min(...vis, ...(ch.refs || []).map(r => r.v)) : Math.min(0, ...vis), hi = free ? Math.max(...vis, ...(ch.refs || []).map(r => r.v)) : Math.max(0, ...vis);
     let fa = f(lo), fb = f(hi); if (fb - fa < 1e-9) fb = fa + 1;
     // Reihen, die nie ueber 0 gehen (z. B. Abstand zum Hoch): mehr Luft ueber der 0-Linie, damit die Linie dort nicht abgeschnitten wirkt
     const pad = (fb - fa) * 0.06, padTop = !isIdx && hi === 0 && lo < 0 ? (fb - fa) * 0.14 : pad; fa -= pad; fb += padTop;
@@ -2610,7 +2621,7 @@ window.mdChartsView = async function (cfg) {
     for (const l of ln) {
       const s = ser[l.id]; let d = '', pen = false;
       s.t.forEach((t, i) => { const v = l.vv[i]; if (t < t0 || t > t1 || v == null) { pen = false; return; } d += (pen ? 'L' : 'M') + X(t).toFixed(1) + ' ' + Y(v).toFixed(1); pen = true; });
-      const dash = l.t ? DASH[l.t] : (l.cid === 'DEU' ? '5 3' : '');
+      const dash = l.t ? dashOf(key, l.t) : (l.cid === 'DEU' ? '5 3' : '');
       g += `<path d="${d}" fill="none" stroke="${l.col || COLOR[l.cid]}" stroke-width="1.6" ${dash ? `stroke-dasharray="${dash}"` : ''} stroke-linejoin="round"/>`;
     }
     g += `</g><g class="md-x" pointer-events="none"></g>`;

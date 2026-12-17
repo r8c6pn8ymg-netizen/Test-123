@@ -211,7 +211,7 @@ def main() -> bool:
         return datetime(d.year, d.month, d.day, h, mi, tzinfo=NY).astimezone(BER).strftime("%Y-%m-%d %H:%M")
 
     print(f"\n=== US-Termine im Cockpit ({ws} bis {we}) gegen offizielle Kalender ===")
-    for e in [e for e in ev["events"] if e["kind"] == "data"]:
+    for e in [e for e in ev["events"] if e["kind"] == "data" and e["ccy"] == "USD"]:
         r = next(r for r in termine.US_RELEASES.values() if r["label"] == e["title"])
         got = f"{e['date']} {e['time']}"
         if e["src"] == "census.gov":
@@ -229,6 +229,18 @@ def main() -> bool:
         good = got in hits
         ok &= good
         print(f"{got}  {e['title'][:42]:42s} {'OK, steht so bei ' + e['src'] if good else 'ABWEICHUNG'}")
+
+    andere = [e for e in ev["events"] if e["kind"] == "data" and e["ccy"] != "USD"]
+    if andere:
+        welt = json.load(open(HERE / "output" / "termine_welt.json"))["events"]
+        wset = {(w["date"], w["time"], w["src"]) for w in welt}
+        print(f"\n=== Andere Länder ({len(andere)}): direkt aus den amtlichen Kalendern gelesen, "
+              "hier nur Abgleich mit termine_welt.json ===")
+        for e in andere:
+            good = (e["date"], e["time"], e["src"]) in wset
+            ok &= good
+            print(f"{e['date']} {e['time']}  {e['ccy']} {e['title'][:40]:40s} "
+                  f"{'OK (' + e['src'] + ')' if good else 'ABWEICHUNG'}")
 
     print("\n=== Fehlt im Cockpit etwas, das offiziell im Fenster steht? ===")
     have = {(e["date"], e["title"]) for e in ev["events"]}

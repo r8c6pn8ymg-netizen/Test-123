@@ -118,6 +118,24 @@ const ROOT = __dirname + path.sep;
       if (tab === 'makrodaten') {  // jede Grafik mit mindestens einer Linie
         const [n, all] = await p.evaluate(() => { const b = [...document.querySelectorAll('#mdCharts .chartbox[data-md]')]; return [b.filter(x => x.querySelector('svg path[d^="M"]')).length, b.length]; });
         if (all < 11 || n < all) errs.push(`Makrodaten: nur ${n} von ${all} Grafiken mit Linien`);
+        // Reihenfolge wie makro.json (Konjunktur-Grafiken vor dem Shiller-KGV), Termine je Land, China, Zweitauswahl
+        const MK = JSON.parse(fs.readFileSync(ROOT + 'output/makro.json', 'utf8')), exp = Object.keys(MK.charts);
+        const keys = await p.evaluate(() => [...document.querySelectorAll('#mdCharts section[data-key]')].map(x => x.dataset.key));
+        if (keys.join() !== exp.join()) errs.push(`Makrodaten: Grafiken ${keys.join()} statt ${exp.join()}`);
+        for (const k of ['retail', 'sent', 'ind', 'trade', 'credit', 'lend'])
+          if (!(exp.indexOf(k) >= 0 && exp.indexOf(k) < exp.indexOf('cape'))) errs.push(`Makrodaten: Grafik ${k} fehlt oder steht nicht vor dem Shiller-KGV`);
+        const nNext = await p.evaluate(() => document.querySelectorAll('#mdCharts .md-next > div').length);
+        const eNext = Object.values(MK.charts).reduce((a, c) => a + Object.keys(c.next || {}).length, 0);
+        if (nNext !== eNext || eNext < 10) errs.push(`Makrodaten: Termine für ${nNext} von ${eNext} Ländern angezeigt`);
+        for (const k of ['infl', 'rate', 'sent', 'trade'])
+          if (MK.charts[k].series[k === 'sent' ? 'CNY_cons' : k === 'trade' ? 'CNY_x' : 'CNY'] && !(await p.evaluate(k2 => !!document.querySelector(`#mdCharts section[data-key="${k2}"] .mdc[data-id="CNY"]`), k)))
+            errs.push(`Makrodaten: China fehlt in der Länderauswahl von ${k}`);
+        const nTr = () => p.evaluate(() => document.querySelectorAll('#md_trade svg path[d^="M"]').length);
+        const t0 = await nTr();
+        await p.click('#mdCharts section[data-key="trade"] .seg[data-ctl="ten"] button[data-v="m"]'); await p.waitForTimeout(250);
+        const t1 = await nTr();
+        await p.click('#mdCharts section[data-key="trade"] .seg[data-ctl="ten"] button[data-v="m"]'); await p.waitForTimeout(250);
+        if (!(t1 > 0 && t1 < t0) || (await nTr()) !== t0) errs.push(`Makrodaten: Auswahl Exporte/Importe wirkt nicht (${t0} → ${t1})`);
         if (fs.existsSync(ROOT + 'output/stimmung.json')) {  // Block "Marktstimmung USA": jede Grafik mit Linie und Einordnung
           const st = JSON.parse(fs.readFileSync(ROOT + 'output/stimmung.json', 'utf8'));
           const [sn, sall, snow, shid] = await p.evaluate(() => { const b = [...document.querySelectorAll('#stCharts .chartbox[data-md]')]; return [b.filter(x => x.querySelector('svg path[d^="M"]')).length, b.length, document.querySelectorAll('#stCharts .md-now > div').length, document.querySelector('#stBlock').hidden]; });
