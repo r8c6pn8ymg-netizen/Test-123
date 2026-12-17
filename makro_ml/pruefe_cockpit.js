@@ -124,6 +124,22 @@ const ROOT = __dirname + path.sep;
         if (keys.join() !== exp.join()) errs.push(`Makrodaten: Grafiken ${keys.join()} statt ${exp.join()}`);
         for (const k of ['retail', 'sent', 'ind', 'trade', 'credit', 'lend'])
           if (!(exp.indexOf(k) >= 0 && exp.indexOf(k) < exp.indexOf('cape'))) errs.push(`Makrodaten: Grafik ${k} fehlt oder steht nicht vor dem Shiller-KGV`);
+        // Buffett-Indikator direkt nach dem Shiller-KGV, mit Vergleichslinien
+        if (exp.indexOf('buffett') !== exp.indexOf('cape') + 1) errs.push('Makrodaten: Buffett-Indikator fehlt oder steht nicht nach dem Shiller-KGV');
+        else if ((await p.evaluate(() => document.querySelectorAll('#md_buffett svg line[stroke-dasharray]').length)) < (MK.charts.buffett.refs || []).length || !(MK.charts.buffett.refs || []).length)
+          errs.push('Makrodaten: Vergleichslinien des Buffett-Indikators fehlen');
+        // Länder ohne Daten: ausgegrauter Chip mit Grund, Antippen zeigt ihn, ändert aber keine Linie
+        if (!MK.charts.retail.series.CNY) {
+          const nd = '#mdCharts section[data-key="retail"] .mdc-nodata';
+          const nL = () => p.evaluate(() => document.querySelectorAll('#md_retail svg path[d^="M"]').length);
+          const l0 = await nL();
+          if (!(await p.$(nd))) errs.push('Makrodaten: Einzelhandel ohne Chip „CNY – keine Daten“');
+          else {
+            await p.click(nd); await p.waitForTimeout(200);
+            const hint = await p.evaluate(() => { const h = document.querySelector('#mdCharts section[data-key="retail"] .md-gaphint'); return h && !h.hidden ? h.textContent : ''; });
+            if (!hint.startsWith('China:') || (await nL()) !== l0) errs.push('Makrodaten: Chip ohne Daten zeigt keinen Grund oder ändert die Linien');
+          }
+        }
         const nNext = await p.evaluate(() => document.querySelectorAll('#mdCharts .md-next > div').length);
         const eNext = Object.values(MK.charts).reduce((a, c) => a + Object.keys(c.next || {}).length, 0);
         if (nNext !== eNext || eNext < 10) errs.push(`Makrodaten: Termine für ${nNext} von ${eNext} Ländern angezeigt`);

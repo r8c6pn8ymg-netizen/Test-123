@@ -215,6 +215,24 @@ CHARTS = {
                          "folgenden 10 Jahren – als Zeitpunkt für einen Absturz taugt das Maß aber nicht.",
                  source="Robert J. Shiller, Yale (shillerdata.com, Datei ie_data.xls), monatlich ab 1881; aktueller Monat mit "
                         "Kurs vom Stichtag der Datei"),
+    "buffett": dict(title="Buffett-Indikator (Börsenwert ÷ BIP)", unit="% des BIP",
+                    explain="Der Buffett-Indikator vergleicht den Wert aller US-Aktien mit der Wirtschaftsleistung. Warren "
+                            "Buffett nannte ihn 2001 „wahrscheinlich das beste Einzelmaß für die Bewertung“. Berechnung: "
+                            "Börsenwert der US-Unternehmen ÷ Bruttoinlandsprodukt (Jahresrate) × 100. Beispiel: 200 % heißt, "
+                            "die Aktien sind zusammen doppelt so viel wert, wie die USA in einem Jahr erwirtschaften. Die "
+                            "gestrichelten Linien zeigen für die USA den Durchschnitt seit 1947, das Hoch der Dotcom-Blase "
+                            "und den Rekord. Die anderen Länder gibt es nur als Jahreswert (Jahresende); zwischen Ländern "
+                            "ist der Vergleich nur grob, weil dort oft wenige große Konzerne mit viel Auslandsgeschäft "
+                            "(Schweiz) oder viele nicht börsennotierte Firmen (Deutschland) das Bild prägen. "
+                            "Anders als das Shiller-KGV hängt er nicht an den Gewinnen, sondern an der ganzen Wirtschaft; "
+                            "große Auslandsgewinne der US-Konzerne heben ihn heute strukturell an. Wie beim Shiller-KGV gilt: "
+                            "Hohe Werte gingen oft schwächeren Renditen der Folgejahre voraus, einen Zeitpunkt für einen "
+                            "Absturz nennt er nicht.",
+                    source="USA: Fed-Finanzierungsrechnung Z.1 über FRED, Marktwert der Aktien nichtfinanzieller "
+                           "US-Unternehmen (NCBEILQ027S, Quartalsende) ÷ BIP in jeweiligen Preisen, Jahresrate (BEA, GDP), "
+                           "vierteljährlich ab 1947 (Banken und Versicherungen nicht im Zähler); andere Länder: Weltbank, "
+                           "Börsenwert der inländischen börsennotierten Unternehmen in % des BIP (CM.MKT.LCAP.GD.ZS, Daten "
+                           "der World Federation of Exchanges), jährlich; fehlende Jahre bleiben leer"),
 }
 
 # Laender-Ratings (langfristige Fremdwaehrungs-Ratings). Keine freie Datenquelle -> recherchiert, NICHT automatisch
@@ -255,7 +273,7 @@ def load_ratings(path: Path = RATINGS_FILE) -> tuple[str, list[dict]]:
 
 # Reihenfolge der Grafiken im Cockpit
 ORDER = ["infl", "core", "rate", "real", "yld", "spread", "curve", "gdp", "unr", "ca", "debt", "cmd",
-         "retail", "sent", "ind", "trade", "credit", "lend", "cape"]
+         "retail", "sent", "ind", "trade", "credit", "lend", "cape", "buffett"]
 # Rohstoffe: id, Name, FRED-ID (IWF), wichtig fuer, Farbe, standardmaessig an
 COMMODITIES = [
     ("OIL_BRENT", "Öl Brent", "POILBREUSDM", "CAD", "#d95926", True),
@@ -459,6 +477,36 @@ def yoy(s: pd.Series) -> pd.Series:
     return (s / prev.reindex(s.index) - 1).mul(100).dropna()
 
 
+# Offensichtliche Fehlwerte der Quelle, die entfernt (nicht ersetzt) werden: (Grafik, Reihe) -> Liste der Zeitpunkte
+FIXES: dict = {}
+
+
+def drop_glitches(s: pd.Series | None, tag: tuple, jump: float = 1.4, back: float = 0.15) -> pd.Series | None:
+    """Entfernt Laeufe von 1–2 Werten, die gegenueber dem Wert davor UND danach um mehr als 40 % abweichen, wenn die
+    Werte davor und danach selbst nah beieinander liegen (unter 15 %). Das trifft nur Tippfehler der Quelle wie
+    Neuseeland 1995 (Index 100 statt rund 56), nie echte Einbrueche (die erholen sich nicht innerhalb von zwei
+    Werten auf den alten Stand). Entfernte Zeitpunkte werden in FIXES vermerkt und auf der Seite genannt."""
+    if s is None:
+        return None
+    s = s.dropna().sort_index()
+    v, drop = s.values, []
+    for i in range(1, len(v) - 1):
+        for n in (1, 2):
+            j = i + n
+            if j >= len(v) or any(i <= d < j for d in drop):
+                continue
+            a, b = v[i - 1], v[j]
+            seg = v[i:j]
+            if a > 0 and b > 0 and abs(b / a - 1) < back and all(x / a > jump or x / a < 1 / jump for x in seg) \
+                    and all(x / b > jump or x / b < 1 / jump for x in seg):
+                drop += list(range(i, j))
+                break
+    if drop:
+        FIXES[tag] = [s.index[k] for k in drop]
+        s = s.drop(s.index[drop])
+    return s
+
+
 # Laender ohne frei abrufbare Reihe: Grund wird auf der Seite genannt (keine Schaetzung, kein Ersatzwert)
 NBS = "nur beim chinesischen Statistikamt NBS (Datenbank data.stats.gov.cn, hier nicht abrufbar; die Termine stehen dabei)"
 GAPS = {
@@ -468,6 +516,7 @@ GAPS = {
     ("ind", "CNY_prod"): f"Industrieproduktion {NBS}",
     ("ind", "ord"): "Auftragseingänge gibt es frei abrufbar nur für die USA (FRED) und Deutschland (Bundesbank); für den "
                     "Euroraum gibt es seit 2012 keine amtliche Reihe mehr",
+    ("buffett", "EUR"): "Die Weltbank führt den Börsenwert des Euroraums nur bis 2018; Deutschland steht einzeln da",
     ("lend", "andere"): "Bankumfragen zur Kreditnachfrage frei abrufbar nur für USA (Fed) und Euroraum (EZB)",
 }
 
@@ -531,14 +580,16 @@ def load_konjunktur(put, missing: list, refresh: bool) -> None:
             if cid == "USD":
                 put("retail", cid, lambda: yoy(monthly_end(ds.fred("RRSFS", refresh))))
             else:
-                put("retail", cid, lambda: yoy(ea(ret, cid)) if ea(ret, cid) is not None else None)
+                put("retail", cid, lambda: yoy(drop_glitches(ea(ret, cid), ("retail", cid)))
+                    if ea(ret, cid) is not None else None)
         for m, o in (("CCICP", "cons"), ("BCICP", "bus")):
             put("sent", f"{cid}_{o}", lambda: ea(stim.get(m, {}), cid))
         if ("ind", f"{cid}_prod") not in GAPS:
             if cid == "USD":
                 put("ind", "USD_prod", lambda: yoy(monthly_end(ds.fred("INDPRO", refresh))))
             else:
-                put("ind", f"{cid}_prod", lambda: yoy(ea(prod, cid)) if ea(prod, cid) is not None else None)
+                put("ind", f"{cid}_prod", lambda: yoy(drop_glitches(ea(prod, cid), ("ind", f"{cid}_prod")))
+                    if ea(prod, cid) is not None else None)
         for f, o in (("X", "x"), ("M", "m")):
             put("trade", f"{cid}_{o}", lambda: yoy(trd[f][oe(cid)]) if oe(cid) in trd.get(f, {}) else None)
         for b, o in (("H", "hh"), ("N", "nfc")):
@@ -560,7 +611,9 @@ def load(refresh: bool) -> tuple[dict, list]:
         try:
             s = fn()
             if s is not None and len(s.dropna()) >= 12:
-                data[chart][cid] = s.dropna().sort_index()
+                # Jahreswerte mit fehlenden Jahren (Buffett, Weltbank): Lücke bleibt stehen, damit die Linie dort abbricht
+                data[chart][cid] = (s.loc[s.first_valid_index():s.last_valid_index()] if chart == "buffett"
+                                    else s.dropna()).sort_index()
                 return
             missing.append(f"{chart}:{cid}")
         except Exception as e:  # Quelle fehlt -> Reihe entfaellt
@@ -693,6 +746,14 @@ def load(refresh: bool) -> tuple[dict, list]:
             missing.append(f"cape:USD ({type(e).__name__})")
     if cape is not None:
         put("cape", "USD", lambda: cape)
+    put("buffett", "USD", lambda: buffett_us(refresh))
+    try:
+        wb = worldbank_mcap()
+    except Exception as e:
+        wb = {}
+        missing.append(f"buffett:Weltbank ({type(e).__name__})")
+    for cid, code in WB_CC.items():
+        put("buffett", cid, lambda: wb.get(code))
     return data, missing
 
 
@@ -746,9 +807,73 @@ def cape_refs(s: pd.Series) -> list[dict]:
     return out   # Reihen, die heute nicht neu geladen werden konnten (letzter Stand weiterverwendet)
 
 
+def buffett_us(refresh: bool) -> pd.Series:
+    """Buffett-Indikator: Marktwert der Aktien nichtfinanzieller US-Unternehmen (Z.1, Mio. $) ÷ nominales BIP
+    (Mrd. $, Jahresrate) × 100, je Quartal. Nur Quartale, für die beide Werte vorliegen."""
+    eq = ds.fred("NCBEILQ027S", refresh) / 1000
+    gdp = ds.fred("GDP", refresh)
+    return (eq / gdp * 100).dropna()
+
+
+WB_CC = {"DEU": "DE", "GBP": "GB", "JPY": "JP", "CHF": "CH", "CAD": "CA", "AUD": "AU", "NZD": "NZ", "CNY": "CN"}
+WB_URL = ("https://api.worldbank.org/v2/country/" + ";".join(WB_CC.values())
+          + "/indicator/CM.MKT.LCAP.GD.ZS?format=json&per_page=2000&date=1975:2100")
+
+
+def parse_worldbank(raw: bytes) -> dict[str, pd.Series]:
+    """Weltbank-JSON -> je Land (ISO2) Jahreswerte zum Jahresende; fehlende Jahre als Lücke (NaN), damit die Linie dort
+    unterbrochen ist und nichts verbunden wird."""
+    d = json.loads(raw)
+    if not isinstance(d, list) or len(d) < 2 or not d[1]:
+        raise ValueError("Weltbank: keine Daten")
+    out: dict[str, dict] = {}
+    for x in d[1]:
+        if x.get("value") is not None:
+            out.setdefault(x["country"]["id"], {})[int(x["date"])] = float(x["value"])
+    res = {}
+    for code, vals in out.items():
+        yrs = range(min(vals), max(vals) + 1)
+        res[code] = pd.Series([vals.get(y, float("nan")) for y in yrs], index=[pd.Timestamp(y, 12, 1) for y in yrs])
+    return res
+
+
+def worldbank_mcap(max_age_d: float = 7) -> dict[str, pd.Series]:
+    """Jahreswerte ändern sich selten und die Weltbank antwortet langsam (bis 3 Min.): Abruf höchstens wöchentlich,
+    bei Ausfall gilt der gespeicherte Stand (als Rückgriff vermerkt)."""
+    import time
+    import urllib.request
+    path = ds.CACHE / "worldbank_mcap_gdp.json"
+    if path.exists() and time.time() - path.stat().st_mtime < max_age_d * 86400:
+        return parse_worldbank(path.read_bytes())
+    try:
+        req = urllib.request.Request(WB_URL, headers={"User-Agent": "Mozilla/5.0 (compatible; makro-ml-cockpit)"})
+        raw = urllib.request.urlopen(req, timeout=300).read()
+        res = parse_worldbank(raw)
+        path.write_bytes(raw)
+        return res
+    except Exception as e:
+        if path.exists():
+            ds.note_fallback(path, e)
+            return parse_worldbank(path.read_bytes())
+        raise
+
+
+def buffett_refs(s: pd.Series) -> list[dict]:
+    """Vergleichslinien: Durchschnitt seit Beginn, Hoch der Dotcom-Blase (1999–2000), Rekord."""
+    dot = s[(s.index >= "1999-01-01") & (s.index <= "2000-12-31")]
+    top = s.idxmax()
+    q = lambda t: f"{(t.month - 1) // 3 + 1}. Q. {t.year}"   # noqa: E731
+    out = [{"v": round(float(s.mean()), 1), "lab": f"USA: Durchschnitt seit {s.index[0].year}: {s.mean():.0f} %"}]
+    if len(dot):
+        out.append({"v": round(float(dot.max()), 1), "lab": f"USA: Dotcom-Hoch {q(dot.idxmax())}: {dot.max():.0f} %"})
+    out.append({"v": round(float(s.max()), 1), "lab": f"USA: Rekord {q(top)}: {s.max():.0f} %"})
+    return out
+
+
 # Welche Termine zu welcher Grafik gehoeren (Schluessel aus termine_welt.LABEL)
 NEXT_KEYS = {"infl": ["cpi"], "core": ["cpi"], "gdp": ["gdp"], "unr": ["unr"], "retail": ["retail", "hsi", "nbs"],
-             "sent": ["cons", "pmi_f", "pmi_m", "pmi_s", "pmi_c"], "ind": ["prod", "ord", "nbs"], "trade": ["trade"]}
+             "sent": ["cons", "zew", "sentix", "pmi_f", "pmi_m", "pmi_s", "pmi_c"], "ind": ["prod", "ord", "nbs"], "trade": ["trade"],
+             "buffett": ["z1", "gdp"]}
 
 
 def next_dates(charts: dict, path: Path | None = None, today: str | None = None) -> dict:
@@ -765,6 +890,8 @@ def next_dates(charts: dict, path: Path | None = None, today: str | None = None)
         if k not in charts:
             continue
         for cid, *_ in COUNTRIES:
+            if k == "buffett" and cid != "USD":   # andere Länder: Jahreswerte der Weltbank, kein fester Termin
+                continue
             got = []
             for key in keys:
                 e = next((e for e in evs if e["cc"] == cid and e["key"] == key), None)
@@ -811,8 +938,15 @@ def main(refresh: bool = True) -> dict:
     for k, key in GAPS:   # Laender bzw. Reihen ohne freie Quelle: Grund nennen
         lab = dict((c, lab) for c, lab, *_ in COUNTRIES).get(key.split("_")[0])
         out["charts"][k].setdefault("gaps", []).append(f"{lab}: {GAPS[(k, key)]}" if lab else GAPS[(k, key)])
+    names = dict((c, lab) for c, lab, *_ in COUNTRIES)
+    for (k, sid), when in FIXES.items():   # entfernte Fehlwerte der Quelle offen nennen
+        out["charts"][k]["source"] = out["charts"][k]["source"].rstrip(". ") + (f". Entfernt als Fehlwert der Quelle: {names.get(sid.split('_')[0], sid)} "
+                                       + ", ".join(pd.Timestamp(t).strftime("%m/%Y") for t in when)
+                                       + " (Sprung über 40 % und sofort zurück; die Lücke bleibt leer).")
     if "USD" in data["cape"]:   # Vergleichslinien (Durchschnitt, Hoch 1929, Rekord)
         out["charts"]["cape"]["refs"] = cape_refs(data["cape"]["USD"])
+    if "USD" in data["buffett"]:
+        out["charts"]["buffett"]["refs"] = buffett_refs(data["buffett"]["USD"])
     OUT.mkdir(exist_ok=True)
     (OUT / "makro.json").write_text(ds.to_json(out), encoding="utf-8")
     for ch in out["charts"].values():

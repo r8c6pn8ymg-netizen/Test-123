@@ -55,10 +55,14 @@ Stimmung Verbraucher/Unternehmen (OECD CCI/BCI, 100 = Durchschnitt; PMI und Sent
 Industrie: Produktion/Auftragseingänge (OECD, USA FRED), Außenhandel Exporte/Importe (OECD), Kredite an Haushalte/Unternehmen
 (BIS) und Kreditnachfrage laut Bankumfrage (Fed SLOOS, EZB BLS). Unter jeder Grafik stehen die nächsten Termine je Land
 (Leitzins: Notenbank-Termine). Termine: `termine_welt.py` liest die offiziellen Kalender (Eurostat, ONS, Statistics Canada,
-ABS, Zoll Japan, NBS, S&P-Global-PMI, Volksbank-LPR nach Regel) und schreibt beim Lauf von `termine.py` zusätzlich
+ABS, Zoll Japan, NBS, S&P-Global-PMI, Stats NZ (iCal), Destatis-Wochenvorschau, ZEW-Terminliste (PDF, `pypdf`),
+sentix-Termine, BFS-Agenda Schweiz, Fed Z.1, Volksbank-LPR nach Regel) und schreibt beim Lauf von `termine.py` zusätzlich
 `output/termine_welt.json` (alle kommenden Termine, auch US aus `termine.py`); die Termine der nächsten zwei Wochen stehen
-auch im Reiter Termine. Destatis, BFS, Stats NZ, METI, OECD, BIS, ZEW, ifo und Sentix laden ihre Kalender nur per
-JavaScript oder sperren Abrufe und fehlen deshalb.
+auch im Reiter Termine. Destatis zeigt nur die laufende Woche (freitags die Folgewoche); gesehene Termine werden in
+`cache/termine_welt_destatis_gesehen.json` gemerkt; eine Woche ohne passende Termine ist keine Warnung. ifo
+(Browser-Prüfung), METI, OECD und BIS sperren automatische Abrufe; für SECO (BIP, Arbeitslosenquote), KOF und procure.ch
+wurde keine abrufbare Terminliste gefunden – diese Termine fehlen. Einzelne offensichtliche Fehlwerte der Quelle
+(Sprung über 40 % und sofort zurück, z. B. Einzelhandel Neuseeland 1995) entfernt `drop_glitches`; die Grafik nennt sie.
 Die Reiter „Makro ML · FRED/ALFRED“ heißen auf der Seite jetzt „Währungsdaten FRED/ALFRED“.
 
 Reiter **Rohstoffe** (Gold und Silber): `rohstoffe.py` (läuft in `pipeline.py` als weicher Teil mit, einzeln ca. 1 Min.)
@@ -227,6 +231,9 @@ Nur Einordnung, kein Signal: ob der Abstand künftige Renditen vorhersagt, ist n
 Bericht Finanzschulden (Regel gegen Bilanzzeilen), Kasse und Deckblatt-Aktienzahl.
 Makrodaten: Shiller-KGV des S&P 500 (Robert Shiller, shillerdata.com, `ie_data.xls`, ab 1881) mit Durchschnitt, Hoch 1929
 und Rekord 12/1999 als Vergleichslinien.
+Seit 17.12.2026 danach der Buffett-Indikator USA: Marktwert der Aktien nichtfinanzieller US-Unternehmen (Fed Z.1,
+FRED `NCBEILQ027S`) ÷ nominales BIP (FRED `GDP`) × 100, vierteljährlich ab 1947, mit Durchschnitt, Dotcom-Hoch und Rekord;
+nächster Termin aus der Z.1-Seite der Fed.
 **Ausfall einer Quelle (z. B. Yahoo):** Unternehmensbewertung, Kurscharts und Gold behalten den letzten Stand; `pipeline.py`
 schreibt `output/status.json` (Feld `stale`), die Seite zeigt „Alt vom …“. Alle anderen Teile werden normal aktualisiert.
 

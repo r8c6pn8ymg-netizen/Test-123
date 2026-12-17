@@ -11,19 +11,31 @@ Termine (Warnung), der letzte gespeicherte Stand der Seite gilt bis 40 Tage (ter
   China           NBS „Regular Press Release Calendar“ des Jahres (Wirtschaftsdaten des Monats, 10:00 Peking)
   alle            S&P-Global-PMI-Kalender (Einkaufsmanagerindizes; die Werte sind lizenziert, nur Termine)
   USA             termine.py (Census, BEA, Fed, FRED-Kalender, ISM-Regel)
+  Neuseeland      Stats NZ Kalenderdatei (iCal „release-calendar/calendar-export“)
+  Deutschland     Destatis „Wochenvorschau“ (feste Termine der laufenden Woche, freitags 10:00 für die Folgewoche;
+                  gesehene Termine werden gemerkt, damit sie bis zum Tag stehen bleiben), ZEW-Terminliste (PDF),
+                  sentix „Termine“ (die nächsten zwölf Veröffentlichungen, Konjunkturindex für den Euroraum)
+  Schweiz         Bundesamt für Statistik, Agenda (Konsumentenpreise, Detailhandel, Industrie und
+                  Beschäftigungsbarometer je Quartal)
+  USA Z.1         Fed-Finanzierungsrechnung (Börsenwert der Aktien, für den Buffett-Indikator), nächster Termin
   China Leitzins  Volksbank: Loan Prime Rate am 20. jedes Monats um 9:00 Peking, an Feiertagen am nächsten Arbeitstag
                   (Regel der Volksbank, berechnet: Wochenenden berücksichtigt, chinesische Feiertage nicht)
 
-Nicht automatisch lesbar (Seiten laden die Termine nur per JavaScript oder sperren Abrufe): Destatis, Stats NZ,
-Bundesamt für Statistik (Schweiz), METI (Japan, Einzelhandel/Produktion), OECD, BIS. Für Deutschland gelten die
-Eurostat-Termine des Euroraums nicht – die Felder nennen das.
+Nicht automatisch lesbar (Seiten sperren automatische Abrufe mit einer Browser-Prüfung oder sind im Netz dieser
+Umgebung nicht freigegeben): ifo (Browser-Prüfung), SECO (Schweiz: BIP, Arbeitslosenquote), KOF, procure.ch-PMI, METI (Japan,
+Einzelhandel/Produktion), OECD, BIS. Für Deutschland gelten die Eurostat-Termine des Euroraums nicht – die Felder
+nennen das.
 """
 from __future__ import annotations
 
 import html
+import io
+import json
 import re
+import urllib.request
 from datetime import date, datetime, time, timedelta, timezone
 
+from data_sources import CACHE, note_fallback
 from termine import MONTHS, _fetch, _text, _to_berlin
 
 # Schluessel -> deutsche Bezeichnung
@@ -34,10 +46,12 @@ LABEL = {
     "pmi_s": "Einkaufsmanagerindex Dienstleistung (PMI)", "pmi_c": "Einkaufsmanagerindex gesamt (PMI)",
     "pmi_f": "Einkaufsmanagerindizes vorab (Flash-PMI)", "nbs": "Wirtschaftsdaten des Monats (Einzelhandel, Produktion u. a.)",
     "hsi": "Haushaltsausgaben (Nachfolger der Einzelhandelsstatistik)", "lpr": "Leitzins (Loan Prime Rate)",
+    "zew": "ZEW-Konjunkturerwartungen", "sentix": "sentix-Konjunkturindex (Anlegerstimmung)",
+    "z1": "Fed-Finanzierungsrechnung Z.1 (Börsenwert der Aktien)",
 }
 # Wichtigkeit im Reiter Termine (1–3)
 IMP = {"cpi": 3, "gdp": 3, "unr": 2, "retail": 2, "hsi": 2, "prod": 2, "ord": 1, "trade": 2, "cons": 1, "pmi_m": 2,
-       "pmi_s": 2, "pmi_c": 1, "pmi_f": 2, "nbs": 2, "lpr": 3}
+       "pmi_s": 2, "pmi_c": 1, "pmi_f": 2, "nbs": 2, "lpr": 3, "zew": 2, "sentix": 1, "z1": 1}
 MON = {m[:3]: i + 1 for i, m in enumerate(MONTHS.split("|"))}
 
 
@@ -221,6 +235,177 @@ def nbs(today: date) -> list[dict]:
     return out
 
 
+# ---------------------------------------------------------------- Neuseeland: Stats NZ (iCal)
+STATSNZ = [("cpi", r"^Consumers price index:"), ("unr", r"^Labour market statistics:"), ("gdp", r"^Gross domestic product:"),
+           ("retail", r"^Retail trade survey:"), ("trade", r"^Overseas merchandise trade:")]
+
+
+def parse_statsnz(ics: str) -> list[dict]:
+    out = []
+    for block in ics.replace("\r\n ", "").replace("\r\n", "\n").split("BEGIN:VEVENT")[1:]:
+        f = dict(re.findall(r"^([A-Z\-]+)(?:;[^:\n]*)?:(.*)$", block, re.M))
+        title, dt = f.get("SUMMARY", "").replace("\\,", ","), f.get("DTSTART", "")
+        m = re.fullmatch(r"(\d{8})T(\d\d)(\d\d)\d\d", dt.strip())
+        if not m:
+            continue
+        for key, pat in STATSNZ:
+            if re.search(pat, title):
+                d = datetime.strptime(m.group(1), "%Y%m%d").replace(tzinfo=timezone.utc).date()
+                out.append(ev("NZD", key, d, time(int(m.group(2)), int(m.group(3))), "Pacific/Auckland", "stats.govt.nz"))
+                break
+    return out
+
+
+def statsnz() -> list[dict]:
+    return parse_statsnz(_fetch("welt_statsnz", "https://www.stats.govt.nz/release-calendar/calendar-export/", "BEGIN:VCALENDAR"))
+
+
+# ---------------------------------------------------------------- Deutschland: Destatis Wochenvorschau
+DESTATIS = [("cpi", r"^(Verbraucherpreis|Inflationsrate)"), ("prod", r"^Produktion im (Produzierenden|Verarbeitenden) Gewerbe"),
+            ("ord", r"^Auftragseingang"), ("retail", r"^(Umsatz im )?Einzelhandel"), ("trade", r"^Außenhandel(?! \(Detail)"),
+            ("gdp", r"^Bruttoinlandsprodukt"), ("unr", r"^Erwerbstätig|^Erwerbslos")]
+DE_MON = {m: i + 1 for i, m in enumerate("Januar Februar März April Mai Juni Juli August September Oktober November "
+                                         "Dezember".split())}
+
+
+def parse_destatis(page: str) -> list[dict]:
+    """Tabelle „l-press-weekly-preview“: je Zeile Nummer, EVAS, Titel (ggf. mit „HH:MM Uhr“), Zeitraum, Datum.
+    Ohne Uhrzeit gilt laut Seite 8:00 Uhr."""
+    t = page.split("l-press-weekly-preview", 1)[-1].split("</table>", 1)[0]
+    out = []
+    for r in re.findall(r"<tr[^>]*>(.*?)</tr>", t, flags=re.S | re.I):
+        cells = [re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", c))).strip()
+                 for c in re.findall(r"<t[dh][^>]*>(.*?)</t[dh]>", r, flags=re.S | re.I)]
+        if len(cells) < 4:
+            continue
+        m = re.fullmatch(r"(\d{1,2})\. (\w+) (\d{4})", cells[-1])
+        if not m or m.group(2) not in DE_MON:
+            continue
+        title = cells[-3]
+        tm = re.search(r"(\d{1,2}):(\d\d) Uhr", title)
+        title = re.sub(r"\s*\d{1,2}:\d\d Uhr", "", title).strip()
+        for key, pat in DESTATIS:
+            if re.search(pat, title):
+                d = date(int(m.group(3)), DE_MON[m.group(2)], int(m.group(1)))
+                t0 = time(int(tm.group(1)), int(tm.group(2))) if tm else time(8, 0)
+                out.append(ev("DEU", key, d, t0, "Europe/Berlin", "destatis.de"))
+                break
+    return out
+
+
+def destatis(today: date) -> list[dict]:
+    """Die Seite zeigt nur eine Woche; gesehene Termine werden gemerkt (bis zum Tag), damit nichts verschwindet."""
+    got = parse_destatis(_fetch("welt_destatis", "https://www.destatis.de/DE/Presse/Wochenvorschau/_inhalt.html",
+                                "l-press-weekly-preview"))
+    path = CACHE / "termine_welt_destatis_gesehen.json"
+    try:
+        old = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        old = []
+    keep = {(e["key"], e["date"]): e for e in old if e["date"] >= today.isoformat()}
+    for e in got:
+        for k in [k for k in keep if k[0] == e["key"] and abs((date.fromisoformat(k[1]) - date.fromisoformat(e["date"])).days) < 20]:
+            del keep[k]                                   # gleiche Veröffentlichung verschoben: neuer Stand gilt
+        keep[(e["key"], e["date"])] = e
+    out = sorted(keep.values(), key=lambda e: e["date"])
+    path.write_text(json.dumps(out, ensure_ascii=False), encoding="utf-8")
+    return out
+
+
+# ---------------------------------------------------------------- Deutschland: ZEW (PDF-Terminliste)
+def _fetch_bytes(name: str, url: str, magic: bytes) -> bytes:
+    path = CACHE / f"termine_{name}.bin"
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (compatible; makro-ml-cockpit)"})
+        raw = urllib.request.urlopen(req, timeout=60).read()
+        if not raw.startswith(magic):
+            raise ValueError(f"{name}: unerwartete Datei")
+        path.write_bytes(raw)
+        return raw
+    except Exception as e:
+        if path.exists() and (datetime.now(timezone.utc).timestamp() - path.stat().st_mtime) < 40 * 86400:
+            note_fallback(path, e)
+            return path.read_bytes()
+        raise
+
+
+def parse_zew(text: str) -> list[dict]:
+    """„… Released on the Following Dates (HH:MM a.m. Frankfurt Time)“ und darunter „TT Monat JJJJ“."""
+    m = re.search(r"\((\d{1,2}):(\d\d) ?([ap])\.?m\.? Frankfurt", text)
+    if not m:
+        return []
+    t0 = time(int(m.group(1)) % 12 + (12 if m.group(3) == "p" else 0), int(m.group(2)))
+    return [ev("DEU", "zew", datetime.strptime(f"{d} {mo} {y}", "%d %B %Y").replace(tzinfo=timezone.utc).date(), t0,
+               "Europe/Berlin", "zew.de")
+            for d, mo, y in re.findall(rf"\b(\d{{1,2}}) ({MONTHS}) (\d{{4}})\b", text[m.end():])]
+
+
+def zew() -> list[dict]:
+    from pypdf import PdfReader
+    page = _fetch("welt_zew", "https://www.zew.de/en/publications/zew-expertises-research-reports/research-reports/"
+                  "business-cycle/zew-financial-market-survey", "Financial Market Survey")
+    links = re.findall(r'href="(https://www\.zew\.de/fileadmin/[^"]*Termine[^"]*EN\.pdf)"', page)
+    if not links:
+        raise ValueError("ZEW: Link zur Terminliste nicht gefunden")
+    pdf = _fetch_bytes("welt_zew_pdf", links[0], b"%PDF")
+    return parse_zew("\n".join(p.extract_text() or "" for p in PdfReader(io.BytesIO(pdf)).pages))
+
+
+# ---------------------------------------------------------------- Euroraum: sentix-Konjunkturindex
+def parse_sentix(page: str) -> list[dict]:
+    x = _text(page)
+    return [ev("EUR", "sentix", date(int(y), DE_MON[mo], int(d)), time(int(h), int(mi)), "Europe/Berlin", "sentix.de")
+            for d, mo, y, h, mi in re.findall(r"\w+, (\d{1,2})\. (\w+) (\d{4}) sentix Konjunkturindex um (\d{1,2}):(\d\d) Uhr", x)
+            if mo in DE_MON]
+
+
+def sentix() -> list[dict]:
+    return parse_sentix(_fetch("welt_sentix", "https://www.sentix.de/termine", "sentix Konjunkturindex"))
+
+
+# ---------------------------------------------------------------- Schweiz: BFS-Agenda
+BFS = [("cpi", r"^Landesindex der Konsumentenpreise", None),
+       ("retail", r"^Detailhandelsumsätze", None),
+       ("prod", r"^Produktions-, Auftrags- und Umsatzstatistik des sekundären Sektors",
+        "Produktion und Aufträge der Industrie (Quartal)"),
+       ("unr", r"^Beschäftigungsbarometer", "Beschäftigungsbarometer (Arbeitsmarkt, Quartal)")]
+
+
+def parse_bfs(page: str) -> list[dict]:
+    """Agenda des Bundesamts für Statistik: je Eintrag <time datetime="…Z"> und der Titel."""
+    out = []
+    for dt, title in re.findall(r'datetime="(\d{4}-\d\d-\d\dT\d\d:\d\d):\d\dZ"[^>]*>[^<]*</time>\s*'
+                                r'<span[^>]*bfs-dam-feed-packages__title[^>]*>([^<]*)</span>', page):
+        title = html.unescape(title).strip()
+        for key, pat, lab in BFS:
+            if re.search(pat, title):
+                x = datetime.strptime(dt, "%Y-%m-%dT%H:%M").replace(tzinfo=timezone.utc)
+                out.append(ev("CHF", key, x.date(), x.time(), "UTC", "statistik.admin.ch (BFS)", lab))
+                break
+    return out
+
+
+def bfs() -> list[dict]:
+    # page=8 liefert die nächsten rund 96 Einträge (etwa ein halbes Jahr)
+    return parse_bfs(_fetch("welt_bfs", "https://statistik.admin.ch/de/aktuell/agenda?page=8", "bfs-dam-feed-packages"))
+
+
+# ---------------------------------------------------------------- USA: Fed-Finanzierungsrechnung Z.1
+def parse_z1(page: str) -> list[dict]:
+    """„The next Z.1 release will be March 11, 2027 at 12:00 noon.“ (Uhrzeit Washington)"""
+    m = re.search(rf"next Z\.1 release will be ({MONTHS}) (\d{{1,2}}), (\d{{4}}) at (\d{{1,2}}):(\d\d)\s*(noon|a\.m\.|p\.m\.)?",
+                  _text(page))
+    if not m:
+        return []
+    h = int(m.group(4)) % 12 + (12 if m.group(6) in ("noon", "p.m.") else 0)
+    d = datetime.strptime(f"{m.group(1)} {m.group(2)} {m.group(3)}", "%B %d %Y").replace(tzinfo=timezone.utc).date()
+    return [ev("USD", "z1", d, time(h, int(m.group(5))), "America/New_York", "federalreserve.gov")]
+
+
+def z1() -> list[dict]:
+    return parse_z1(_fetch("welt_z1", "https://www.federalreserve.gov/releases/z1/", "Financial Accounts"))
+
+
 # ---------------------------------------------------------------- Alle: S&P Global PMI
 PMI_CC = [("Eurozone", "EUR"), ("Germany", "DEU"), ("UK", "GBP"), ("Japan", "JPY"), ("Australia", "AUD"),
           ("Canada", "CAD"), ("China", "CNY"), ("US", "USD")]
@@ -272,10 +457,11 @@ def collect(today: date, us: list[dict] | None = None) -> tuple[list[dict], list
     events, warnings = list(us or []), []
     for name, fn in (("Eurostat", eurostat), ("ONS", ons), ("Statistics Canada", lambda: statcan(today)),
                      ("ABS", lambda: abs_au(today)), ("Zoll Japan", jp_customs), ("NBS China", lambda: nbs(today)),
-                     ("S&P Global PMI", pmi)):
+                     ("S&P Global PMI", pmi), ("Stats NZ", statsnz), ("Destatis", lambda: destatis(today)),
+                     ("ZEW", zew), ("sentix", sentix), ("BFS Schweiz", bfs), ("Fed Z.1", z1)):
         try:
             got = fn()
-            if not got:
+            if not got and name != "Destatis":   # Destatis: Woche ohne passende Termine ist normal (Tabelle geprüft)
                 raise ValueError("keine Termine erkannt (Seitenaufbau geändert?)")
             events += got
         except Exception as e:

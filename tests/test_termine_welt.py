@@ -135,3 +135,107 @@ def test_naechste_termine_je_grafik(tmp_path):
     assert n["retail"]["EUR"] == [dict(d="2027-01-08", t="11:00", lab="Einzelhandelsumsätze", src="Eurostat")]
     assert n["sent"]["JPY"][0]["d"] == "2027-01-04" and n["rate"]["EUR"][0]["lab"] == "EZB: Zinsentscheid"
     assert md.next_dates({"retail": {}}, path=tmp_path / "fehlt.json") == {}
+
+
+def test_statsnz_ical_zeit_neuseeland():
+    ics = ("BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nDTSTART;TZID=Pacific/Auckland:20270122T104500\r\n"
+           "SUMMARY:Consumers price index: December 2026 quarter\r\nEND:VEVENT\r\nBEGIN:VEVENT\r\n"
+           "DTSTART;TZID=Pacific/Auckland:20270123T104500\r\nSUMMARY:Building consents issued: December 2026\r\n"
+           "END:VEVENT\r\nEND:VCALENDAR\r\n")
+    e = w.parse_statsnz(ics)
+    # 22.01. 10:45 Auckland (Sommerzeit, UTC+13) = 21.01. 22:45 Berlin
+    assert [(x["cc"], x["key"], x["date"], x["time"]) for x in e] == [("NZD", "cpi", "2027-01-21", "22:45")]
+
+
+def test_destatis_wochenvorschau_zeit_und_anker():
+    row = '<tr><td>1</td><td>{evas}</td><td>{t}</td><td>Nov 2026</td><td>{d}</td></tr>'
+    page = ('<table class="l-press-weekly-preview">'
+            + row.format(evas="61111", t="Verbraucherpreisindex, Dezember 2026", d="6. Januar 2027")
+            + row.format(evas="42153", t="Auftragseingang im Verarbeitenden Gewerbe 10:00 Uhr", d="7. Januar 2027")
+            + row.format(evas="", t="25 Jahre Euro-Bargeld: Verbraucherpreise", d="7. Januar 2027")
+            + "</table>")
+    e = w.parse_destatis(page)
+    assert [(x["cc"], x["key"], x["date"], x["time"]) for x in e] == [("DEU", "cpi", "2027-01-06", "08:00"),
+                                                                     ("DEU", "ord", "2027-01-07", "10:00")]
+
+
+def test_zew_und_sentix_termine():
+    z = w.parse_zew("Released on the Following Dates (11:00 a.m. Frankfurt Time)\n19 January 2027\n16 February 2027")
+    assert [(x["key"], x["date"], x["time"]) for x in z] == [("zew", "2027-01-19", "11:00"), ("zew", "2027-02-16", "11:00")]
+    s = w.parse_sentix("<p>Montag, 11. Januar 2027 sentix Konjunkturindex um 10:30 Uhr</p>")
+    assert [(x["cc"], x["key"], x["date"], x["time"]) for x in s] == [("EUR", "sentix", "2027-01-11", "10:30")]
+
+
+def test_bfs_agenda_utc_und_titel():
+    item = ('<li><a href="#"><time class="bfs-dam-feed-packages__date" datetime="{dt}">x</time>\n'
+            '<span id="t" class="bfs-dam-feed-packages__title block">{t}</span></a></li>')
+    page = "".join(item.format(dt=dt, t=t) for dt, t in [
+        ("2027-01-05T07:30:00Z", "Landesindex der Konsumentenpreise im Dezember 2026"),
+        ("2027-04-01T06:30:00Z", "Detailhandelsums&auml;tze im Februar 2027"),
+        ("2027-02-18T07:30:00Z", "Produktions-, Auftrags- und Umsatzstatistik des sekundären Sektors im 4. Quartal 2026"),
+        ("2027-02-25T07:30:00Z", "Beschäftigungsbarometer im 4. Quartal 2026"),
+        ("2027-03-09T07:30:00Z", "Konjunkturentwicklung im 4. Quartal 2026")])
+    e = w.parse_bfs(page)
+    # Winter UTC+1, Sommer UTC+2: beide 08:30 deutscher Zeit; „Konjunkturentwicklung“ ist kein BIP und fehlt
+    assert [(x["cc"], x["key"], x["date"], x["time"]) for x in e] == [
+        ("CHF", "cpi", "2027-01-05", "08:30"), ("CHF", "retail", "2027-04-01", "08:30"),
+        ("CHF", "prod", "2027-02-18", "08:30"), ("CHF", "unr", "2027-02-25", "08:30")]
+    assert e[3]["label"].startswith("Beschäftigungsbarometer")
+
+
+def test_z1_naechster_termin_mittag_washington():
+    e = w.parse_z1("<p>The next Z.1 release will be March 11, 2027 at 12:00 noon.</p>")
+    assert [(x["cc"], x["key"], x["date"], x["time"]) for x in e] == [("USD", "z1", "2027-03-11", "18:00")]
+    assert w.parse_z1("<p>nichts</p>") == []
+
+
+def test_destatis_leere_woche_ohne_warnung(monkeypatch):
+    for name in ("eurostat", "ons", "jp_customs", "pmi", "statsnz", "zew", "sentix", "bfs", "z1"):
+        monkeypatch.setattr(w, name, lambda: [w.ev("EUR", "cpi", date(2099, 1, 1), None, "UTC", "x")])
+    for name in ("statcan", "abs_au", "nbs", "destatis"):
+        monkeypatch.setattr(w, name, lambda today: [])
+    _, warn = w.collect(date(2026, 12, 17))
+    assert not any(x.startswith("Destatis") for x in warn)
+    assert any(x.startswith("ABS") for x in warn)
+
+
+def test_fehlwerte_der_quelle_entfernt_echter_einbruch_bleibt():
+    md.FIXES.clear()
+    idx = pd.date_range("1994-01-01", periods=12, freq="QS")
+    v = [55, 55.5, 56, 56.2, 100.9, 99.7, 56.5, 57, 57.2, 57.5, 58, 58.3]
+    out = md.drop_glitches(pd.Series(v, index=idx, dtype=float), ("retail", "NZD"))
+    assert len(out) == 10 and idx[4] not in out.index and idx[5] not in out.index
+    assert list(md.FIXES) == [("retail", "NZD")]
+    md.FIXES.clear()
+    crash = pd.Series([100, 101, 102, 60, 70, 85, 95, 100], index=pd.date_range("2020-01-01", periods=8, freq="MS"), dtype=float)
+    assert md.drop_glitches(crash, ("retail", "GBP")).equals(crash) and not md.FIXES
+
+
+def test_buffett_vergleichslinien():
+    idx = pd.date_range("1947-10-01", periods=320, freq="QS")
+    s = pd.Series(80.0, index=idx)
+    s[pd.Timestamp("2000-01-01")] = 162.6
+    s[pd.Timestamp("2026-04-01")] = 258.9
+    refs = md.buffett_refs(s)
+    assert [r["lab"] for r in refs][1:] == ["USA: Dotcom-Hoch 1. Q. 2000: 163 %", "USA: Rekord 2. Q. 2026: 259 %"]
+    assert refs[0]["lab"].startswith("USA: Durchschnitt seit 1947")
+
+
+def test_weltbank_jahreswerte_mit_luecke():
+    raw = json.dumps([{"page": 1}, [
+        {"country": {"id": "GB"}, "date": "2022", "value": 97.0}, {"country": {"id": "GB"}, "date": "2019", "value": None},
+        {"country": {"id": "GB"}, "date": "2014", "value": 116.0}, {"country": {"id": "CH"}, "date": "2025", "value": 241.0}]]).encode()
+    r = md.parse_worldbank(raw)
+    gb = r["GB"]
+    assert gb.index[0] == pd.Timestamp(2014, 12, 1) and gb.index[-1] == pd.Timestamp(2022, 12, 1) and len(gb) == 9
+    assert gb.isna().sum() == 7 and gb.iloc[-1] == 97.0     # 2015–2021 leer: die Linie bricht ab, nichts geschätzt
+    assert r["CH"].tolist() == [241.0]
+
+
+def test_buffett_termine_nur_usa(tmp_path):
+    p = tmp_path / "w.json"
+    p.write_text(json.dumps({"events": [
+        dict(cc="USD", key="z1", date="2027-03-11", time="17:00", label="Z.1", src="fed"),
+        dict(cc="CHF", key="gdp", date="2027-03-01", time="08:30", label="BIP", src="seco")]}), encoding="utf-8")
+    out = md.next_dates({"buffett": {}, "gdp": {}}, p, today="2026-12-17")
+    assert list(out["buffett"]) == ["USD"] and list(out["gdp"]) == ["CHF"]

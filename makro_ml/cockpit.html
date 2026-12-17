@@ -134,6 +134,9 @@ label.chk.off { opacity: .45; }
 .mdc i { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
 .mdc[aria-pressed="false"] { color: var(--muted); opacity: .55; }
 .mdc[aria-pressed="false"] i { background: transparent !important; box-shadow: inset 0 0 0 1.5px var(--muted); }
+.mdc-nodata { color: var(--muted); border-style: dashed; opacity: .7; }
+.mdc-nodata i { background: transparent; box-shadow: inset 0 0 0 1.5px var(--muted); }
+.md-gaphint { font-size: 12px; margin-top: 6px; line-height: 1.4; }
 .tip { position: absolute; pointer-events: none; background: #1a1f26; border: 1px solid var(--line-2); border-radius: 8px; padding: 8px 10px;
   font-size: 12px; color: var(--fg); min-width: 170px; box-shadow: 0 6px 20px rgba(0,0,0,.4); z-index: 5; }
 .tip .t { font-weight: 600; margin-bottom: 3px; display: flex; gap: 6px; align-items: center; }
@@ -929,7 +932,7 @@ window.renderTermine = async function () {
     <div><b>Einkaufsmanagerindizes (PMI):</b> Die ISM-Termine sind nach der festen ISM-Regel berechnet: Industrie am 1., Dienstleistung am 3. US-Geschäftstag des Monats um 10:00 Uhr New Yorker Zeit (meist 16:00 Uhr deutscher Zeit). Die ISM-Seite selbst ist nicht abrufbar. Die Werte sind lizenziert und nicht frei verfügbar, genau wie die S&amp;P-Global-PMIs. Deren Termine (Euroraum, Deutschland, Großbritannien, Japan, Australien, Kanada, China, Flash-PMIs) stehen hier, direkt aus dem offiziellen PMI-Kalender von S&amp;P Global – ohne Werte.</div>
     <div><b>Werte:</b> <b>Aktuell</b> ist die zuletzt veröffentlichte Zahl, <b>Davor</b> die Zahl der Veröffentlichung davor, jeweils mit dem Monat (bzw. Quartal oder der Woche), für den sie gilt. Das grüne <b>neu</b> heißt: Diese Zahl kam an genau diesem Termin heraus. Bei Terminen, die noch kommen, steht darunter, welcher Monat neu erscheint. „Zum Vormonat“ bzw. „zum Vorjahr“ ist die prozentuale Veränderung. Alle Zahlen kommen aus FRED, Veränderungen sind aus den Indexständen berechnet und können um 0,1 Prozentpunkte von der Pressemeldung abweichen. <b>Prognosen</b> (Schätzungen vorab) gibt es nicht kostenlos, die stehen weiter in TradingView.</div>
     <div><b>Zinsentscheide:</b> bei sieben Notenbanken von deren offiziellen Seiten übernommen (Stand ${T.list_as_of.split('-').reverse().join('.')}). Die Seite der RBNZ sperrt automatische Abrufe, ihre Termine stammen aus deren veröffentlichter Terminliste (über eine Websuche). Die Bank of Japan nennt keine feste Uhrzeit.</div>
-    <div><b>Andere Länder (nur Termine, ohne Werte):</b> direkt aus den offiziellen Veröffentlichungskalendern – Euroraum: Eurostat (Inflation, Arbeitsmarkt, Einzelhandel, Industrieproduktion, Außenhandel, BIP); Großbritannien: ONS; Kanada: Statistics Canada (nur die nächsten zwei Wochen); Australien: ABS; Japan: Zoll (Außenhandel); China: Statistikamt NBS (Wirtschaftsdaten des Monats, Kalender des laufenden Jahres). Die Volksbank China legt ihren Leitzins (Loan Prime Rate) am 20. jedes Monats fest; das Datum ist nach dieser Regel berechnet, chinesische Feiertage sind nicht berücksichtigt. <b>Nicht enthalten</b>, weil die Seiten ihre Termine nur per JavaScript laden oder Abrufe sperren: Deutschland (Destatis), Schweiz (BFS), Neuseeland (Stats NZ), Japans Einzelhandel/Produktion (METI) sowie ZEW, ifo und Sentix. Die Werte dieser Länder stehen im Reiter Makrodaten.</div>`;
+    <div><b>Andere Länder (nur Termine, ohne Werte):</b> direkt aus den offiziellen Veröffentlichungskalendern – Euroraum: Eurostat (Inflation, Arbeitsmarkt, Einzelhandel, Industrieproduktion, Außenhandel, BIP); Großbritannien: ONS; Kanada: Statistics Canada (nur die nächsten zwei Wochen); Australien: ABS; Japan: Zoll (Außenhandel); China: Statistikamt NBS (Wirtschaftsdaten des Monats, Kalender des laufenden Jahres); Neuseeland: Stats NZ (Kalenderdatei); Deutschland: Destatis-Wochenvorschau (feste Termine der laufenden Woche, freitags für die Folgewoche), ZEW-Konjunkturerwartungen (Terminliste des ZEW) und für den Euroraum der sentix-Konjunkturindex (Terminseite von sentix). Schweiz: Bundesamt für Statistik (Agenda: Konsumentenpreise, Detailhandel, Industrie und Beschäftigungsbarometer je Quartal). USA zusätzlich: Fed-Finanzierungsrechnung Z.1 (Börsenwert der Aktien, für den Buffett-Indikator). Die Volksbank China legt ihren Leitzins (Loan Prime Rate) am 20. jedes Monats fest; das Datum ist nach dieser Regel berechnet, chinesische Feiertage sind nicht berücksichtigt. <b>Nicht enthalten</b>, weil die Seiten automatische Abrufe sperren oder hier nicht erreichbar sind: ifo-Geschäftsklima, Schweiz: BIP und Arbeitslosenquote (SECO), KOF-Konjunkturbarometer und procure.ch-PMI (keine abrufbare Terminliste gefunden), Japans Einzelhandel/Produktion (METI). Die Werte dieser Länder stehen im Reiter Makrodaten.</div>`;
 };
 
 // Aktualitaets-Anzeige: taegliche Aktualisierung laeuft Mo–Fr um 07:47 Uhr (deutsche Zeit)
@@ -2434,7 +2437,7 @@ window.renderFirmen = async function () {
 // Reiter "Makrodaten": nur Anzeige der Reihen aus makro_daten.py (makro.json), keine Berechnung ausser Darstellung.
 // Jede Grafik hat ihre eigene Bedienung (Länder, Laufzeit bei Renditen, Zeitraum, Skala).
 window.renderMakrodaten = async () => {
-  const V = await window.mdChartsView({ file: 'makro.json', view: '#mdView', box: '#mdCharts', prefix: 'md', store: 'mlc_md4_' });
+  const V = await window.mdChartsView({ file: 'makro.json', view: '#mdView', box: '#mdCharts', prefix: 'md', store: 'mlc_md5_' });
   // Block "Marktstimmung USA" (stimmung.json); fehlt die Datei, bleibt er ausgeblendet und die Makrodaten laufen weiter
   try {
     const S = await window.mdChartsView({ file: 'stimmung.json', view: '#stBlock', box: '#stCharts', prefix: 'mst', store: 'mlc_mst1_', pers: ['max', '20', '10', '5', '2', '1'] });
@@ -2485,7 +2488,7 @@ window.mdChartsView = async function (cfg) {
     : cid === 'EUR' ? (t === '10' ? '10 J (Ø Euroraum)' : `${t} J (AAA)`) + (k === 'spread' ? ' vs. USA' : '')
     : (cid === 'CAD' && t === '30' ? '30 J (langfristig)' : `${t} J`) + (k === 'spread' ? ' vs. USA' : '');
   const SER = {};
-  for (const [k, ch] of Object.entries(M.charts)) { SER[k] = {}; for (const [id, s] of Object.entries(ch.series)) SER[k][id] = { t: s.d.map(toT), v: s.v, d: s.d }; }
+  for (const [k, ch] of Object.entries(M.charts)) { SER[k] = {}; for (const [id, s] of Object.entries(ch.series)) { const t = s.d.map(toT); SER[k][id] = { t, v: s.v, d: s.d, gap: t.length > 1 && t[1] - t[0] > 200 * 864e5 ? 370 * 864e5 : 100 * 864e5 }; } }
   $('#stamp').innerHTML = window.freshPill ? window.freshPill(M.generated) : '';
   const ALLC = M.countries.map(c => c.id);
   const ST = {};
@@ -2507,11 +2510,14 @@ window.mdChartsView = async function (cfg) {
       : k === 'cape' ? (cids.length ? `S&P 500 ${lastD('USD').split('-').reverse().join('/')}${(M.stale || []).includes('CAPE') ? ' (alt – Quelle heute nicht erreichbar)' : ''}` : '')
       : cids.map(c => `${short(c)} ${lastD(c).split('-').reverse().join('/')}`).join(' · ');
     const chips = isC ? CMD.filter(c => cids.includes(c.id)).map(c => `<button type="button" class="mdc" data-id="${c.id}" title="wichtig für ${esc(c.rel)}" aria-pressed="${st.on.includes(c.id)}"><i style="background:${c.color}"></i>${esc(c.label)}</button>`).join('')
-      : M.countries.filter(c => cids.includes(c.id)).map(c => `<button type="button" class="mdc" data-id="${c.id}" title="${esc(c.label)}" aria-pressed="${st.on.includes(c.id)}"><i style="background:${COLOR[c.id]}"></i>${short(c.id)}</button>`).join('');
+      : M.countries.filter(c => cids.includes(c.id)).map(c => `<button type="button" class="mdc" data-id="${c.id}" title="${esc(c.label)}" aria-pressed="${st.on.includes(c.id)}"><i style="background:${COLOR[c.id]}"></i>${short(c.id)}</button>`).join('')
+        // Laender ohne frei abrufbare Reihe: ausgegraut mit Grund (Antippen zeigt ihn), damit sie nicht einfach fehlen
+        + M.countries.filter(c => !cids.includes(c.id)).map(c => [c, (ch.gaps || []).find(g => g.startsWith(c.label + ':'))]).filter(([, g]) => g)
+          .map(([c, g]) => `<button type="button" class="mdc mdc-nodata" data-gap="${esc(g)}" title="${esc(g)}" aria-label="${esc(short(c.id))}: keine Daten – Grund anzeigen"><i></i>${short(c.id)} – keine Daten</button>`).join('');
     const tens = mu ? `<div class="fld"><label>${mu.name}</label><div class="seg" data-ctl="ten">${mu.opts.map(t => `<button type="button" data-v="${t}" aria-pressed="${st.ten.includes(t)}"><svg width="22" height="8" aria-hidden="true" style="margin-right:5px;vertical-align:middle"><line x1="0" x2="22" y1="4" y2="4" stroke="currentColor" stroke-width="1.8" ${dashOf(k, t) ? `stroke-dasharray="${dashOf(k, t)}"` : ''}/></svg>${mu.lab(t)}</button>`).join('')}</div></div>` : '';
     return `<section class="panel" data-key="${k}"><div class="ph"><span>${esc(ch.title)}</span><span class="eyebrow">${esc(ch.unit)}</span></div>
       <div class="pb">
-        ${k === 'cape' || (ITEMS && cids.length < 2) ? '' : `<div class="filters"><div class="fld"><label>${isC ? 'Rohstoffe' : ITEMS ? 'Reihen' : 'Länder'}</label><div class="seg" data-ctl="on">${chips}</div></div>${tens}</div>`}
+        ${k === 'cape' || (ITEMS && cids.length < 2) ? '' : `<div class="filters"><div class="fld"><label>${isC ? 'Rohstoffe' : ITEMS ? 'Reihen' : 'Länder'}</label><div class="seg" data-ctl="on">${chips}</div><div class="md-gaphint dim" hidden></div></div>${tens}</div>`}
         ${isC ? `<div class="filters"><div class="fld"><label>Darstellung</label><div class="seg" data-ctl="mode">${segBtns(['yoy', 'idx'], st.mode, v => v === 'yoy' ? 'Veränderung ggü. Vorjahr' : 'Index (Beginn Zeitraum = 100)')}</div></div></div>` : ''}
         ${ch.idx ? `<div class="filters"><div class="fld"><label>Darstellung</label><div class="seg" data-ctl="mode">${segBtns(['lvl', 'idx'], st.mode, v => v === 'lvl' ? 'Wert' : 'Index (Beginn Zeitraum = 100)')}</div></div></div>` : ''}
         <div class="filters">
@@ -2528,12 +2534,15 @@ window.mdChartsView = async function (cfg) {
   // Bedienung je Grafik
   document.querySelectorAll(`${cfg.box} section[data-key]`).forEach(sec => {
     const k = sec.dataset.key, st = ST[k];
-    sec.querySelectorAll('.seg[data-ctl] button').forEach(b => b.addEventListener('click', () => {
+    sec.querySelectorAll('.mdc-nodata').forEach(b => b.addEventListener('click', () => {
+      const h = sec.querySelector('.md-gaphint'); h.textContent = b.dataset.gap; h.hidden = false;
+    }));
+    sec.querySelectorAll('.seg[data-ctl] button:not(.mdc-nodata)').forEach(b => b.addEventListener('click', () => {
       const ctl = b.parentElement.dataset.ctl;
       if (ctl === 'on') { const id = b.dataset.id; st.on = st.on.includes(id) ? st.on.filter(x => x !== id) : [...st.on, id]; }
       else if (ctl === 'ten') { const t = b.dataset.v; st.ten = st.ten.includes(t) ? st.ten.filter(x => x !== t) : [...st.ten, t]; }
       else st[ctl] = b.dataset.v;
-      sec.querySelectorAll('.seg[data-ctl] button').forEach(x => {
+      sec.querySelectorAll('.seg[data-ctl] button:not(.mdc-nodata)').forEach(x => {
         const c2 = x.parentElement.dataset.ctl;
         x.setAttribute('aria-pressed', String(c2 === 'on' ? st.on.includes(x.dataset.id) : c2 === 'ten' ? st.ten.includes(x.dataset.v) : st[c2] === x.dataset.v));
       });
@@ -2641,7 +2650,7 @@ window.mdChartsView = async function (cfg) {
     let rows = '', dots = '';
     for (const l of c.ln) {
       const s = c.ser[l.id], i = near(s.t, tm), vv = l.vv || s.v;
-      const ok = i >= 0 && tm - s.t[i] < 100 * 864e5 && s.v[i] != null;   // hoechstens ein Quartal alt
+      const ok = i >= 0 && tm - s.t[i] < s.gap && s.v[i] != null;   // hoechstens ein Quartal alt (Jahreswerte: ein Jahr)
       const nm = l.lab ? esc(l.lab) : esc(label(l.cid)) + (l.t ? ' ' + esc(tenLab(c.key, l.cid, l.t)) : '');
       const col = l.col || COLOR[l.cid];
       // Rohstoffe: zusaetzlich der tatsaechliche Preis (Monatsdurchschnitt) mit Einheit
