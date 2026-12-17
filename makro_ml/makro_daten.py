@@ -53,7 +53,9 @@ CHARTS = {
                          "Inflation vielleicht von 2 % auf 4 %, die Kerninflation bleibt aber bei 2,5 %. Notenbanken achten "
                          "besonders auf sie, weil sie zeigt, ob sich der Preisanstieg festsetzt.",
                  source="USA FRED (CPILFESL), Euroraum EZB (HICP ohne Energie, Lebensmittel, Alkohol, Tabak), übrige OECD. "
-                        "Japan bei der OECD nur bis 2021, Kanada bis 04/2025, Schweiz bis 12/2025"),
+                        "Japan bei der OECD nur bis 2021, Kanada bis 04/2025, Schweiz bis 12/2025. China: Statistikamt NBS "
+                        "(monatliche Pressemitteilung, ab 04/2022; Monate, für die das NBS nur einen Mehrmonatsdurchschnitt "
+                        "nennt – meist März, Juni, September, Dezember sowie Januar/Februar –, bleiben leer)"),
     "rate": dict(title="Leitzins", unit="%",
                  explain="Der Leitzins ist der Zins, zu dem sich Banken bei der Notenbank Geld leihen oder dort anlegen. Er "
                          "bestimmt das allgemeine Zinsniveau für Kredite und Sparzinsen. Beispiel: Hebt die Fed von 2 % auf "
@@ -101,7 +103,10 @@ CHARTS = {
                 explain="Die Arbeitslosenquote ist der Anteil der Erwerbspersonen, die Arbeit suchen, aber keine haben. "
                         "Beispiel: 4 % heißt, 4 von 100 sind arbeitslos. Steigt sie schnell, ist das ein Warnzeichen für eine "
                         "Abschwächung; Notenbanken senken dann eher die Zinsen, was die Währung tendenziell schwächt.",
-                source="FRED (USA UNRATE, sonst OECD), Euroraum EZB ab 2000; Schweiz und Neuseeland quartalsweise"),
+                source="FRED (USA UNRATE, sonst OECD), Euroraum EZB ab 2000; Schweiz und Neuseeland quartalsweise. "
+                       "China: städtische Arbeitslosenquote (Umfrage) aus den monatlichen Pressemitteilungen des "
+                       "Statistikamts NBS, ab 12/2021; der Januar fehlt (das NBS berichtet Januar und Februar gemeinsam und nennt "
+                       "dabei nur den Februar)"),
     "ca": dict(title="Leistungsbilanz", unit="% des BIP",
                explain="Die Leistungsbilanz zeigt, ob ein Land mit dem Ausland mehr einnimmt (Exporte, Zinsen und Gewinne aus "
                        "dem Ausland) als es ausgibt. Beispiel: Schweiz rund +9 % – das Ausland muss für Schweizer Waren und "
@@ -165,7 +170,9 @@ CHARTS = {
                         "dürfte nachgeben. Wichtig vor allem für Industrieländer wie Deutschland, Japan und China.",
                 source="Produktion: OECD (Industrie ohne Bau, saisonbereinigt), USA FRED (INDPRO); Australien und "
                        "Neuseeland quartalsweise. Auftragseingänge: USA FRED (AMTMNO, alle Industriezweige, nominal), "
-                       "Deutschland Bundesbank/Destatis (Industrie, preisbereinigt, kalender- und saisonbereinigt)",
+                       "Deutschland Bundesbank/Destatis (Industrie, preisbereinigt, kalender- und saisonbereinigt). "
+                       "China: Wertschöpfung der Industrie ab Umsatzgrenze, real, aus den monatlichen Pressemitteilungen des "
+                       "Statistikamts NBS ab 12/2021; Januar und Februar meldet das NBS zusammen, der Wert steht beim Februar",
                 suffix=" %",
                 multi=dict(name="Reihe", opts=["prod", "ord"], def_=["prod", "ord"],
                            labels={"prod": "Produktion", "ord": "Auftragseingänge"}, dash={"prod": "", "ord": "7 3"})),
@@ -508,17 +515,26 @@ def drop_glitches(s: pd.Series | None, tag: tuple, jump: float = 1.4, back: floa
 
 
 # Laender ohne frei abrufbare Reihe: Grund wird auf der Seite genannt (keine Schaetzung, kein Ersatzwert)
-NBS = "nur beim chinesischen Statistikamt NBS (Datenbank data.stats.gov.cn, hier nicht abrufbar; die Termine stehen dabei)"
 GAPS = {
-    ("core", "CNY"): f"Kerninflation {NBS}",
-    ("unr", "CNY"): f"Arbeitslosenquote (städtisch, Umfrage) {NBS}",
-    ("retail", "CNY"): f"Einzelhandelsumsätze {NBS}",
-    ("ind", "CNY_prod"): f"Industrieproduktion {NBS}",
+    ("retail", "CNY"): "Das chinesische Statistikamt (NBS) meldet die Einzelhandelsumsätze nur nominal, also nicht "
+                       "preisbereinigt. Diese Grafik zeigt preisbereinigte Werte, deshalb ist China hier nicht "
+                       "eingetragen (nicht vergleichbar); die Termine stehen dabei",
     ("ind", "ord"): "Auftragseingänge gibt es frei abrufbar nur für die USA (FRED) und Deutschland (Bundesbank); für den "
                     "Euroraum gibt es seit 2012 keine amtliche Reihe mehr",
     ("buffett", "EUR"): "Die Weltbank führt den Börsenwert des Euroraums nur bis 2018; Deutschland steht einzeln da",
     ("lend", "andere"): "Bankumfragen zur Kreditnachfrage frei abrufbar nur für USA (Fed) und Euroraum (EZB)",
 }
+
+
+_NBS: dict = {}
+
+
+def nbs_cn(refresh: bool) -> dict:
+    """China-Monatswerte aus den NBS-Pressemitteilungen (nbs_monat.py), einmal je Lauf geladen."""
+    if "s" not in _NBS:
+        import nbs_monat
+        _NBS["s"] = nbs_monat.series(nbs_monat.update() if refresh else nbs_monat.load())
+    return _NBS["s"]
 
 
 def bbk(flow: str, key: str, refresh: bool) -> pd.Series:
@@ -585,7 +601,9 @@ def load_konjunktur(put, missing: list, refresh: bool) -> None:
         for m, o in (("CCICP", "cons"), ("BCICP", "bus")):
             put("sent", f"{cid}_{o}", lambda: ea(stim.get(m, {}), cid))
         if ("ind", f"{cid}_prod") not in GAPS:
-            if cid == "USD":
+            if cid == "CNY":   # NBS: Wertschöpfung der Industrie ab Umsatzgrenze, real, % ggü. Vorjahr
+                put("ind", "CNY_prod", lambda: nbs_cn(refresh)["prod"])
+            elif cid == "USD":
                 put("ind", "USD_prod", lambda: yoy(monthly_end(ds.fred("INDPRO", refresh))))
             else:
                 put("ind", f"{cid}_prod", lambda: yoy(drop_glitches(ea(prod, cid), ("ind", f"{cid}_prod")))
@@ -611,9 +629,10 @@ def load(refresh: bool) -> tuple[dict, list]:
         try:
             s = fn()
             if s is not None and len(s.dropna()) >= 12:
-                # Jahreswerte mit fehlenden Jahren (Buffett, Weltbank): Lücke bleibt stehen, damit die Linie dort abbricht
-                data[chart][cid] = (s.loc[s.first_valid_index():s.last_valid_index()] if chart == "buffett"
-                                    else s.dropna()).sort_index()
+                # Reihen mit bekannten Lücken (Buffett/Weltbank-Jahreswerte, China-Monatsberichte des NBS): Lücke bleibt
+                # stehen, damit die Linie dort abbricht statt fehlende Werte zu überbrücken
+                keep = chart == "buffett" or s.attrs.get("luecken")
+                data[chart][cid] = (s.loc[s.first_valid_index():s.last_valid_index()] if keep else s.dropna()).sort_index()
                 return
             missing.append(f"{chart}:{cid}")
         except Exception as e:  # Quelle fehlt -> Reihe entfaellt
@@ -624,12 +643,12 @@ def load(refresh: bool) -> tuple[dict, list]:
         put("rate", cid, lambda: monthly_end(ds.bis("WS_CBPOL", f"M.{bis_cc}", refresh)))
         if cid == "EUR":  # EZB-Reihe ist aktuell (OECD-Euroraum endet 01/2026); Euroraum gibt es erst ab 1990/99
             put("yld", f"{cid}_10", lambda: monthly_end(ds.ecb("IRS", "M.U2.L.L40.CI.0000.EUR.N.Z", refresh)))
-        elif cid == "CNY":  # China: alle Laufzeiten unten aus ChinaBond; Arbeitslosenquote nur beim NBS (siehe GAPS)
+        elif cid == "CNY":  # China: alle Laufzeiten unten aus ChinaBond
             pass
         else:
             put("yld", f"{cid}_10", lambda: monthly_end(ds.fred("GS10" if cid == "USD" else f"IRLTLT01{oe}M156N", refresh)))
-        if cid == "CNY":
-            pass
+        if cid == "CNY":  # städtische Arbeitslosenquote (Umfrage) aus den NBS-Monatsberichten
+            put("unr", cid, lambda: nbs_cn(refresh)["unr"])
         elif cid == "USD":
             put("unr", cid, lambda: monthly_end(ds.fred("UNRATE", refresh)))
         elif cid == "EUR":
@@ -693,6 +712,7 @@ def load(refresh: bool) -> tuple[dict, list]:
         missing.append(f"core:OECD ({type(e).__name__})")
     for cid in ("JPY", "GBP", "CHF", "CAD", "AUD", "NZD", "DEU"):
         put("core", cid, lambda: core.get(OECD_CC[cid]))
+    put("core", "CNY", lambda: nbs_cn(refresh)["core"])
     # Wachstum, Leistungsbilanz (OECD), Staatsverschuldung (BIS)
     allc = "+".join(dict.fromkeys(OECD_CC.values())) + "+EA20"
     try:
@@ -871,8 +891,8 @@ def buffett_refs(s: pd.Series) -> list[dict]:
 
 
 # Welche Termine zu welcher Grafik gehoeren (Schluessel aus termine_welt.LABEL)
-NEXT_KEYS = {"infl": ["cpi"], "core": ["cpi"], "gdp": ["gdp"], "unr": ["unr"], "retail": ["retail", "hsi", "nbs"],
-             "sent": ["cons", "zew", "sentix", "pmi_f", "pmi_m", "pmi_s", "pmi_c"], "ind": ["prod", "ord", "nbs"], "trade": ["trade"],
+NEXT_KEYS = {"infl": ["cpi"], "core": ["cpi"], "gdp": ["gdp"], "unr": ["unr", "nbs"], "retail": ["retail", "hsi", "nbs"],
+             "sent": ["cons", "ifo", "kof", "zew", "sentix", "pmi_f", "pmi_m", "pmi_s", "pmi_c"], "ind": ["prod", "ord", "nbs"], "trade": ["trade"],
              "buffett": ["z1", "gdp"]}
 
 

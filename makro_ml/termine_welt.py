@@ -15,16 +15,20 @@ Termine (Warnung), der letzte gespeicherte Stand der Seite gilt bis 40 Tage (ter
   Deutschland     Destatis „Wochenvorschau“ (feste Termine der laufenden Woche, freitags 10:00 für die Folgewoche;
                   gesehene Termine werden gemerkt, damit sie bis zum Tag stehen bleiben), ZEW-Terminliste (PDF),
                   sentix „Termine“ (die nächsten zwölf Veröffentlichungen, Konjunkturindex für den Euroraum)
+                  ifo-Geschäftsklima (englische ifo-Seite, „Upcoming Release Dates“ des Jahres, 10:30)
   Schweiz         Bundesamt für Statistik, Agenda (Konsumentenpreise, Detailhandel, Industrie und
-                  Beschäftigungsbarometer je Quartal)
+                  Beschäftigungsbarometer je Quartal); SECO-Publikationskalender (BIP, Konsumentenstimmung,
+                  Arbeitslosenquote – letztere ohne Uhrzeit)
+  Japan METI      Industrieproduktion (Terminplan-PDF, vorläufige Werte 8:50 Tokio) und Handelsstatistik
+                  (nächster vorläufiger Bericht laut Seite)
   USA Z.1         Fed-Finanzierungsrechnung (Börsenwert der Aktien, für den Buffett-Indikator), nächster Termin
   China Leitzins  Volksbank: Loan Prime Rate am 20. jedes Monats um 9:00 Peking, an Feiertagen am nächsten Arbeitstag
                   (Regel der Volksbank, berechnet: Wochenenden berücksichtigt, chinesische Feiertage nicht)
 
-Nicht automatisch lesbar (Seiten sperren automatische Abrufe mit einer Browser-Prüfung oder sind im Netz dieser
-Umgebung nicht freigegeben): ifo (Browser-Prüfung), SECO (Schweiz: BIP, Arbeitslosenquote), KOF, procure.ch-PMI, METI (Japan,
-Einzelhandel/Produktion), OECD, BIS. Für Deutschland gelten die Eurostat-Termine des Euroraums nicht – die Felder
-nennen das.
+  Schweiz KOF     KOF-Konjunkturbarometer aus der KOF-Medienagenda (JSON, communications.kof.ethz.ch)
+
+Nicht enthalten: procure.ch-PMI (die Seiten nennen keinen nächsten Termin, nur Dritt-Kalender),
+OECD, BIS. Für Deutschland gelten die Eurostat-Termine des Euroraums nicht – die Felder nennen das.
 """
 from __future__ import annotations
 
@@ -47,11 +51,12 @@ LABEL = {
     "pmi_f": "Einkaufsmanagerindizes vorab (Flash-PMI)", "nbs": "Wirtschaftsdaten des Monats (Einzelhandel, Produktion u. a.)",
     "hsi": "Haushaltsausgaben (Nachfolger der Einzelhandelsstatistik)", "lpr": "Leitzins (Loan Prime Rate)",
     "zew": "ZEW-Konjunkturerwartungen", "sentix": "sentix-Konjunkturindex (Anlegerstimmung)",
-    "z1": "Fed-Finanzierungsrechnung Z.1 (Börsenwert der Aktien)",
+    "z1": "Fed-Finanzierungsrechnung Z.1 (Börsenwert der Aktien)", "ifo": "ifo-Geschäftsklima",
+    "kof": "KOF-Konjunkturbarometer",
 }
 # Wichtigkeit im Reiter Termine (1–3)
 IMP = {"cpi": 3, "gdp": 3, "unr": 2, "retail": 2, "hsi": 2, "prod": 2, "ord": 1, "trade": 2, "cons": 1, "pmi_m": 2,
-       "pmi_s": 2, "pmi_c": 1, "pmi_f": 2, "nbs": 2, "lpr": 3, "zew": 2, "sentix": 1, "z1": 1}
+       "pmi_s": 2, "pmi_c": 1, "pmi_f": 2, "nbs": 2, "lpr": 3, "zew": 2, "sentix": 1, "z1": 1, "ifo": 2, "kof": 2}
 MON = {m[:3]: i + 1 for i, m in enumerate(MONTHS.split("|"))}
 
 
@@ -406,6 +411,98 @@ def z1() -> list[dict]:
     return parse_z1(_fetch("welt_z1", "https://www.federalreserve.gov/releases/z1/", "Financial Accounts"))
 
 
+# ---------------------------------------------------------------- Deutschland: ifo-Geschäftsklima
+def parse_ifo(page: str) -> list[dict]:
+    """Englische ifo-Seite, Abschnitt „Upcoming Release Dates“: „25 January 2027 10:30 CET/CEST“."""
+    x = _text(page)
+    x = x[x.find("Upcoming Release Dates"):] if "Upcoming Release Dates" in x else ""
+    return [ev("DEU", "ifo", date(int(y), MON[mo[:3]], int(d)), time(int(h), int(mi)), "Europe/Berlin", "ifo.de")
+            for d, mo, y, h, mi in re.findall(rf"\b(\d{{1,2}}) ({MONTHS}) (\d{{4}}) (\d{{1,2}}):(\d\d) CET", x[:3000])]
+
+
+def ifo() -> list[dict]:
+    return parse_ifo(_fetch("welt_ifo", "https://www.ifo.de/en/survey/ifo-business-climate-index-germany",
+                            "Upcoming Release Dates"))
+
+
+# ---------------------------------------------------------------- Schweiz: SECO (BIP, Konsumentenstimmung, Arbeitsmarkt)
+def parse_seco_kalender(page: str, key: str) -> list[dict]:
+    """Abschnitt „Publikationskalender“: „Montag, 1. März 2027, 9:00 Uhr“ (provisorische Termine)."""
+    x = _text(page)
+    i = x.find("Publikationskalender Provisorische Termine")
+    if i < 0:
+        return []
+    x = x[i:i + 2000].split("Vorabzugänge", 1)[0]
+    return [ev("CHF", key, date(int(y), DE_MON[mo], int(d)), time(int(h), int(mi)), "Europe/Zurich", "seco.admin.ch")
+            for d, mo, y, h, mi in re.findall(r"\w+, (\d{1,2})\. (\w+) (\d{4}), (\d{1,2}):(\d\d) Uhr", x) if mo in DE_MON]
+
+
+def parse_seco_arbeitsmarkt(page: str) -> list[dict]:
+    """„Provisorischer Kalender JJJJ“ mit Datumsliste (ohne Uhrzeit) der Arbeitsmarktstatistik."""
+    out = []
+    for m in re.finditer(r"Provisorischer Kalender \d{4}</strong>", page):
+        seg = page[m.end():m.end() + 4000].split("</ul>", 1)[0]
+        out += [ev("CHF", "unr", date(int(y), int(mo), int(d)), None, "Europe/Zurich", "seco.admin.ch",
+                   "Arbeitslosenquote (SECO)")
+                for d, mo, y in re.findall(r"<span>(\d\d)\.(\d\d)\.(\d{4})</span>", seg)]
+    return out
+
+
+def seco() -> list[dict]:
+    base = "https://www.seco.admin.ch/de/"
+    return (parse_seco_kalender(_fetch("welt_seco_bip", base + "bruttoinlandprodukt", "Publikationskalender"), "gdp")
+            + parse_seco_kalender(_fetch("welt_seco_ks", base + "konsumentenstimmung", "Publikationskalender"), "cons")
+            + parse_seco_arbeitsmarkt(_fetch("welt_seco_alq", base + "arbeitsmarktstatistik-berichte-rechtsgrundlagen",
+                                             "Provisorischer Kalender")))
+
+
+# ---------------------------------------------------------------- Schweiz: KOF-Medienagenda
+def parse_kof(raw: str) -> list[dict]:
+    """JSON der KOF-Medienagenda (dieselbe Quelle, die kof.ethz.ch/…/medienagenda.html anzeigt), Zeit in UTC."""
+    out = []
+    for e in json.loads(raw):
+        if (e.get("topic") or {}).get("expressiveID") != "kofbaro":
+            continue
+        x = datetime.fromisoformat(e["dateTime"]).astimezone(timezone.utc)
+        out.append(ev("CHF", "kof", x.date(), x.time().replace(second=0, microsecond=0), "UTC", "kof.ethz.ch (Medienagenda)"))
+    return out
+
+
+def kof() -> list[dict]:
+    return parse_kof(_fetch("welt_kof", "https://communications.kof.ethz.ch/api/rest/media-agenda-date?scope=website",
+                            "kofbaro"))
+
+
+# ---------------------------------------------------------------- Japan: METI (Industrieproduktion, Handel)
+def parse_meti_iip(text: str) -> list[dict]:
+    """Terminplan-PDF: „November Preliminary Report Date of release： 8: 50 December 28, 2026“ (vorläufige Werte)."""
+    x = re.sub(r"\s+", " ", text)
+    return [ev("JPY", "prod", datetime.strptime(f"{mo} {d} {y}", "%B %d %Y").replace(tzinfo=timezone.utc).date(),
+               time(int(h), int(mi)), "Asia/Tokyo", "meti.go.jp", "Industrieproduktion (vorläufig)")
+            for h, mi, mo, d, y in re.findall(rf"Preliminary Report Date of release\s*[：:]\s*(\d{{1,2}}): ?(\d\d)\s+({MONTHS}) "
+                                               rf"(\d{{1,2}}), (\d{{4}})", x)]
+
+
+def parse_meti_handel(page: str) -> list[dict]:
+    """„The Preliminary Report for November will be published on December 28, 2026 at 8:50 a.m.“"""
+    m = re.search(rf"Preliminary Report for \w+ will be published on ({MONTHS}) (\d{{1,2}}), (\d{{4}}) at (\d{{1,2}}):(\d\d) "
+                  r"?([ap])\.m\.", _text(page))
+    if not m:
+        return []
+    d = datetime.strptime(f"{m.group(1)} {m.group(2)} {m.group(3)}", "%B %d %Y").replace(tzinfo=timezone.utc).date()
+    t0 = time(int(m.group(4)) % 12 + (12 if m.group(6) == "p" else 0), int(m.group(5)))
+    return [ev("JPY", "retail", d, t0, "Asia/Tokyo", "meti.go.jp", "Einzelhandelsumsätze (Handelsstatistik, vorläufig)")]
+
+
+def meti() -> list[dict]:
+    from pypdf import PdfReader
+    pdf = _fetch_bytes("welt_meti_iip", "https://www.meti.go.jp/english/statistics/tyo/iip/yotei/xml/e-statE_iip_e.pdf",
+                       b"%PDF")
+    return (parse_meti_iip("\n".join(p.extract_text() or "" for p in PdfReader(io.BytesIO(pdf)).pages))
+            + parse_meti_handel(_fetch("welt_meti_handel", "https://www.meti.go.jp/english/statistics/tyo/syoudou/index.html",
+                                       "Preliminary Report")))
+
+
 # ---------------------------------------------------------------- Alle: S&P Global PMI
 PMI_CC = [("Eurozone", "EUR"), ("Germany", "DEU"), ("UK", "GBP"), ("Japan", "JPY"), ("Australia", "AUD"),
           ("Canada", "CAD"), ("China", "CNY"), ("US", "USD")]
@@ -458,7 +555,8 @@ def collect(today: date, us: list[dict] | None = None) -> tuple[list[dict], list
     for name, fn in (("Eurostat", eurostat), ("ONS", ons), ("Statistics Canada", lambda: statcan(today)),
                      ("ABS", lambda: abs_au(today)), ("Zoll Japan", jp_customs), ("NBS China", lambda: nbs(today)),
                      ("S&P Global PMI", pmi), ("Stats NZ", statsnz), ("Destatis", lambda: destatis(today)),
-                     ("ZEW", zew), ("sentix", sentix), ("BFS Schweiz", bfs), ("Fed Z.1", z1)):
+                     ("ZEW", zew), ("sentix", sentix), ("BFS Schweiz", bfs), ("Fed Z.1", z1),
+                     ("ifo", ifo), ("SECO Schweiz", seco), ("KOF", kof), ("METI Japan", meti)):
         try:
             got = fn()
             if not got and name != "Destatis":   # Destatis: Woche ohne passende Termine ist normal (Tabelle geprüft)

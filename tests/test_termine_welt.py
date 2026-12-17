@@ -239,3 +239,50 @@ def test_buffett_termine_nur_usa(tmp_path):
         dict(cc="CHF", key="gdp", date="2027-03-01", time="08:30", label="BIP", src="seco")]}), encoding="utf-8")
     out = md.next_dates({"buffett": {}, "gdp": {}}, p, today="2026-12-17")
     assert list(out["buffett"]) == ["USD"] and list(out["gdp"]) == ["CHF"]
+
+
+def test_ifo_termine_englische_seite():
+    page = ("<h2>Upcoming Release Dates</h2><ul><li>25 January 2027 10:30 CET/CEST</li>"
+            "<li>26 July 2027 10:30 CET/CEST</li></ul><p>Information on the ifo Business Climate Index</p>")
+    e = w.parse_ifo(page)
+    assert [(x["cc"], x["key"], x["date"], x["time"]) for x in e] == [
+        ("DEU", "ifo", "2027-01-25", "10:30"), ("DEU", "ifo", "2027-07-26", "10:30")]
+    assert e[0]["title"] == "Deutschland: ifo-Geschäftsklima"
+    assert w.parse_ifo("<p>25 January 2027 10:30 CET/CEST</p>") == []      # ohne Abschnitt nichts raten
+
+
+def test_seco_kalender_und_arbeitsmarkt():
+    page = ("<h2>Publikationskalender</h2><p>Provisorische Termine</p><p>4. Quartal 2026</p>"
+            "<p>Montag, 1. März 2027, 9:00 Uhr</p><p>2. Quartal 2027</p><p>Donnerstag, 2. September 2027, 9:00 Uhr</p>"
+            "<p>Vorabzugänge … Freitag, 3. Dezember 2027, 9:00 Uhr</p>")
+    e = w.parse_seco_kalender(page, "gdp")
+    assert [(x["cc"], x["key"], x["date"], x["time"]) for x in e] == [
+        ("CHF", "gdp", "2027-03-01", "09:00"), ("CHF", "gdp", "2027-09-02", "09:00")]
+    alq = ('<p><strong>Provisorischer Kalender 2026</strong></p><ul class="list"><li><span>08.01.2027</span></li>'
+           '<li><span>05.02.2027</span></li></ul><ul><li><span>01.01.2020</span></li></ul>')
+    e = w.parse_seco_arbeitsmarkt(alq)
+    assert [(x["key"], x["date"], x["time"]) for x in e] == [("unr", "2027-01-08", None), ("unr", "2027-02-05", None)]
+
+
+def test_meti_produktion_und_handel_zeit_tokio():
+    pdf = ("November Preliminary Report Date of release\uff1a   8: 50  December 28, 2026\n"
+           "Revised Report Date of release\uff1a  13: 30  January 18, 2027\n"
+           "2027 January Preliminary Report Date of release\uff1a  8: 50  February 26, 2027")
+    e = w.parse_meti_iip(pdf)
+    # 8:50 Tokio = 0:50 deutscher Zeit (Winter); revidierte Werte sind nicht dabei
+    assert [(x["cc"], x["key"], x["date"], x["time"]) for x in e] == [
+        ("JPY", "prod", "2026-12-28", "00:50"), ("JPY", "prod", "2027-02-26", "00:50")]
+    e = w.parse_meti_handel("<p>The Preliminary Report for November will be published on December 28, 2026 at 8:50 a.m.</p>")
+    assert [(x["key"], x["date"], x["time"]) for x in e] == [("retail", "2026-12-28", "00:50")]
+    assert w.parse_meti_handel("<p>nichts</p>") == []
+
+
+def test_kof_medienagenda_nur_barometer_utc():
+    raw = json.dumps([
+        {"topic": {"expressiveID": "kofbaro"}, "dateTime": "2026-12-30T08:00:00+00:00"},
+        {"topic": {"expressiveID": "kofbaro"}, "dateTime": "2027-03-30T07:00:00+00:00"},
+        {"topic": {"expressiveID": "mpc"}, "dateTime": "2026-12-17T16:30:00+00:00"}])
+    e = w.parse_kof(raw)
+    # Winter 08:00 UTC und Sommer 07:00 UTC sind beide 09:00 deutscher Zeit; andere Themen fehlen
+    assert [(x["cc"], x["key"], x["date"], x["time"]) for x in e] == [
+        ("CHF", "kof", "2026-12-30", "09:00"), ("CHF", "kof", "2027-03-30", "09:00")]

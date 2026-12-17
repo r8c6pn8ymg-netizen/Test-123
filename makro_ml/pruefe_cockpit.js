@@ -143,8 +143,11 @@ const ROOT = __dirname + path.sep;
         const nNext = await p.evaluate(() => document.querySelectorAll('#mdCharts .md-next > div').length);
         const eNext = Object.values(MK.charts).reduce((a, c) => a + Object.keys(c.next || {}).length, 0);
         if (nNext !== eNext || eNext < 10) errs.push(`Makrodaten: Termine für ${nNext} von ${eNext} Ländern angezeigt`);
-        for (const k of ['infl', 'rate', 'sent', 'trade'])
-          if (MK.charts[k].series[k === 'sent' ? 'CNY_cons' : k === 'trade' ? 'CNY_x' : 'CNY'] && !(await p.evaluate(k2 => !!document.querySelector(`#mdCharts section[data-key="${k2}"] .mdc[data-id="CNY"]`), k)))
+        const cnId = { sent: 'CNY_cons', trade: 'CNY_x', ind: 'CNY_prod' };
+        for (const k of ['core', 'unr', 'ind'])   // China aus den NBS-Mitteilungen
+          if (!MK.charts[k].series[cnId[k] || 'CNY']) errs.push(`Makrodaten: China-Werte (NBS) fehlen in ${k}`);
+        for (const k of ['infl', 'rate', 'sent', 'trade', 'core', 'unr', 'ind'])
+          if (MK.charts[k].series[cnId[k] || 'CNY'] && !(await p.evaluate(k2 => !!document.querySelector(`#mdCharts section[data-key="${k2}"] .mdc[data-id="CNY"]`), k)))
             errs.push(`Makrodaten: China fehlt in der Länderauswahl von ${k}`);
         const nTr = () => p.evaluate(() => document.querySelectorAll('#md_trade svg path[d^="M"]').length);
         const t0 = await nTr();
