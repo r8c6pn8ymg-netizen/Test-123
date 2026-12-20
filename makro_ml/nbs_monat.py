@@ -11,7 +11,8 @@ Dezember 2021 in der Liste https://www.stats.gov.cn/sj/zxfb/ steht. Gelesen werd
   retail  „M 月份，社会消费品零售总额 … 同比增长 X%“          Einzelhandelsumsätze, NOMINAL (nicht preisbereinigt)
 
 Januar und Februar meldet das NBS zusammen („1—2 月份“); dieser Wert steht beim Februar, der Januar bleibt leer.
-Bereits gelesene Mitteilungen werden gespeichert (cache/nbs_monat.json) und nicht erneut geladen.
+Bereits gelesene Mitteilungen werden gespeichert (cache/nbs_monat.json) und nicht erneut geladen. Solange kein
+Listendurchgang ganz durchgelaufen ist (cache/nbs_monat_komplett fehlt), wird die ganze Liste gelesen.
 """
 from __future__ import annotations
 
@@ -27,6 +28,7 @@ from data_sources import CACHE, note_fallback
 LIST = "https://www.stats.gov.cn/sj/zxfb/"
 UA = "Mozilla/5.0 (compatible; makro-ml-cockpit)"
 PATH = CACHE / "nbs_monat.json"
+KOMPLETT = CACHE / "nbs_monat_komplett"   # erst nach einem ganz durchgelaufenen Listendurchgang angelegt
 VERSION = 2          # Leser geändert -> gespeicherte Mitteilungen werden neu geladen und gelesen
 SKIP = ("统计公报", "生产总值", "收入", "产能", "文化", "三新", "普查", "核算", "数字经济", "海洋", "农业", "新动能")
 JF = r"1[—\-－~～]2月份"
@@ -126,7 +128,7 @@ def update(max_pages: int = 80, full: bool = False) -> dict:
     einem älteren Leser gelesen wurden oder nicht ladbar waren, werden danach einzeln (per Adresse) erneut gelesen.
     Fällt die Liste selbst aus, gilt der gespeicherte Stand (Hinweis über note_fallback)."""
     store = load()
-    full = full or not store
+    full = full or not store or not KOMPLETT.exists()   # Abbruch beim ersten Laden -> nächster Lauf liest wieder alles
     failed, quiet = 0, 0
 
     def read(u: str) -> None:
@@ -150,6 +152,8 @@ def update(max_pages: int = 80, full: bool = False) -> dict:
             quiet = 0 if new else quiet + 1
             if quiet >= 3 and not full:       # drei Listenseiten ohne Neues: der Rest ist bekannt
                 break
+        if full:
+            KOMPLETT.write_text("1", encoding="utf-8")
         for u in [u for u, r in store.items() if r.get("v") != VERSION]:   # älterer Leser oder zuvor nicht ladbar
             read(u)
         _save(store)

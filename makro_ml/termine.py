@@ -26,6 +26,7 @@ from zoneinfo import ZoneInfo
 
 import pandas as pd
 
+import data_sources
 from data_sources import CACHE, _download, fred, fred_api, fred_key, note_fallback, to_json
 
 OUT = Path(__file__).parent / "output"
@@ -308,10 +309,10 @@ def _fred_fresh(sid: str) -> pd.Series:
     """FRED-Reihe einmal je Lauf frisch laden (die gestrigen Veroeffentlichungen sollen drin sein).
     Klappt der Download nicht, liefert der Cache den alten Stand; das wird vermerkt und angezeigt."""
     if sid not in _FRESH:
-        t0 = datetime.now(timezone.utc).timestamp()
         _FRESH[sid] = fred(sid, refresh=True)
         path = CACHE / f"fred_{sid}.csv"
-        if not path.exists() or path.stat().st_mtime < t0 - 60:
+        # frisch = in diesem Lauf geladen (auch frueher im Lauf, z. B. schon von der Makro-Stufe)
+        if not path.exists() or path.stat().st_mtime < data_sources.LAUF_START:
             _STALE.add(sid)
     return _FRESH[sid]
 

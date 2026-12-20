@@ -66,6 +66,7 @@ def test_reihen_monatsanfang_neueste_mitteilung_gewinnt():
 
 def test_update_liest_alte_staende_neu_und_bricht_dann_ab(monkeypatch, tmp_path):
     monkeypatch.setattr(nm, "PATH", tmp_path / "nbs.json")
+    monkeypatch.setattr(nm, "KOMPLETT", tmp_path / "nbs_komplett")
     rel = (KOPF.format(y=2026, m=11, d=16) + "<p>10月份，全国规模以上工业增加值同比增长4.8%。10月份，全国城镇调查失业率为5.1%。</p>")
     lst = '<script>createPageHTML(3, 0, "index", "html")</script><a href="./202611/t20261116_1.html">10月份国民经济运行</a>'
     calls = []
@@ -86,6 +87,7 @@ def test_update_liest_alte_staende_neu_und_bricht_dann_ab(monkeypatch, tmp_path)
 
 def test_update_nicht_ladbare_mitteilung_spaeter_einzeln(monkeypatch, tmp_path):
     monkeypatch.setattr(nm, "PATH", tmp_path / "nbs.json")
+    monkeypatch.setattr(nm, "KOMPLETT", tmp_path / "nbs_komplett")
     lst = '<script>createPageHTML(1, 0, "index", "html")</script><a href="./202611/t20261116_1.html">10月份国民经济运行</a>'
     rel = KOPF.format(y=2026, m=11, d=16) + "<p>10月份，全国规模以上工业增加值同比增长4.8%。</p>"
     state = {"down": True}
@@ -105,6 +107,7 @@ def test_update_nicht_ladbare_mitteilung_spaeter_einzeln(monkeypatch, tmp_path):
 
 def test_update_veralteter_stand_liest_alle_seiten(monkeypatch, tmp_path):
     monkeypatch.setattr(nm, "PATH", tmp_path / "nbs.json")
+    monkeypatch.setattr(nm, "KOMPLETT", tmp_path / "nbs_komplett")
     pages = {nm.LIST: '<script>createPageHTML(6, 0, "index", "html")</script>'}
     pages[nm.LIST + "index_5.html"] = '<a href="./202201/t20220117_9.html">2021年国民经济持续恢复</a>'
     rel = (KOPF.format(y=2022, m=1, d=17) + "<p>12月份，规模以上工业增加值同比增长4.3%。</p>")
@@ -119,3 +122,37 @@ def test_reihen_luecken_bleiben_nan():
           "b": dict(ref="2026-04", released="2026-05-15", prod=4.0, v=nm.VERSION)}
     s = nm.series(st)["prod"]
     assert len(s) == 4 and s.isna().sum() == 2 and s.attrs["luecken"]
+
+
+def test_abgebrochenes_erstladen_wird_vollstaendig_nachgeholt(monkeypatch, tmp_path):
+    """Bricht die Liste beim ersten Laden ab, gilt der Teilstand nicht als vollständig: der nächste Lauf liest wieder
+    alle Seiten (sonst fehlten die älteren Monatsberichte dauerhaft). Erst danach reichen drei ruhige Seiten."""
+    monkeypatch.setattr(nm, "PATH", tmp_path / "nbs.json")
+    monkeypatch.setattr(nm, "KOMPLETT", tmp_path / "nbs_komplett")
+    pages = {nm.LIST: '<script>createPageHTML(6, 0, "index", "html")</script>'
+                      '<a href="./202611/t20261116_1.html">10月份国民经济运行</a>'}
+    pages[nm.LIST + "index_5.html"] = '<a href="./202201/t20220117_9.html">2021年国民经济持续恢复</a>'
+    neu = KOPF.format(y=2026, m=11, d=16) + "<p>10月份，全国规模以上工业增加值同比增长4.8%。</p>"
+    alt = KOPF.format(y=2022, m=1, d=17) + "<p>12月份，规模以上工业增加值同比增长4.3%。</p>"
+    state = {"kaputt": True}
+    calls = []
+
+    def fake(u):
+        calls.append(u)
+        if u.endswith("_1.html"):
+            return neu
+        if u.endswith("_9.html"):
+            return alt
+        if state["kaputt"] and u == nm.LIST + "index_2.html":
+            raise TimeoutError("Liste bricht ab")
+        return pages.get(u, "")
+    monkeypatch.setattr(nm, "_get", fake)
+    u9 = "https://www.stats.gov.cn/sj/zxfb/202201/t20220117_9.html"
+    st = nm.update()
+    assert u9 not in st and not nm.KOMPLETT.exists()
+    state["kaputt"] = False
+    st = nm.update()                                 # Teilstand vorhanden, aber nicht vollständig: alle Seiten
+    assert st[u9]["ref"] == "2021-12" and nm.KOMPLETT.exists()
+    calls.clear()
+    nm.update()                                      # jetzt vollständig: nach drei ruhigen Seiten Schluss
+    assert calls == [nm.LIST, nm.LIST + "index_1.html", nm.LIST + "index_2.html"]

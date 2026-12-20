@@ -55,6 +55,13 @@ def project_files_unchanged():
     assert not changed, f"Tests haben Projektdateien verändert: {changed}"
 
 
+@pytest.fixture(autouse=True)
+def ohne_fred_schluessel(monkeypatch):
+    """Tests laufen ohne FRED_API_KEY aus der Umgebung (sonst ginge ein Test, der den Download nachbildet, ins Netz).
+    Tests der FRED-Schnittstelle setzen sich einen Testschlüssel selbst."""
+    monkeypatch.delenv("FRED_API_KEY", raising=False)
+
+
 # ───────────────────────── Daten ─────────────────────────
 @pytest.fixture(scope="session")
 def weekly_df() -> pd.DataFrame:

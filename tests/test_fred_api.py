@@ -70,3 +70,31 @@ def test_ohne_schluessel_kein_api_abruf(monkeypatch):
     assert ds.fred_key() is None
     with pytest.raises(ds.FredApiError):
         ds.fred_api("series/observations", {"series_id": "XYZ"})
+
+
+def test_termine_frueher_im_lauf_geladen_ist_nicht_veraltet(tmp_path, monkeypatch):
+    """Eine FRED-Reihe, die schon frueher im selben Lauf frisch geladen wurde, gilt nicht als veraltet;
+    eine Datei von vor dem Laufstart schon."""
+    import os
+    import time
+
+    import pandas as pd
+
+    import data_sources
+    import termine
+
+    monkeypatch.setattr(termine, "CACHE", tmp_path)
+    monkeypatch.setattr(termine, "_FRESH", {})
+    monkeypatch.setattr(termine, "_STALE", set())
+    monkeypatch.setattr(termine, "fred", lambda sid, refresh=False: pd.Series([1.0, 2.0]))
+    start = time.time() - 600                       # Lauf begann vor 10 Minuten
+    monkeypatch.setattr(data_sources, "LAUF_START", start)
+    neu = tmp_path / "fred_NEU.csv"
+    neu.write_text("x")
+    os.utime(neu, (start + 60, start + 60))         # im Lauf geladen, 9 Minuten vor der Terminstufe
+    alt = tmp_path / "fred_ALT.csv"
+    alt.write_text("x")
+    os.utime(alt, (start - 3600, start - 3600))     # Rueckgriff auf alten Stand
+    termine._fred_fresh("NEU")
+    termine._fred_fresh("ALT")
+    assert termine._STALE == {"ALT"}
