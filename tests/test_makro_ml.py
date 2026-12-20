@@ -477,14 +477,15 @@ def test_makrodaten_struktur_und_plausibel():
     bu = d["charts"]["bip"]["series"]
     assert bu["USD_fx"]["v"][-1] == pytest.approx(bu["USD_ppp"]["v"][-1], rel=1e-6) and bu["USD_fx"]["v"][-1] > 25000
     g = d["charts"]["geld"]["series"]
-    assert {"USD_M2", "EUR_M3", "GBP_M4", "CHF_M3", "CAD_B", "AUD_B", "JPY_M3", "NZD_M3", "CNY_M2", "DEU_M3"} <= set(g)
+    assert {"USD_M2", "EUR_M3", "GBP_M4", "CHF_M3", "CAD_B", "AUD_B", "JPY_M3", "NZD_M3", "CNY_M2", "DEU_M3",
+            "JPY_M0", "JPY_M2", "JPY_B", "CNY_M0", "CNY_M1"} <= set(g)
     b = d["charts"]["buffett"]["series"]["USD"]                    # Gegenrechnung: Dotcom-Hoch 1. Q. 2000 rund 163 %
     assert dict(zip(b["d"], b["v"]))["2000-01"] == pytest.approx(162.6, abs=3)
     assert {c["id"] for c in d["countries"]} >= {"USD", "EUR", "CNY"}
     refs = {r["lab"].split(":")[0]: r["v"] for r in d["charts"]["cape"]["refs"]}
     assert refs["Rekord 12/1999"] == pytest.approx(44.2, abs=0.3) and refs["Hoch 09/1929"] == pytest.approx(32.6, abs=0.3)
     for k, ch in d["charts"].items():
-        mind = {"cape": 1, "spread": 7, "curve": 7, "lend": 4, "bip": 18, "geld": 25, "ind": 10, "sent": 20, "trade": 20, "credit": 20}.get(k, 8)
+        mind = {"cape": 1, "spread": 7, "curve": 7, "lend": 4, "bip": 18, "geld": 30, "ind": 10, "sent": 20, "trade": 20, "credit": 20}.get(k, 8)
         assert len(ch["series"]) >= mind, k   # CAPE: nur S&P 500; Kreditnachfrage: nur USA und Euroraum
         for cid, s in ch["series"].items():
             assert len(s["d"]) == len(s["v"]) and s["d"] == sorted(s["d"]), (k, cid)

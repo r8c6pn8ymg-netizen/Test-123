@@ -232,9 +232,9 @@ CHARTS = {
     "geld": dict(title="Geldmenge: M0, M1, M2, M3, M4", unit="% ggü. Vorjahr",
                  explain="Die Geldmenge zählt, wie viel Geld Haushalten und Unternehmen eines Landes zur Verfügung steht. Je "
                          "nachdem, was man mitzählt, gibt es mehrere Stufen; jede Stufe enthält die vorherige. "
-                         "M0 (Geldbasis bzw. Bargeld): Geld, das die Notenbank selbst schafft. In den USA und Australien ist "
-                         "das die Geldbasis (Bargeld plus Guthaben der Banken bei der Notenbank), in Großbritannien, der "
-                         "Schweiz, Kanada und im Euroraum nur das Bargeld. "
+                         "M0 (Geldbasis bzw. Bargeld): Geld, das die Notenbank selbst schafft. In den USA, Japan und Australien "
+                         "ist das die Geldbasis (Bargeld plus Guthaben der Banken bei der Notenbank), in Großbritannien, der "
+                         "Schweiz, Kanada, China und im Euroraum nur das Bargeld. "
                          "M1: Bargeld plus täglich fällige Guthaben, vor allem Girokonten – Geld, mit dem man sofort bezahlen "
                          "kann. "
                          "M2: M1 plus kurzfristige Spar- und Termineinlagen (Tagesgeld, Festgeld bis 2 Jahre, Sparkonten mit "
@@ -244,7 +244,8 @@ CHARTS = {
                          "M4: gibt es nur in Großbritannien – alle Pfund-Einlagen von Haushalten und Firmen bei Banken und "
                          "Bausparkassen, dort die wichtigste Kennzahl. "
                          "Weiteste Abgrenzung: Kanada M2++ (zusätzlich Investmentfonds und Renten-Versicherungen), Australien "
-                         "„Broad money“ (M3 plus Einlagen bei Finanzfirmen, die keine Banken sind). "
+                         "„Broad money“ (M3 plus Einlagen bei Finanzfirmen, die keine Banken sind), Japan „L“ (M3 plus "
+                         "Investmentfonds, Anleihen, Staatspapiere und Geldmarktpapiere im Besitz von Haushalten und Firmen). "
                          "Beispiel: M2 +10 % heißt, es ist ein Zehntel mehr Geld im Umlauf als vor einem Jahr. Wächst die "
                          "Geldmenge viel schneller als die Wirtschaft – wie in den USA 2020/21 mit bis zu 27 % –, kann das "
                          "später die Inflation antreiben; schrumpft sie wie in den USA 2023, bremst das Kredite und "
@@ -264,14 +265,21 @@ CHARTS = {
                         "M3, weiteste = M2++, saisonbereinigt). Australien: RBA (Geldbasis aus Tabelle D3; M3 und Broad "
                         "money amtliche, um Brüche bereinigte Wachstumsraten aus Tabelle D1), M1 von der OECD; M1 04/2002 bis "
                         "04/2003 leer, weil die RBA M1 im April 2002 neu abgegrenzt hat (Sprung um rund 20 %, kein echtes "
-                        "Wachstum). Japan, Neuseeland, China: OECD (M1 und breite Geldmenge, Index ohne Brüche; die breite "
-                        "Geldmenge ist in Japan und Neuseeland M3, in China M2). China M1 01/2024 bis 01/2025 leer: China zählt "
-                        "seit 2025 auch die Girokonten von Privatpersonen zu M1, die OECD-Reihe springt deshalb Anfang "
-                        "2024 um rund 60 % (kein echtes Wachstum)",
+                        "Wachstum). Japan: Bank of Japan (amtliche Veränderung ggü. Vorjahr der Monatsdurchschnitte von "
+                        "Geldbasis, M1, M2, M3 und L; bis 03/2004 Raten der früheren Geldmengenstatistik, M2 = M2+CDs). "
+                        "China: People's Bank of China, Jahrestabellen „Money Supply“ (Monatsendstände; M0 ab 2009, M1 "
+                        "ab 2012, Veränderung ggü. Vorjahr aus den Ständen gerechnet, 2012 bis 2024 gleich den gemeldeten "
+                        "Raten; seit 2025 zählt China auch Girokonten von Privatpersonen zu M1 – 2024 deshalb die amtlichen "
+                        "vergleichbaren Raten aus der Fußnote der PBoC, ab 2025 neue Stände gegen die vergleichbaren "
+                        "Vorjahresstände; M0 schwankt im Januar und Februar stark, weil das Neujahrsfest mit hohem Bargeldbedarf "
+                        "mal in den Januar, mal in den Februar fällt); M2 von der OECD (Index ohne Brüche, die PBoC hat M2 im Oktober 2011 neu "
+                        "abgegrenzt). Neuseeland: OECD (M1 und M3, Index ohne Brüche). Ist die BoJ bzw. PBoC nicht "
+                        "erreichbar, gilt für Japan M1/M3 und China M1 die OECD (China M1 dann 01/2024 bis 01/2025 leer, "
+                        "weil die OECD-Reihe durch die neue Abgrenzung um rund 60 % springt)",
                  suffix=" %",
                  multi=dict(name="Geldmenge", opts=["M0", "M1", "M2", "M3", "M4", "B"], def_=["M2", "M3"],
                             labels={"M0": "M0 (Geldbasis/Bargeld)", "M1": "M1", "M2": "M2", "M3": "M3", "M4": "M4",
-                                    "B": "Weiteste (M2++, Broad money)"},
+                                    "B": "Weiteste (M2++, Broad money, L)"},
                             dash={"M0": "1 3", "M1": "7 3", "M2": "", "M3": "12 3 2 3", "M4": "4 2", "B": "2 2 8 2"})),
     "cape": dict(title="Shiller-KGV des S&P 500 (CAPE)", unit="Kurs ÷ 10-Jahres-Gewinn",
                  explain="Das Shiller-KGV (CAPE) misst, wie teuer der US-Aktienmarkt im Verhältnis zu seinen Gewinnen ist. "
@@ -834,12 +842,20 @@ def load_geld(put, missing: list, refresh: bool) -> None:
         got = get(f"AUD {tab}", lambda tab=tab, codes=codes: rba_tab(tab, codes, refresh))
         for k, s in got.items():
             put("geld", f"AUD_{k}", (lambda s=s: yoy(s)) if tab == "d3" else (lambda s=s: s))
+    import geld_asien
+    jp = get("JPY BoJ", lambda: geld_asien.boj(refresh))          # amtliche Raten M0, M1, M2, M3, L
+    for k, s in jp.items():
+        put("geld", f"JPY_{k}", lambda s=s: s)
+    cn = get("CNY PBoC", lambda: geld_asien.pbc_series(geld_asien.pbc_update() if refresh else geld_asien.pbc_load()))
+    for k, s in cn.items():                                         # M0 und M1 aus den Jahrestabellen der PBoC
+        put("geld", f"CNY_{k}", lambda s=s: s)
     # OECD: M1 (MANM) und breite Geldmenge (MABM) als Index ohne Brüche, nicht saisonbereinigt
+    # (Japan und China M1 nur als Rückgriff, wenn BoJ bzw. PBoC nicht lieferbar sind)
     oe = get("OECD", lambda: {m: oecd("OECD.SDD.STES,DSD_STES@DF_MONAGG", f"JPN+NZL+CHN+AUS.M.{m}.IX..N...",
                                        f"oecd_geld_{m.lower()}.csv", refresh) for m in ("MANM", "MABM")})
     for cid, area, broad in (("JPY", "JPN", "M3"), ("NZD", "NZL", "M3"), ("CNY", "CHN", "M2"), ("AUD", "AUS", None)):
         for m, k in (("MANM", "M1"), ("MABM", broad)):
-            if not k:
+            if not k or (cid == "JPY" and k in jp) or (cid == "CNY" and k in cn):
                 continue
             if area not in oe.get(m, {}):
                 missing.append(f"geld:{cid}_{k}")
