@@ -122,7 +122,7 @@ const ROOT = __dirname + path.sep;
         const MK = JSON.parse(fs.readFileSync(ROOT + 'output/makro.json', 'utf8')), exp = Object.keys(MK.charts);
         const keys = await p.evaluate(() => [...document.querySelectorAll('#mdCharts section[data-key]')].map(x => x.dataset.key));
         if (keys.join() !== exp.join()) errs.push(`Makrodaten: Grafiken ${keys.join()} statt ${exp.join()}`);
-        for (const k of ['retail', 'sent', 'ind', 'trade', 'credit', 'lend'])
+        for (const k of ['retail', 'sent', 'ind', 'trade', 'credit', 'lend', 'geld'])
           if (!(exp.indexOf(k) >= 0 && exp.indexOf(k) < exp.indexOf('cape'))) errs.push(`Makrodaten: Grafik ${k} fehlt oder steht nicht vor dem Shiller-KGV`);
         // Buffett-Indikator direkt nach dem Shiller-KGV, mit Vergleichslinien
         if (exp.indexOf('buffett') !== exp.indexOf('cape') + 1) errs.push('Makrodaten: Buffett-Indikator fehlt oder steht nicht nach dem Shiller-KGV');
@@ -155,6 +155,21 @@ const ROOT = __dirname + path.sep;
         const t1 = await nTr();
         await p.click('#mdCharts section[data-key="trade"] .seg[data-ctl="ten"] button[data-v="m"]'); await p.waitForTimeout(250);
         if (!(t1 > 0 && t1 < t0) || (await nTr()) !== t0) errs.push(`Makrodaten: Auswahl Exporte/Importe wirkt nicht (${t0} → ${t1})`);
+        // BIP absolut direkt vor dem Wirtschaftswachstum; Geldmenge: „Alle“ zeigt jede Stufe, danach ein Klick nur eine
+        if (exp.indexOf('bip') < 0 || exp.indexOf('bip') + 1 !== exp.indexOf('gdp')) errs.push('Makrodaten: BIP fehlt oder steht nicht vor dem Wirtschaftswachstum');
+        if (exp.includes('geld')) {
+          const gs = '#mdCharts section[data-key="geld"] .seg[data-ctl="ten"]';
+          const nG = () => p.evaluate(() => document.querySelectorAll('#md_geld svg path[d^="M"]').length);
+          const g0 = await nG();
+          await p.click(`${gs} button[data-v="*"]`); await p.waitForTimeout(250);
+          const gAll = await nG(), allOn = await p.evaluate(s => [...document.querySelectorAll(`${s} button`)].every(b => b.getAttribute('aria-pressed') === 'true'), gs);
+          await p.click(`${gs} button[data-v="M1"]`); await p.waitForTimeout(250);
+          const g1 = await nG(), only = await p.evaluate(s => [...document.querySelectorAll(`${s} button[aria-pressed="true"]`)].map(b => b.dataset.v).join(), gs);
+          await p.click(`${gs} button[data-v="*"]`); await p.waitForTimeout(250);
+          await p.click(`${gs} button[data-v="*"]`); await p.waitForTimeout(250);   // zurück zur Vorgabe
+          if (!(gAll > g0 && allOn && g1 > 0 && g1 < gAll && only === 'M1') || (await nG()) !== g0)
+            errs.push(`Makrodaten: Geldmengen-Auswahl „Alle“/einzeln wirkt nicht (${g0} → ${gAll} → ${g1} ${only})`);
+        }
         if (fs.existsSync(ROOT + 'output/stimmung.json')) {  // Block "Marktstimmung USA": jede Grafik mit Linie und Einordnung
           const st = JSON.parse(fs.readFileSync(ROOT + 'output/stimmung.json', 'utf8'));
           const [sn, sall, snow, shid] = await p.evaluate(() => { const b = [...document.querySelectorAll('#stCharts .chartbox[data-md]')]; return [b.filter(x => x.querySelector('svg path[d^="M"]')).length, b.length, document.querySelectorAll('#stCharts .md-now > div').length, document.querySelector('#stBlock').hidden]; });

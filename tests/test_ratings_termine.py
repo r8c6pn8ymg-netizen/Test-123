@@ -122,3 +122,25 @@ def test_boc_feed_auch_weg_bleibt_nicht_erreichbar(monkeypatch):
         raise urllib.error.URLError("weg")
     off = _official_boc(monkeypatch, feed)
     assert off["CAD"] == set() and "boc" in pt.UNREACHABLE and "Feed" in pt.UNREACHABLE["boc"] and not pt.ERSATZ
+
+
+def test_ezb_auswaertige_sitzung_und_boe_folgejahr(monkeypatch):
+    """EZB: auswärtige Sitzung ohne „Day 2“ zählt (Pressekonferenz); BoE: vorläufige Termine des Folgejahres gehören
+    nicht ins laufende Jahr (Seitenstand 20.12.2026)."""
+    from datetime import date
+    ecb = ("09/09/2027 Governing Council of the ECB: monetary policy meeting in Frankfurt (Day 2), followed by press "
+           "conference 27/10/2027 Governing Council of the ECB: monetary policy meeting in Frankfurt (Day 1) 28/10/2027 "
+           "Governing Council of the ECB: monetary policy meeting hosted by Central Bank of Bulgaria, followed by press "
+           "conference 24/11/2027 Governing Council of the ECB: non-monetary policy meeting in Frankfurt")
+    boe = ("2027 confirmed dates Thursday 4 February February MPC Summary Thursday 16 December December MPC Summary "
+           "Current Bank Rate 4% 2028 provisional dates Thursday 3 February February MPC Summary Thursday 9 March "
+           "March MPC Summary Monetary Policy Committee Reports and announcements")
+    monkeypatch.setattr(pt, "page", lambda name: {"ecb": ecb, "boe": boe}.get(name, ""))
+    monkeypatch.setattr(pt, "UNREACHABLE", {})
+    monkeypatch.setattr(pt, "ERSATZ", {})
+    monkeypatch.setattr(pt, "boc_feed", lambda: (set(), None))
+    monkeypatch.setattr(pt, "Y0", 2026)
+    monkeypatch.setattr(pt, "Y1", 2027)
+    off = pt.official_cb()
+    assert off["EUR"] == {date(2027, 9, 9), date(2027, 10, 28)}
+    assert off["GBP"] == {date(2027, 2, 4), date(2027, 12, 16)}

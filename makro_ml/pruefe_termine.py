@@ -111,12 +111,18 @@ def official_cb() -> dict:
     off = {}
     x = fetch("ecb")
     off["EUR"] = {datetime.strptime(d, "%d/%m/%Y").replace(tzinfo=timezone.utc).date() for d in
-                  re.findall(r"(\d\d/\d\d/\d{4}) Governing Council of the ECB: monetary policy meeting[^()]*\(Day 2\)", x)}
+                  re.findall(r"(\d\d/\d\d/\d{4}) Governing Council of the ECB: monetary policy meeting[^()]*\(Day 2\)", x)
+                  # auswärtige Sitzung („hosted by …“, z. B. 28.10.2027 in Bulgarien) hat keinen Tag 2, nur die Pressekonferenz
+                  + re.findall(r"(\d\d/\d\d/\d{4}) Governing Council of the ECB: monetary policy meeting hosted by [^/]*?"
+                               r"followed by press conference", x)}
     x = fetch("boe")
     off["GBP"] = set()
-    for y, end in ((Y0, f"{Y1} confirmed dates"), (Y1, "Monetary Policy Committee Reports")):
-        off["GBP"] |= {date(y, M[m], int(d)) for d, m in re.findall(r"Thursday (\d{1,2}) (\w+)",
-                                                                   between(x, f"{y} confirmed dates", end)) if m in M}
+    for y in (Y0, Y1):   # Abschnitt eines Jahres endet beim nächsten Jahr (bestätigt oder vorläufig) bzw. bei den Berichten
+        seg = between(x, f"{y} confirmed dates", "")
+        cut = [i for i in (seg.find(f"{y + 1} confirmed dates"), seg.find(f"{y + 1} provisional dates"),
+                           seg.find("Monetary Policy Committee Reports")) if i > 0]
+        seg = seg[:min(cut)] if cut else seg
+        off["GBP"] |= {date(y, M[m], int(d)) for d, m in re.findall(r"Thursday (\d{1,2}) (\w+)", seg) if m in M}
     x = fetch("boj")
     off["JPY"] = set()
     for y in (Y0, Y1):  # Sitzung "Mon. d1 (Tag), d2 (Tag)" -> Entscheid am 2. Tag

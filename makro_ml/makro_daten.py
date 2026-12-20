@@ -94,6 +94,24 @@ CHARTS = {
                           "sicheres Signal und sagt nichts über den Zeitpunkt. 30 J − 10 J zeigt, wie viel mehr Anleger für "
                           "sehr lange Bindung verlangen (z. B. aus Sorge um Schulden oder Inflation).",
                   source="berechnet, je Land aus einer Quelle (Euroraum: AAA-Kurve der EZB)"),
+    "bip": dict(title="Bruttoinlandsprodukt (Größe der Wirtschaft)", unit="Mrd. US-$ je Jahr",
+                explain="Das Bruttoinlandsprodukt (BIP) ist der Wert aller Waren und Dienstleistungen, die ein Land in einem "
+                        "Jahr herstellt – es zeigt, wie groß eine Volkswirtschaft ist. Damit man Länder vergleichen kann, ist "
+                        "alles in US-Dollar umgerechnet, und zwar auf zwei Arten: „Zum Wechselkurs“ rechnet mit dem "
+                        "durchschnittlichen Devisenkurs des Jahres. Wird der Dollar teurer, schrumpft das BIP der anderen "
+                        "Länder in Dollar, auch wenn dort nicht weniger hergestellt wird – so ist Japans BIP in Dollar von "
+                        "2021 bis 2024 gefallen, weil der Yen stark an Wert verlor. „Zur Kaufkraft (KKP)“ rechnet so, als "
+                        "ob überall dieselben Preise gälten; Länder mit niedrigen Preisen wie China wirken dann größer (China "
+                        "liegt so vor den USA). Beispiel: USA rund 30.800 Mrd. $ heißt rund 30,8 Billionen Dollar "
+                        "Wirtschaftsleistung im Jahr 2025. „Index“ setzt jedes Land zu Beginn des gewählten Zeitraums auf "
+                        "100 und zeigt, wie stark es seitdem in Dollar gewachsen ist. Das ist nicht preisbereinigt – das "
+                        "echte Wachstum ohne Preissteigerungen zeigt die Grafik „Wirtschaftswachstum“ darunter.",
+                source="Weltbank (World Development Indicators): BIP in jeweiligen US-Dollar (NY.GDP.MKTP.CD, ab 1960) und "
+                       "in internationalen Dollar zur Kaufkraftparität (NY.GDP.MKTP.PP.CD, ab 1990), Jahreswerte; "
+                       "Euroraum = heutige 20 Euroländer",
+                suffix="", idx=True, mode="lvl",   # Einheit steht oben rechts; „ Mrd. $“ passt nicht an die Achse
+                multi=dict(name="Umrechnung", opts=["fx", "ppp"], def_=["fx"],
+                           labels={"fx": "zum Wechselkurs", "ppp": "zur Kaufkraft (KKP)"}, dash={"fx": "", "ppp": "7 3"})),
     "gdp": dict(title="Wirtschaftswachstum", unit="% ggü. Vorjahresquartal",
                 explain="Das Wachstum zeigt, wie viel mehr Waren und Dienstleistungen ein Land herstellt als ein Jahr zuvor, "
                         "bereinigt um Preissteigerungen. Beispiel: +2 % heißt, die Wirtschaft ist um 2 % gewachsen; Werte unter "
@@ -211,6 +229,50 @@ CHARTS = {
                  suffix="",
                  multi=dict(name="Kreditnehmer", opts=["nfc", "hh"], def_=["nfc", "hh"],
                             labels={"nfc": "Unternehmen", "hh": "Haushalte (Wohnungsbau)"}, dash={"nfc": "", "hh": "7 3"})),
+    "geld": dict(title="Geldmenge: M0, M1, M2, M3, M4", unit="% ggü. Vorjahr",
+                 explain="Die Geldmenge zählt, wie viel Geld Haushalten und Unternehmen eines Landes zur Verfügung steht. Je "
+                         "nachdem, was man mitzählt, gibt es mehrere Stufen; jede Stufe enthält die vorherige. "
+                         "M0 (Geldbasis bzw. Bargeld): Geld, das die Notenbank selbst schafft. In den USA und Australien ist "
+                         "das die Geldbasis (Bargeld plus Guthaben der Banken bei der Notenbank), in Großbritannien, der "
+                         "Schweiz, Kanada und im Euroraum nur das Bargeld. "
+                         "M1: Bargeld plus täglich fällige Guthaben, vor allem Girokonten – Geld, mit dem man sofort bezahlen "
+                         "kann. "
+                         "M2: M1 plus kurzfristige Spar- und Termineinlagen (Tagesgeld, Festgeld bis 2 Jahre, Sparkonten mit "
+                         "kurzer Kündigungsfrist); in den USA auch Geldmarktfonds von Privatanlegern. "
+                         "M3: M2 plus Anlagen, die fast so gut wie Bargeld sind: Geldmarktfonds, Geldmarktpapiere der Banken "
+                         "und Pensionsgeschäfte (Repos). Die EZB beobachtet vor allem M3. "
+                         "M4: gibt es nur in Großbritannien – alle Pfund-Einlagen von Haushalten und Firmen bei Banken und "
+                         "Bausparkassen, dort die wichtigste Kennzahl. "
+                         "Weiteste Abgrenzung: Kanada M2++ (zusätzlich Investmentfonds und Renten-Versicherungen), Australien "
+                         "„Broad money“ (M3 plus Einlagen bei Finanzfirmen, die keine Banken sind). "
+                         "Beispiel: M2 +10 % heißt, es ist ein Zehntel mehr Geld im Umlauf als vor einem Jahr. Wächst die "
+                         "Geldmenge viel schneller als die Wirtschaft – wie in den USA 2020/21 mit bis zu 27 % –, kann das "
+                         "später die Inflation antreiben; schrumpft sie wie in den USA 2023, bremst das Kredite und "
+                         "Konjunktur. Der Zusammenhang ist locker und zeigt sich oft erst nach ein bis zwei Jahren. Was in "
+                         "M1 bis M3 gezählt wird, unterscheidet sich von Land zu Land; vergleiche deshalb am besten die "
+                         "Veränderung, nicht die Höhe.",
+                 source="USA: US-Notenbank, Statistik H.6 (Geldbasis, M1, M2 saisonbereinigt; M3 bis 02/2006, danach "
+                        "eingestellt); M1 05/2020 bis 04/2021 leer, weil die Fed Sparkonten ab Mai 2020 zu M1 zählt (Sprung "
+                        "um das Dreifache, kein echtes Wachstum). Euroraum: EZB (amtliche Jahreswachstumsraten von "
+                        "Bargeldumlauf, M1, M2, M3). Deutschland: Bundesbank, deutscher Beitrag zu M2 und M3 des Euroraums "
+                        "(Index, M3 bereinigt um Repos mit zentralen Gegenparteien; für M1 gibt es keinen deutschen "
+                        "Beitrag). Großbritannien: Bank of England (Bargeldumlauf, M1, M2 und M3 nach Euro-Abgrenzung, "
+                        "M4; M3 und M4 amtliche Wachstumsraten; M1 und M2 aus den monatlichen Veränderungen berechnet, "
+                        "so rechnet auch die BoE, damit Neuabgrenzungen kein Scheinwachstum erzeugen; M2 ab 1987, der "
+                        "erste Wert 12/1986 ist unvollständig). Schweiz: SNB (Bargeldumlauf, M1, M2, M3, amtliche "
+                        "Veränderung ggü. Vorjahr). Kanada: Bank of Canada (Bargeld außerhalb der Banken, M1 = M1+, M2, "
+                        "M3, weiteste = M2++, saisonbereinigt). Australien: RBA (Geldbasis aus Tabelle D3; M3 und Broad "
+                        "money amtliche, um Brüche bereinigte Wachstumsraten aus Tabelle D1), M1 von der OECD; M1 04/2002 bis "
+                        "04/2003 leer, weil die RBA M1 im April 2002 neu abgegrenzt hat (Sprung um rund 20 %, kein echtes "
+                        "Wachstum). Japan, Neuseeland, China: OECD (M1 und breite Geldmenge, Index ohne Brüche; die breite "
+                        "Geldmenge ist in Japan und Neuseeland M3, in China M2). China M1 01/2024 bis 01/2025 leer: China zählt "
+                        "seit 2025 auch die Girokonten von Privatpersonen zu M1, die OECD-Reihe springt deshalb Anfang "
+                        "2024 um rund 60 % (kein echtes Wachstum)",
+                 suffix=" %",
+                 multi=dict(name="Geldmenge", opts=["M0", "M1", "M2", "M3", "M4", "B"], def_=["M2", "M3"],
+                            labels={"M0": "M0 (Geldbasis/Bargeld)", "M1": "M1", "M2": "M2", "M3": "M3", "M4": "M4",
+                                    "B": "Weiteste (M2++, Broad money)"},
+                            dash={"M0": "1 3", "M1": "7 3", "M2": "", "M3": "12 3 2 3", "M4": "4 2", "B": "2 2 8 2"})),
     "cape": dict(title="Shiller-KGV des S&P 500 (CAPE)", unit="Kurs ÷ 10-Jahres-Gewinn",
                  explain="Das Shiller-KGV (CAPE) misst, wie teuer der US-Aktienmarkt im Verhältnis zu seinen Gewinnen ist. "
                          "Statt nur des letzten Jahresgewinns nimmt es den Durchschnitt der Gewinne der letzten 10 Jahre, jeweils "
@@ -279,8 +341,8 @@ def load_ratings(path: Path = RATINGS_FILE) -> tuple[str, list[dict]]:
 
 
 # Reihenfolge der Grafiken im Cockpit
-ORDER = ["infl", "core", "rate", "real", "yld", "spread", "curve", "gdp", "unr", "ca", "debt", "cmd",
-         "retail", "sent", "ind", "trade", "credit", "lend", "cape", "buffett"]
+ORDER = ["infl", "core", "rate", "real", "yld", "spread", "curve", "bip", "gdp", "unr", "ca", "debt", "cmd",
+         "retail", "sent", "ind", "trade", "credit", "lend", "geld", "cape", "buffett"]
 # Rohstoffe: id, Name, FRED-ID (IWF), wichtig fuer, Farbe, standardmaessig an
 COMMODITIES = [
     ("OIL_BRENT", "Öl Brent", "POILBREUSDM", "CAD", "#d95926", True),
@@ -620,6 +682,216 @@ def load_konjunktur(put, missing: list, refresh: bool) -> None:
     put("lend", "EUR_hh", lambda: ds.ecb("BLS", "Q.U2.ALL.Z.H.H.B3.ZZ.D.WFNET", refresh))
 
 
+# --- Geldmengen je Land ---------------------------------------------------------------------------------------------
+# US-Notenbank H.6: Monatsreihen (Stand) je Stufe; die Fed stellt das Datenpaket am 31.03.2027 ein -> danach FRED
+FED_H6 = {"M0": "RESMO14A_N.M", "M1": "M1.M", "M2": "M2.M", "M3": "H0.M3.M"}
+FRED_GELD = {"M0": "BOGMBASE", "M1": "M1SL", "M2": "M2SL", "M3": "M3SL"}
+US_M1_BRUCH = ("2020-05-01", "2021-04-01")   # M1 neu abgegrenzt (Sparkonten ab 05/2020 in M1): Vorjahresvergleich leer
+# China M1: neue Abgrenzung (mit Sichteinlagen von Privatpersonen) steht im OECD-Index ab 01/2024 ohne Rückrechnung
+# (Sprung 190 -> 310); Vorjahresvergleiche, die über den Bruch reichen, bleiben leer
+CN_M1_BRUCH = ("2024-01-01", "2025-01-01")
+# Australien M1: neue Abgrenzung 04/2002 (RBA, Liste der Reihenbrüche), Sprung um rund 20 % in zwei Monaten, auch im
+# OECD-Index nicht bereinigt; Vorjahresvergleiche über den Bruch bleiben leer
+AU_M1_BRUCH = ("2002-04-01", "2003-04-01")
+GB_M2_START = "1987-01-01"   # erster Wert der BoE-Reihe (12/1986) ist unvollständig (+53 % in einem Monat)
+
+
+def ohne_bruch(g: pd.Series, von: str, bis: str) -> pd.Series:
+    """Vorjahresvergleich im Bruchzeitraum leer lassen (Lücke bleibt in der Grafik sichtbar, nichts wird ersetzt)."""
+    g = g.where((g.index < von) | (g.index > bis))
+    g.attrs["luecken"] = True
+    return g
+
+
+def flow_growth(stand: pd.Series, fluss: pd.Series) -> pd.Series:
+    """12-Monats-Rate aus den monatlichen Veränderungen (Flüssen) wie bei der BoE: Produkt über 12 Monate von
+    (1 + Fluss_t / Stand_{t-1}) - 1, in %. Umbewertungen und Neuabgrenzungen stecken im Stand, nicht im Fluss."""
+    q = (fluss / stand.shift(1)).dropna()
+    q = q[q.index.to_series().diff().dt.days.fillna(31).between(28, 31)]   # nur lückenlose Monatsfolge
+    return ((1 + q).rolling(12).apply(lambda x: x.prod(), raw=True) - 1).dropna() * 100
+
+
+def fed_h6(refresh: bool) -> dict[str, pd.Series]:
+    """Datenpaket der US-Notenbank zur Statistik H.6 (ZIP mit XML): Stand je Monat, Index = Monatsanfang."""
+    import re
+    z = zipfile.ZipFile(io.BytesIO(_csv("fed_h6.zip", "https://www.federalreserve.gov/datadownload/Output.aspx?rel=H6&filetype=zip",
+                                        refresh)))
+    x = z.read("H6_data.xml").decode("utf-8")
+    out = {}
+    for k, name in FED_H6.items():
+        m = re.search(rf'<kf:Series [^>]*SERIES_NAME="{re.escape(name)}"[^>]*>(.*?)</kf:Series>', x, re.S)
+        if not m:
+            continue
+        obs = re.findall(r'OBS_VALUE="([^"]+)" TIME_PERIOD="(\d{4}-\d{2})', m.group(1))
+        s = pd.Series(pd.to_numeric([v for v, _ in obs], errors="coerce"), index=pd.to_datetime([d + "-01" for _, d in obs]))
+        out[k] = s[~s.index.duplicated(keep="last")].dropna().sort_index()
+    if not out:
+        raise ValueError("H.6: keine Reihen gefunden")
+    return out
+
+
+def geld_us(refresh: bool) -> dict[str, pd.Series]:
+    """Stand je Stufe aus H.6; ist das Paket nicht abrufbar, dieselben Reihen von FRED (dort aus H.6 übernommen)."""
+    try:
+        return fed_h6(refresh)
+    except Exception as e:
+        out = {}
+        for k, sid in FRED_GELD.items():
+            try:
+                out[k] = monthly_end(ds.fred(sid, refresh))
+            except Exception:
+                pass
+        if not out:
+            raise RuntimeError(f"H.6 und FRED nicht erreichbar ({type(e).__name__})") from e
+        return out
+
+
+def boe(codes: list[str], name: str, refresh: bool) -> pd.DataFrame:
+    """Bank of England (Datenbank IADB, CSV): Monatswerte je Reihencode, Index = Monatsanfang."""
+    url = ("https://www.bankofengland.co.uk/boeapps/database/_iadb-fromshowcolumns.asp?csv.x=yes&Datefrom=01/Jan/1963"
+           f"&Dateto=now&SeriesCodes={','.join(codes)}&CSVF=TN&UsingCodes=Y&VPD=Y&VFD=N")
+    d = pd.read_csv(io.BytesIO(_csv(name, url, refresh)))
+    d.index = pd.to_datetime(d["DATE"], format="%d %b %Y").dt.to_period("M").dt.to_timestamp()
+    return d.drop(columns="DATE").apply(pd.to_numeric, errors="coerce")
+
+
+def snb_geld(refresh: bool) -> dict[str, pd.Series]:
+    """SNB-Würfel snbmonagg: amtliche Veränderung ggü. Vorjahr in % (VV) für Bargeldumlauf, M1, M2, M3."""
+    d = pd.read_csv(io.BytesIO(_csv("snb_monagg.csv", "https://data.snb.ch/api/cube/snbmonagg/data/csv/en", refresh)),
+                    sep=";", skiprows=3)
+    d = d[d["D0"] == "VV"]
+    d["Date"] = pd.to_datetime(d["Date"], format="%Y-%m")
+    return {k: pd.to_numeric(d[d["D1"] == c].set_index("Date")["Value"], errors="coerce").dropna()
+            for k, c in (("M0", "B"), ("M1", "GM1"), ("M2", "GM2"), ("M3", "GM3"))}
+
+
+BOC_GELD = {"M0": "V37148", "M1": "V37151", "M2": "V41552796", "M3": "V41552794", "B": "V41552801"}
+
+
+def boc_geld(refresh: bool) -> dict[str, pd.Series]:
+    """Bank of Canada (Valet): Stand je Monat, saisonbereinigt (Bargeld außerhalb der Banken, M1+, M2, M3, M2++)."""
+    raw = _csv("boc_geld.csv", "https://www.bankofcanada.ca/valet/observations/" + ",".join(BOC_GELD.values())
+               + "/csv?start_date=1950-01-01", refresh).decode("utf-8-sig")
+    body = raw[raw.index('"OBSERVATIONS"') + len('"OBSERVATIONS"'):]
+    body = body.split('"REVISIONS"')[0].strip()        # danach folgt eine Liste revidierter Werte (keine Zahlen)
+    d = pd.read_csv(io.StringIO(body))
+    d.index = pd.to_datetime(d["date"]).dt.to_period("M").dt.to_timestamp()
+    return {k: pd.to_numeric(d[sid], errors="coerce").dropna() for k, sid in BOC_GELD.items() if sid in d}
+
+
+RBA_GELD = {"d3": {"M0": "DMAMMB"}, "d1": {"M3": "DGFAM312", "B": "DGFABM12"}}
+
+
+def rba_tab(tab: str, codes: dict[str, str], refresh: bool) -> dict[str, pd.Series]:
+    """RBA-Tabelle als CSV (d3: Stand je Monat; d1: amtliche Veränderung ggü. Vorjahr in %, um Brüche bereinigt)."""
+    raw = _csv(f"rba_{tab}.csv", f"https://www.rba.gov.au/statistics/tables/csv/{tab}-data.csv",
+               refresh).decode("utf-8-sig", "ignore")
+    lines = raw.splitlines()
+    sid = next(ln for ln in lines if ln.startswith("Series ID")).split(",")
+    rows = [ln.split(",") for ln in lines if ln[:2].isdigit()]
+    d = pd.DataFrame(rows).iloc[:, :len(sid)]
+    d.columns = sid[:d.shape[1]]
+    d.index = pd.to_datetime(d.iloc[:, 0], format="%d/%m/%Y").dt.to_period("M").dt.to_timestamp()
+    return {k: pd.to_numeric(d[c], errors="coerce").dropna() for k, c in codes.items() if c in d}
+
+
+def load_geld(put, missing: list, refresh: bool) -> None:
+    """Grafik Geldmenge: Veränderung ggü. Vorjahr in % je Land und Stufe (amtliche Raten, wo die Quelle sie führt)."""
+    def get(name, fn):
+        try:
+            return fn()
+        except Exception as e:
+            missing.append(f"geld:{name} ({type(e).__name__})")
+            return {}
+    us = get("USD", lambda: geld_us(refresh))
+    for k, s in us.items():
+        if k == "M1":
+            put("geld", "USD_M1", lambda s=s: ohne_bruch(yoy(s), *US_M1_BRUCH))
+        else:
+            put("geld", f"USD_{k}", lambda s=s: yoy(s))
+    for k, item in (("M0", "L10"), ("M1", "M10"), ("M2", "M20"), ("M3", "M30")):
+        put("geld", f"EUR_{k}", lambda item=item: ds.ecb("BSI", f"M.U2.Y.V.{item}.X.I.U2.2300.Z01.A", refresh))
+    for k, item in (("M2", "M20"), ("M3", "M30A")):
+        put("geld", f"DEU_{k}", lambda item=item: yoy(bbk("BBBS2", f"M.DB.Y.U.{item}.X.J.U2.2300.Z01.Z", refresh)))
+    gb = get("GBP", lambda: boe(["LPMAVAB", "LPMVWYT", "LPMVWYA", "LPMVWYW", "LPMVWYL", "LPMVWYQ", "LPMVQJW"],
+                                "boe_geld.csv", refresh))
+    if "LPMAVAB" in gb:
+        put("geld", "GBP_M0", lambda: yoy(gb["LPMAVAB"].dropna()))
+    for k, stand, fluss in (("M1", "LPMVWYT", "LPMVWYA"), ("M2", "LPMVWYW", "LPMVWYL")):
+        if stand in gb and fluss in gb:
+            put("geld", f"GBP_{k}", lambda stand=stand, fluss=fluss, k=k: flow_growth(
+                gb[stand][gb.index >= GB_M2_START] if k == "M2" else gb[stand], gb[fluss]))
+        else:
+            missing.append(f"geld:GBP_{k}")
+    for k, c in (("M3", "LPMVWYQ"), ("M4", "LPMVQJW")):
+        if c in gb:
+            put("geld", f"GBP_{k}", lambda c=c: gb[c].dropna())
+    for cid, fn in (("CHF", snb_geld), ("CAD", boc_geld)):
+        got = get(cid, lambda fn=fn: fn(refresh))
+        for k, s in got.items():
+            put("geld", f"{cid}_{k}", (lambda s=s: s) if cid == "CHF" else (lambda s=s: yoy(s)))
+    for tab, codes in RBA_GELD.items():
+        got = get(f"AUD {tab}", lambda tab=tab, codes=codes: rba_tab(tab, codes, refresh))
+        for k, s in got.items():
+            put("geld", f"AUD_{k}", (lambda s=s: yoy(s)) if tab == "d3" else (lambda s=s: s))
+    # OECD: M1 (MANM) und breite Geldmenge (MABM) als Index ohne Brüche, nicht saisonbereinigt
+    oe = get("OECD", lambda: {m: oecd("OECD.SDD.STES,DSD_STES@DF_MONAGG", f"JPN+NZL+CHN+AUS.M.{m}.IX..N...",
+                                       f"oecd_geld_{m.lower()}.csv", refresh) for m in ("MANM", "MABM")})
+    for cid, area, broad in (("JPY", "JPN", "M3"), ("NZD", "NZL", "M3"), ("CNY", "CHN", "M2"), ("AUD", "AUS", None)):
+        for m, k in (("MANM", "M1"), ("MABM", broad)):
+            if not k:
+                continue
+            if area not in oe.get(m, {}):
+                missing.append(f"geld:{cid}_{k}")
+            elif (cid, k) in (("CNY", "M1"), ("AUD", "M1")):
+                put("geld", f"{cid}_M1", lambda area=area, cid=cid: ohne_bruch(
+                    yoy(oe["MANM"][area]), *(CN_M1_BRUCH if cid == "CNY" else AU_M1_BRUCH)))
+            else:
+                put("geld", f"{cid}_{k}", lambda m=m, area=area: yoy(oe[m][area]))
+
+
+WB_GDP = {"USD": "US", "EUR": "XC", "JPY": "JP", "GBP": "GB", "CHF": "CH", "CAD": "CA", "AUD": "AU", "NZD": "NZ",
+          "DEU": "DE", "CNY": "CN"}
+
+
+def worldbank_ind(ind: str, max_age_d: float = 7) -> dict[str, pd.Series]:
+    """Weltbank-Indikator für die zehn Länder (Euroraum = EMU, Antwort-Kennung XC), Jahreswerte; Abruf höchstens
+    wöchentlich, bei Ausfall der gespeicherte Stand (als Rückgriff vermerkt)."""
+    import time
+    import urllib.request
+    url = (f"https://api.worldbank.org/v2/country/{';'.join(c if c != 'XC' else 'EMU' for c in WB_GDP.values())}"
+           f"/indicator/{ind}?format=json&per_page=2000&date=1960:2100")
+    path = ds.CACHE / f"worldbank_{ind}.json"
+    if path.exists() and time.time() - path.stat().st_mtime < max_age_d * 86400:
+        return parse_worldbank(path.read_bytes())
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (compatible; makro-ml-cockpit)"})
+        raw = urllib.request.urlopen(req, timeout=300).read()
+        res = parse_worldbank(raw)
+        path.write_bytes(raw)
+        return res
+    except Exception as e:
+        if path.exists():
+            ds.note_fallback(path, e)
+            return parse_worldbank(path.read_bytes())
+        raise
+
+
+def load_bip(put, missing: list) -> None:
+    """Grafik Bruttoinlandsprodukt: Mrd. US-$ je Jahr, zum Wechselkurs und zur Kaufkraftparität (Weltbank)."""
+    for ind, k in (("NY.GDP.MKTP.CD", "fx"), ("NY.GDP.MKTP.PP.CD", "ppp")):
+        try:
+            wb = worldbank_ind(ind)
+        except Exception as e:
+            missing.append(f"bip:{k} Weltbank ({type(e).__name__})")
+            continue
+        for cid, code in WB_GDP.items():
+            if code in wb:
+                put("bip", f"{cid}_{k}", lambda s=wb[code]: (s / 1e9).dropna())
+            else:
+                missing.append(f"bip:{cid}_{k}")
+
+
 def load(refresh: bool) -> tuple[dict, list]:
     data = {k: {} for k in CHARTS}
     missing = []
@@ -754,6 +1026,8 @@ def load(refresh: bool) -> tuple[dict, list]:
         put("ca", cid, lambda: ca.get(code) if code in ca else ca.get("EA20") if cid == "EUR" else None)
         put("debt", cid, lambda: bis_debt(BIS_TC[cid], refresh))
     load_konjunktur(put, missing, refresh)
+    load_geld(put, missing, refresh)
+    load_bip(put, missing)
     # Shiller-KGV des S&P 500 (Yale); Quelle nicht erreichbar -> letzter Stand bleibt, als veraltet gemeldet
     try:
         cape = shiller_cape(refresh)

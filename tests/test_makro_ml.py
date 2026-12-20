@@ -441,6 +441,24 @@ def test_wochenraster_ohne_zukunftsdatum():
     assert d[-1] == pd.Timestamp("2026-11-13") and d[-2] == pd.Timestamp("2026-11-06")
 
 
+def test_geldmenge_fluss_rate_und_bruch():
+    """12-Monats-Rate aus Flüssen (BoE-Methode) ignoriert Sprünge im Stand; Bruchzeitraum bleibt leer, nicht ersetzt."""
+    import makro_daten as md
+    idx = pd.date_range("2020-01-01", periods=30, freq="MS")
+    stand = pd.Series(100 * 1.01 ** np.arange(30), index=idx)
+    stand.iloc[20:] *= 1.5                                  # Neuabgrenzung: Stand springt um 50 %, ...
+    fluss = stand.diff()
+    fluss.iloc[20] = stand.iloc[19] * 0.01                  # ... der Fluss enthält nur das echte Wachstum (1 %)
+    g = md.flow_growth(stand, fluss)
+    assert g.index[0] == idx[12] and g.iloc[-1] == pytest.approx((1.01 ** 12 - 1) * 100, abs=1e-9)
+    assert g.abs().max() < 13                               # kein Scheinwachstum von +50 %
+    y = md.yoy(stand)
+    b = md.ohne_bruch(y, "2021-09-01", "2022-08-01")
+    assert b.loc["2021-09-01":"2022-08-01"].isna().all() and b.attrs["luecken"]
+    rest = b.index[(b.index < "2021-09-01") | (b.index > "2022-08-01")]
+    assert b[rest].equals(y[rest])
+
+
 def test_makrodaten_struktur_und_plausibel():
     """makro.json: alle fuenf Grafiken, gueltige Daten, Realzins = Leitzins - Inflation, plausible Wertebereiche."""
     import json
@@ -449,17 +467,24 @@ def test_makrodaten_struktur_und_plausibel():
         pytest.skip("makro_daten.py noch nicht gelaufen")
     d = json.loads(f.read_text())
     neu = ["retail", "sent", "ind", "trade", "credit", "lend"]
-    assert set(d["charts"]) == {"infl", "core", "rate", "real", "yld", "spread", "curve", "gdp", "unr", "ca", "cmd", "debt", "cape",
-                                "buffett", *neu}
+    assert set(d["charts"]) == {"infl", "core", "rate", "real", "yld", "spread", "curve", "bip", "gdp", "unr", "ca", "cmd", "debt",
+                                "cape", "buffett", "geld", *neu}
     assert list(d["charts"])[-2:] == ["cape", "buffett"]           # Shiller-KGV und Buffett-Indikator am Ende
-    assert list(d["charts"])[-8:-2] == neu                         # Konjunktur-Grafiken direkt davor
+    assert list(d["charts"])[-9:-2] == [*neu, "geld"]              # Konjunktur-Grafiken und Geldmenge direkt davor
+    ks = list(d["charts"])
+    assert ks.index("bip") + 1 == ks.index("gdp")                  # BIP absolut direkt vor dem Wachstum
+    # BIP (Weltbank): USA zum Wechselkurs = zur Kaufkraft (Bezugsland), über 25 Billionen $; Geldmenge je Land
+    bu = d["charts"]["bip"]["series"]
+    assert bu["USD_fx"]["v"][-1] == pytest.approx(bu["USD_ppp"]["v"][-1], rel=1e-6) and bu["USD_fx"]["v"][-1] > 25000
+    g = d["charts"]["geld"]["series"]
+    assert {"USD_M2", "EUR_M3", "GBP_M4", "CHF_M3", "CAD_B", "AUD_B", "JPY_M3", "NZD_M3", "CNY_M2", "DEU_M3"} <= set(g)
     b = d["charts"]["buffett"]["series"]["USD"]                    # Gegenrechnung: Dotcom-Hoch 1. Q. 2000 rund 163 %
     assert dict(zip(b["d"], b["v"]))["2000-01"] == pytest.approx(162.6, abs=3)
     assert {c["id"] for c in d["countries"]} >= {"USD", "EUR", "CNY"}
     refs = {r["lab"].split(":")[0]: r["v"] for r in d["charts"]["cape"]["refs"]}
     assert refs["Rekord 12/1999"] == pytest.approx(44.2, abs=0.3) and refs["Hoch 09/1929"] == pytest.approx(32.6, abs=0.3)
     for k, ch in d["charts"].items():
-        mind = {"cape": 1, "spread": 7, "curve": 7, "lend": 4, "ind": 10, "sent": 20, "trade": 20, "credit": 20}.get(k, 8)
+        mind = {"cape": 1, "spread": 7, "curve": 7, "lend": 4, "bip": 18, "geld": 25, "ind": 10, "sent": 20, "trade": 20, "credit": 20}.get(k, 8)
         assert len(ch["series"]) >= mind, k   # CAPE: nur S&P 500; Kreditnachfrage: nur USA und Euroraum
         for cid, s in ch["series"].items():
             assert len(s["d"]) == len(s["v"]) and s["d"] == sorted(s["d"]), (k, cid)
@@ -468,7 +493,7 @@ def test_makrodaten_struktur_und_plausibel():
                    "core": (-15, 60), "spread": (-20, 20), "curve": (-8, 8), "gdp": (-30, 30), "ca": (-25, 25),
                    "debt": (0, 300), "cmd": (-100, 100000), "cape": (3, 60), "retail": (-60, 100), "sent": (85, 115),
                    "ind": (-60, 100), "trade": (-80, 400), "credit": (-20, 130), "lend": (-100, 100),
-                   "buffett": (1, 400)}[k]
+                   "buffett": (1, 400), "bip": (0, 80000), "geld": (-40, 250)}[k]
             assert lim[0] <= min(v) and max(v) <= lim[1], (k, cid, min(v), max(v))
     # Renditen: je Land die 10-J-Reihe, dazu 2/5/30 J wo verfuegbar
     y = d["charts"]["yld"]["series"]

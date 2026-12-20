@@ -2514,7 +2514,7 @@ window.mdChartsView = async function (cfg) {
         // Laender ohne frei abrufbare Reihe: ausgegraut mit Grund (Antippen zeigt ihn), damit sie nicht einfach fehlen
         + M.countries.filter(c => !cids.includes(c.id)).map(c => [c, (ch.gaps || []).find(g => g.startsWith(c.label + ':'))]).filter(([, g]) => g)
           .map(([c, g]) => `<button type="button" class="mdc mdc-nodata" data-gap="${esc(g)}" title="${esc(g)}" aria-label="${esc(short(c.id))}: keine Daten – Grund anzeigen"><i></i>${short(c.id)} – keine Daten</button>`).join('');
-    const tens = mu ? `<div class="fld"><label>${mu.name}</label><div class="seg" data-ctl="ten">${mu.opts.map(t => `<button type="button" data-v="${t}" aria-pressed="${st.ten.includes(t)}"><svg width="22" height="8" aria-hidden="true" style="margin-right:5px;vertical-align:middle"><line x1="0" x2="22" y1="4" y2="4" stroke="currentColor" stroke-width="1.8" ${dashOf(k, t) ? `stroke-dasharray="${dashOf(k, t)}"` : ''}/></svg>${mu.lab(t)}</button>`).join('')}</div></div>` : '';
+    const tens = mu ? `<div class="fld"><label>${mu.name}</label><div class="seg" data-ctl="ten">${mu.opts.map(t => `<button type="button" data-v="${t}" aria-pressed="${st.ten.includes(t)}"><svg width="22" height="8" aria-hidden="true" style="margin-right:5px;vertical-align:middle"><line x1="0" x2="22" y1="4" y2="4" stroke="currentColor" stroke-width="1.8" ${dashOf(k, t) ? `stroke-dasharray="${dashOf(k, t)}"` : ''}/></svg>${mu.lab(t)}</button>`).join('')}${mu.opts.length >= 5 ? `<button type="button" data-v="*" title="alle Stufen zeigen; danach zeigt ein Klick auf eine Stufe nur diese" aria-pressed="${mu.opts.every(t => st.ten.includes(t))}">Alle</button>` : ''}</div></div>` : '';
     return `<section class="panel" data-key="${k}"><div class="ph"><span>${esc(ch.title)}</span><span class="eyebrow">${esc(ch.unit)}</span></div>
       <div class="pb">
         ${k === 'cape' || (ITEMS && cids.length < 2) ? '' : `<div class="filters"><div class="fld"><label>${isC ? 'Rohstoffe' : ITEMS ? 'Reihen' : 'Länder'}</label><div class="seg" data-ctl="on">${chips}</div><div class="md-gaphint dim" hidden></div></div>${tens}</div>`}
@@ -2540,11 +2540,16 @@ window.mdChartsView = async function (cfg) {
     sec.querySelectorAll('.seg[data-ctl] button:not(.mdc-nodata)').forEach(b => b.addEventListener('click', () => {
       const ctl = b.parentElement.dataset.ctl;
       if (ctl === 'on') { const id = b.dataset.id; st.on = st.on.includes(id) ? st.on.filter(x => x !== id) : [...st.on, id]; }
-      else if (ctl === 'ten') { const t = b.dataset.v; st.ten = st.ten.includes(t) ? st.ten.filter(x => x !== t) : [...st.ten, t]; }
+      else if (ctl === 'ten') {
+        // „Alle“ wählt jede Stufe (nochmals: zurück zur Vorgabe); sind alle gewählt, zeigt ein Klick auf eine Stufe nur diese
+        // (nur bei Grafiken mit dem Knopf „Alle“, ab 5 Stufen; die übrigen schalten wie bisher einzeln um)
+        const t = b.dataset.v, mu = MULTI[k], alle = mu.opts.length >= 5 && mu.opts.every(x => st.ten.includes(x));
+        st.ten = t === '*' ? (alle ? [...mu.def] : [...mu.opts]) : alle ? [t] : st.ten.includes(t) ? st.ten.filter(x => x !== t) : [...st.ten, t];
+      }
       else st[ctl] = b.dataset.v;
       sec.querySelectorAll('.seg[data-ctl] button:not(.mdc-nodata)').forEach(x => {
         const c2 = x.parentElement.dataset.ctl;
-        x.setAttribute('aria-pressed', String(c2 === 'on' ? st.on.includes(x.dataset.id) : c2 === 'ten' ? st.ten.includes(x.dataset.v) : st[c2] === x.dataset.v));
+        x.setAttribute('aria-pressed', String(c2 === 'on' ? st.on.includes(x.dataset.id) : c2 === 'ten' ? (x.dataset.v === '*' ? MULTI[k].opts.every(y => st.ten.includes(y)) : st.ten.includes(x.dataset.v)) : st[c2] === x.dataset.v));
       });
       store.set(k, st); draw(k);
     }));
