@@ -1,6 +1,8 @@
 """Datenabruf fuer das Makro-ML-Cockpit (FRED, BIS, EZB, SIPRI).
 
-Alle Quellen sind kostenlos und brauchen keinen API-Key. Rohdaten werden
+Alle Quellen sind kostenlos. FRED/ALFRED: ist die Umgebungsvariable FRED_API_KEY gesetzt (kostenloser Schluessel,
+fredaccount.stlouisfed.org), laufen alle Abrufe ueber die offizielle Schnittstelle api.stlouisfed.org; sonst wie
+bisher ueber die CSV-Downloads der Webseite (seit 18.12.2026 fuer automatische Abrufe gesperrt). Rohdaten werden
 in ``cache/`` abgelegt; ``refresh=True`` laedt neu, sonst wird der Cache
 genutzt, wenn er juenger als ``max_age_h`` Stunden ist.
 """
@@ -8,6 +10,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import threading
 import time
 import urllib.error
@@ -32,6 +35,74 @@ def note_fallback(path: Path, err: Exception | str) -> None:
     except OSError:
         seit = None
     FALLBACKS[path.name] = {"seit": seit, "grund": f"Quelle nicht erreichbar ({type(err).__name__ if isinstance(err, Exception) else err}) – letzter Stand weiterverwendet"}
+
+
+# ------------------------------------------------------------------ FRED-Schnittstelle (api.stlouisfed.org)
+FRED_API = "https://api.stlouisfed.org/fred/"
+_FRED_LOCK = threading.Lock()
+_FRED_LAST = [0.0]
+FRED_MIN_ABSTAND = 0.55        # Sekunden zwischen zwei Anfragen (Grenze der Schnittstelle: 120 je Minute)
+
+
+def fred_key() -> str | None:
+    """Schluessel aus der Umgebung (wird nie gespeichert, protokolliert oder in Fehlermeldungen genannt)."""
+    k = os.environ.get("FRED_API_KEY", "").strip()
+    return k or None
+
+
+class FredApiError(RuntimeError):
+    pass
+
+
+def fred_api(endpoint: str, params: dict, tries: int = 5) -> dict:
+    """Eine Anfrage an die FRED-Schnittstelle (JSON). Haelt den Mindestabstand ein, wiederholt bei 429/5xx und
+    Netzfehlern. Fehlermeldungen enthalten nie die Adresse (dort steht der Schluessel)."""
+    import urllib.parse
+    key = fred_key()
+    if not key:
+        raise FredApiError("FRED_API_KEY nicht gesetzt")
+    url = FRED_API + endpoint + "?" + urllib.parse.urlencode({**params, "api_key": key, "file_type": "json"})
+    last = "?"
+    for i in range(tries):
+        with _FRED_LOCK:
+            wait = _FRED_LAST[0] + FRED_MIN_ABSTAND - time.time()
+            if wait > 0:
+                time.sleep(wait)
+            _FRED_LAST[0] = time.time()
+        try:
+            return json.loads(urllib.request.urlopen(urllib.request.Request(url), timeout=90).read())
+        except urllib.error.HTTPError as e:
+            last = f"HTTP {e.code}"
+            if e.code == 400 or e.code == 404:       # unbekannte Reihe / ungueltige Anfrage: Wiederholen hilft nicht
+                try:
+                    msg = json.loads(e.read()).get("error_message", "")
+                except Exception:
+                    msg = ""
+                raise FredApiError(f"FRED {endpoint} {params.get('series_id', '')}: {last} {msg}".strip()) from None
+        except Exception as e:
+            last = type(e).__name__
+        time.sleep(min(30, 2 ** (i + 1)))
+    raise FredApiError(f"FRED {endpoint} {params.get('series_id', '')}: {last}")
+
+
+def fred_csv_api(series_id: str) -> bytes:
+    """Ganze Reihe ueber die Schnittstelle, als CSV im Format des Webseiten-Downloads (observation_date,<ID>)."""
+    rows, offset = [], 0
+    while True:
+        d = fred_api("series/observations", {"series_id": series_id, "limit": 100000, "offset": offset})
+        obs = d.get("observations", [])
+        rows += obs
+        if len(obs) < 100000:
+            break
+        offset += len(obs)
+    if not rows:
+        raise FredApiError(f"FRED {series_id}: keine Werte")
+    out = io.StringIO()
+    out.write(f"observation_date,{series_id}\n")
+    for o in rows:
+        v = o.get("value", ".")
+        out.write(f"{o['date']},{'' if v == '.' else v}\n")
+    return out.getvalue().encode()
 
 
 def _download(url: str, tries: int = 4, headers: dict | None = None) -> bytes:
@@ -98,6 +169,9 @@ def vorab_laden(threads: int = 6) -> tuple[int, int]:
     def eins(item):
         name, url = item
         try:
+            if fred_key() and "fred.stlouisfed.org/graph/fredgraph.csv" in url:
+                _write(CACHE / name, fred_csv_api(name[len("fred_"):-len(".csv")]))
+                return 1
             _write(CACHE / name, _valid(_download(url, tries=2), url))
             return 1
         except Exception:
@@ -139,9 +213,32 @@ def to_json(obj) -> str:
     return json.dumps(clean(obj), ensure_ascii=False, allow_nan=False)
 
 
+def _fred_cached(series_id: str, refresh: bool, max_age_h: float = 20) -> bytes:
+    """Wie _cached, aber ueber die FRED-Schnittstelle (gleiche Datei, gleiches Format, gleicher Rueckgriff)."""
+    name = f"fred_{series_id}.csv"
+    path = CACHE / name
+    ABRUFE[name] = f"https://fred.stlouisfed.org/graph/fredgraph.csv?id={series_id}"   # ohne Schluessel
+    if path.exists() and not refresh and time.time() - path.stat().st_mtime < max_age_h * 3600:
+        return path.read_bytes()
+    if path.exists() and refresh and path.stat().st_mtime >= LAUF_START:
+        return path.read_bytes()
+    try:
+        raw = fred_csv_api(series_id)
+        _write(path, raw)
+        return raw
+    except Exception as e:
+        if path.exists():
+            note_fallback(path, e)
+            return path.read_bytes()
+        raise
+
+
 def fred(series_id: str, refresh: bool = False) -> pd.Series:
-    raw = _cached(f"fred_{series_id}.csv",
-                  f"https://fred.stlouisfed.org/graph/fredgraph.csv?id={series_id}", refresh)
+    if fred_key():
+        raw = _fred_cached(series_id, refresh)
+    else:
+        raw = _cached(f"fred_{series_id}.csv",
+                      f"https://fred.stlouisfed.org/graph/fredgraph.csv?id={series_id}", refresh)
     df = pd.read_csv(io.BytesIO(raw))
     df.columns = ["date", "v"]
     s = pd.Series(pd.to_numeric(df["v"], errors="coerce").values,
@@ -312,11 +409,14 @@ def cftc_net(code: str, refresh: bool = False) -> pd.DataFrame:
 def alfred_vintages(series_id: str, vintage_dates: list[pd.Timestamp], refresh: bool = False) -> pd.DataFrame:
     """ALFRED-Echtzeitdaten: je Datenstand (Spalte) die damals veroeffentlichte Reihe.
 
-    Abruf ohne API-Key ueber den ALFRED-CSV-Download, 12 Datenstaende je Anfrage.
+    Mit FRED_API_KEY ueber die Schnittstelle (_alfred_api), sonst ueber den ALFRED-CSV-Download, 12 Datenstaende je
+    Anfrage.
     Alte Datenstaende aendern sich nie und werden dauerhaft im Cache gehalten; die
     letzten zwei werden bei ``refresh`` neu geladen.
     """
     path = CACHE / f"alfred_{series_id}.csv"
+    if fred_key():
+        return _alfred_api(series_id, vintage_dates, refresh)
     have = pd.read_csv(path, index_col=0, parse_dates=True) if path.exists() else pd.DataFrame()
     want = [pd.Timestamp(v).strftime("%Y-%m-%d") for v in vintage_dates]
     # Datenstaende, die ALFRED mit 404 beantwortet hat und die vor dem ersten vorhandenen Stand der Reihe liegen, gibt es
@@ -380,3 +480,52 @@ def alfred_vintages(series_id: str, vintage_dates: list[pd.Timestamp], refresh: 
         if prev:
             out[w] = have[w] if w in have.columns else have[prev[-1]]
     return pd.DataFrame(out, index=have.index)
+
+
+def alfred_staende(hist: pd.DataFrame, want: list[str]) -> pd.DataFrame:
+    """Aus der Revisionsgeschichte (Spalten date, realtime_start, realtime_end, value) je Stichtag w die Reihe, wie sie
+    an w bekannt war: der Wert, dessen Gueltigkeitszeitraum w enthaelt. Stichtage vor dem ersten Stand bleiben weg."""
+    rs, re_ = hist["realtime_start"].values, hist["realtime_end"].values
+    out = {}
+    for w in want:
+        m = (rs <= w) & (re_ >= w)
+        if m.any():
+            sub = hist.loc[m]
+            out[w] = pd.Series(sub["value"].values, index=pd.to_datetime(sub["date"].values))
+    df = pd.DataFrame(out)
+    return df[~df.index.duplicated(keep="last")].sort_index()
+
+
+def _alfred_api(series_id: str, vintage_dates: list[pd.Timestamp], refresh: bool) -> pd.DataFrame:
+    """Alle Datenstaende einer Reihe in einer Anfragefolge: series/observations mit realtime_start = erster Stichtag
+    (bzw. 1998) bis heute liefert jede Beobachtung mit ihrem Gueltigkeitszeitraum. Gespeichert wird die
+    Revisionsgeschichte (cache/alfred_api_<ID>.csv); ohne refresh und mit vorhandener Datei kein Abruf."""
+    want = [pd.Timestamp(v).strftime("%Y-%m-%d") for v in vintage_dates]
+    path = CACHE / f"alfred_api_{series_id}.csv"
+    if path.exists() and not refresh:
+        hist = pd.read_csv(path, dtype={"date": str, "realtime_start": str, "realtime_end": str})
+    elif path.exists() and refresh and path.stat().st_mtime >= LAUF_START:   # in diesem Lauf schon geladen
+        hist = pd.read_csv(path, dtype={"date": str, "realtime_start": str, "realtime_end": str})
+    else:
+        try:
+            rows, offset = [], 0
+            start = min(want) if want else "1998-01-01"
+            while True:
+                d = fred_api("series/observations", {"series_id": series_id, "realtime_start": start,
+                                                      "realtime_end": "9999-12-31", "limit": 100000, "offset": offset})
+                obs = d.get("observations", [])
+                rows += obs
+                if len(obs) < 100000:
+                    break
+                offset += len(obs)
+            hist = pd.DataFrame(rows, columns=["realtime_start", "realtime_end", "date", "value"])
+            if hist.empty:
+                raise FredApiError(f"ALFRED {series_id}: keine Werte")
+            _write(path, hist.to_csv(index=False).encode())
+        except Exception as e:
+            if not path.exists():
+                raise
+            note_fallback(path, e)
+            hist = pd.read_csv(path, dtype={"date": str, "realtime_start": str, "realtime_end": str})
+    hist = hist.assign(value=pd.to_numeric(hist["value"].replace(".", None), errors="coerce"))
+    return alfred_staende(hist, want)

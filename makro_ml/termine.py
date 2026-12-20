@@ -26,7 +26,7 @@ from zoneinfo import ZoneInfo
 
 import pandas as pd
 
-from data_sources import CACHE, _download, fred, note_fallback, to_json
+from data_sources import CACHE, _download, fred, fred_api, fred_key, note_fallback, to_json
 
 OUT = Path(__file__).parent / "output"
 BERLIN = ZoneInfo("Europe/Berlin")
@@ -181,8 +181,35 @@ def parse_fred_calendar(page: str) -> list[dict]:
     return rows
 
 
+def fred_calendar_api(start: date, end: date) -> list[dict]:
+    """Dieselben Termine über die FRED-Schnittstelle (releases/dates, auch künftige Termine ohne Daten)."""
+    import json
+    path = CACHE / f"termine_fred_{start}_{end}.json"
+    try:
+        rows, offset = [], 0
+        while True:
+            d = fred_api("releases/dates", {"realtime_start": str(start), "realtime_end": str(end), "limit": 1000,
+                                            "offset": offset, "sort_order": "asc",
+                                            "include_release_dates_with_no_data": "true"})
+            got = d.get("release_dates", [])
+            rows += got
+            if len(got) < 1000:
+                break
+            offset += len(got)
+        path.write_text(json.dumps(rows), encoding="utf-8")
+    except Exception:
+        if not path.exists():
+            raise
+        rows = json.loads(path.read_text(encoding="utf-8"))
+    return [dict(day=date.fromisoformat(r["date"]), rid=int(r["release_id"]), name=r["release_name"].strip())
+            for r in rows if start <= date.fromisoformat(r["date"]) <= end]
+
+
 def fred_calendar(start: date, end: date, max_pages: int = 20) -> list[dict]:
-    """Alle Seiten des FRED-Kalenders (50 Eintraege je Seite) laden und zusammen auswerten."""
+    """Alle Seiten des FRED-Kalenders (50 Eintraege je Seite) laden und zusammen auswerten (mit FRED_API_KEY über
+    die Schnittstelle)."""
+    if fred_key():
+        return fred_calendar_api(start, end)
     path = CACHE / f"termine_fred_{start}_{end}.html"
     base = f"https://fred.stlouisfed.org/releases/calendar?vs={start}&ve={end}"
     try:
