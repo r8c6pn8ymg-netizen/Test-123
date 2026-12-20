@@ -1,0 +1,17 @@
+{
+ "registrierung": "sha256:dff1e1337ea9f9782c474a9038b2064575bc8a1871b47d76882f341b7db81cdf",
+ "registrierung_datei": "makro_ml/research/VORAB_REGISTRIERUNG_andere_modelle.md",
+ "eingefroren_am": "2026-12-02",
+ "variante": "andere",
+ "test": "Binomial- und McNemar-Test auf nicht überlappenden Fenstern – empirisch geprüft, nicht exakt",
+ "korrektur": "Benjamini-Yekutieli",
+ "q": 0.1,
+ "auswahlzeitraum": "Prognosen ab 2008-01-04, Ergebnis vor 2022-01-01",
+ "familie": 2544,
+ "belastbar": [],
+ "n_bh_vergleich": 0,
+ "zufallskontrolle": {
+  "familie": 2304,
+  "belastbar": 0
+ }
+}

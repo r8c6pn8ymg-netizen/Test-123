@@ -1,0 +1,220 @@
+<title>Krypto-Konsens Bitcoin</title>
+<meta name="claude:search" content="Dunkles Analyse-Terminal für Bitcoin: ein Konsens-Kurschart mit rot-grünem Hintergrund, ein Ringdiagramm mit der Zahl bullischer Modelle und sechs Einzelindikatoren (Sentiment, Momentum, Crash-Warnung, HMM, ATR Flux, MS-AR) jeweils mit Schwelle 50 und Kursverlauf. Zeitraum wählbar, Werte per Mauszeiger, darunter Erklärungen und ein Backtest.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: ein Trading-Terminal, dicht und ruhig
+   IDEA Handelsterminal bei Nacht: Kurs vor rot-grünen Regimeflächen
+   PICTURE Konsens-Chart über volle Breite mit Regime-Hintergrund, daneben der Ring
+   COLOUR Grund #0c0e12, Schrift #e8eaee, grün #2fbf71, rot #e5484d, gelb #e6b422
+   TYPE Geist 600 + Geist
+   LAYOUT Laptop: Chart 2/3 + Ring 1/3, darunter 2 Spalten mit je 3 Indikatoren; Handy: alles untereinander */
+:root{color-scheme:dark;--bg:#0c0e12;--panel:#13161c;--edge:#232833;--ink:#e8eaee;--mut:#9aa3b2;--g:#2fbf71;--r:#e5484d;--y:#e6b422;--px:#f2f4f7}
+*{box-sizing:border-box;min-width:0}
+body{background:var(--bg);color:var(--ink);font:15px/1.5 Geist,system-ui,sans-serif;margin:0;overflow-x:clip}
+.band{padding-block:20px;padding-left:max(4vw,16px,env(safe-area-inset-left,0px));padding-right:max(4vw,16px,env(safe-area-inset-right,0px));max-width:1400px;margin:0 auto}
+h1{font-size:clamp(28px,3.4vw,40px);line-height:1.08;letter-spacing:-.02em;margin:0 0 6px;font-weight:600}
+h2{font-size:18px;margin:0;font-weight:600}
+h3{font-size:22px;margin:28px 0 8px;font-weight:600}
+.lead{color:var(--mut);margin:0;max-width:75ch}
+.top{display:flex;flex-wrap:wrap;gap:16px 28px;align-items:end;justify-content:space-between}
+.figs{display:flex;flex-wrap:wrap;gap:8px 28px}
+.figs div{white-space:nowrap}.figs b{display:block;font-size:24px;font-weight:600}.figs span{color:var(--mut);font-size:13px}
+.seg{display:inline-flex;border:1px solid var(--edge);border-radius:8px;overflow:hidden}
+.seg button{background:none;border:0;color:var(--mut);font:inherit;font-size:14px;padding:8px 14px;min-height:40px;cursor:pointer}
+.seg button[aria-pressed=true]{background:#232833;color:var(--ink)}
+.seg button:focus-visible{outline:2px solid var(--ink);outline-offset:-2px}
+.grid1{display:grid;grid-template-columns:minmax(0,2.2fr) minmax(0,1fr);gap:12px;margin-top:16px}
+.grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:12px}
+.p{background:var(--panel);border:1px solid var(--edge);border-radius:10px;padding:14px 14px 10px}
+.p .h{display:flex;justify-content:space-between;gap:10px;align-items:baseline;flex-wrap:wrap}
+.p .sub{color:var(--mut);font-size:13px;margin:2px 0 6px}
+.val{font-size:14px;white-space:nowrap;padding:2px 8px;border-radius:6px}
+.fig{position:relative;height:230px}.big{height:380px}
+.fig>svg{position:absolute;inset:0;width:100%;height:100%}
+svg text{fill:var(--mut);font-size:12px;font-family:Geist,system-ui,sans-serif}
+.tip{position:absolute;pointer-events:none;background:#1c2029;border:1px solid var(--edge);border-radius:8px;padding:6px 10px;font-size:13px;white-space:nowrap;z-index:2}
+.tip[hidden]{display:none}
+.donut{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;height:380px}
+.legend{display:flex;gap:14px;flex-wrap:wrap;justify-content:center;font-size:13px;color:var(--mut)}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px;vertical-align:-1px}
+.list{list-style:none;padding:0;margin:0;width:100%;max-width:300px;font-size:14px}
+.list li{display:flex;justify-content:space-between;border-top:1px solid var(--edge);padding:5px 0}
+.ex{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:12px 28px;color:var(--mut)}
+.ex p{margin:0}.ex b{color:var(--ink)}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;font-size:14px;width:100%}
+th,td{padding:7px 10px;text-align:right;border-bottom:1px solid var(--edge);white-space:nowrap}
+th:first-child,td:first-child{text-align:left}
+th{color:var(--mut);font-weight:500}
+.note{color:var(--mut);font-size:13px;margin-top:8px;max-width:95ch}
+@media(max-width:900px){.grid1,.grid2{grid-template-columns:minmax(0,1fr)}.donut{height:auto;padding:8px 0}.big{height:300px}}
+@media(max-width:600px){table{font-size:13px}th,td{padding:6px 5px}}
+</style>
+
+<div class="band">
+  <div class="top">
+    <div>
+      <h1 id="title">Bitcoin-Konsens</h1>
+      <p class="lead" id="lead">Lade Daten …</p>
+    </div>
+    <div class="figs" id="figs"></div>
+  </div>
+  <div style="margin-top:14px;display:flex;gap:12px;flex-wrap:wrap;align-items:center">
+    <span style="color:var(--mut);font-size:14px">Zeitraum</span>
+    <div class="seg" id="range"><button data-y="1">1 J</button><button data-y="3">3 J</button><button data-y="5">5 J</button><button data-y="0">Max</button></div>
+  </div>
+  <div class="grid1">
+    <section class="p"><div class="h"><h2>Konsens</h2><span class="sub" style="margin:0">Regime-Farbe + Bitcoin-Kurs (log)</span></div><div class="fig big" id="c_kons"></div></section>
+    <section class="p"><div class="h"><h2>Ausrichtung</h2><span class="sub" style="margin:0" id="bias"></span></div><div class="donut" id="donut"></div></section>
+  </div>
+  <div class="grid2" id="panels"></div>
+
+  <h3>Was die sechs Grafen messen</h3>
+  <div class="ex">
+    <p><b>Sentiment (Risikotoleranz).</b> Wie viel Risiko Anleger eingehen wollen: Crypto Fear &amp; Greed (alternative.me), Google-Suche nach „Bitcoin“ (Google Trends) und Handelsvolumen gegenüber dem Halbjahr. Jeder Teil als Perzentil der letzten 365 Tage, gemittelt.</p>
+    <p><b>Momentum.</b> Zur Hälfte Kursmomentum (Veränderung über 14, 30 und 90 Tage, Abstand zum 50-Tage-Schnitt), zur Hälfte das Sentiment – wie im Video beschrieben.</p>
+    <p><b>Crash-Warnung.</b> Volatilität, ihr Anstieg gegenüber 90 Tagen, Kurssprünge der letzten Woche, schwaches 30-Tage-Momentum, hohe Funding-Raten (Deribit-Perpetual) und Angst. <b>Über 50 = rot</b>, hier ist die Logik umgekehrt.</p>
+    <p><b>HMM.</b> Ein Hidden-Markov-Modell mit zwei Zuständen liest die ersten drei Grafen und die 7-Tage-Rendite. Es wird jedes Jahr nur mit Vergangenheitsdaten neu geschätzt; gezeigt ist die Wahrscheinlichkeit des Bullen-Zustands. Darum springt es oft hart zwischen 0 und 100.</p>
+    <p><b>ATR Flux.</b> Average True Range kurz gegen lang (Kompression oder Expansion) mal Richtung (Abstand zum 20-Tage-Schnitt). Reagiert schneller als Momentum und dreht oft als erster.</p>
+    <p><b>MS-AR.</b> Markov-Switching-Modell auf Tagesrenditen mit ruhigem und wildem Regime; die Wahrscheinlichkeit des ruhigen Regimes, gemittelt mit ATR Flux.</p>
+    <p><b>Ring und Hintergrund.</b> Gezählt wird, wie viele der sechs gerade bullisch sind; im Ring gelb = weniger als 2 Punkte von der Schwelle entfernt. 4 bis 6 = grüner Hintergrund (long-Ausrichtung), 0 bis 2 = rot (short-Ausrichtung), genau 3 = gelb (unentschieden).</p>
+  </div>
+
+  <h3>Backtest: nur long, wenn bullisch</h3>
+  <div class="scroll"><table id="bt"></table></div>
+  <p class="note">Signal am Tagesschluss, Position ab dem Folgetag, 0,1 % Kosten je Wechsel, keine Finanzierung. 2016–2021 ist nicht echt außerhalb der Stichprobe, weil die Formeln in Kenntnis der Bitcoin-Geschichte gewählt wurden. Zufallstest (1000 verschobene Signale): <span id="pv">–</span>. Der Konsens vermeidet vor allem große Verluste, ist aber kein belastbares Renditesignal.</p>
+  <p class="note">Eigene Nachbildung nach dem Transkript eines Videos; die Original-Formeln sind nicht veröffentlicht. Zur Zeit des Videos (Anfang Dezember 2025) ergibt diese Version ebenfalls 1 bullisch und 5 bärisch. Daten: Kurs Yahoo, Crypto Fear &amp; Greed alternative.me, Funding Deribit, Google Trends über SerpApi. Keine Anlageberatung.</p>
+  <p class="note" id="quellen"></p>
+</div>
+
+<script>
+{
+const IND = [
+  {k:'sent', n:'Sentiment', s:'Risikotoleranz + Kurs', c:'#f0a43a'},
+  {k:'mom', n:'Momentum', s:'Momentum-Bullen-Wahrscheinlichkeit + Kurs', c:'#7b97ee'},
+  {k:'crash', n:'Crash-Warnung', s:'Crash-Wahrscheinlichkeit + Kurs (über 50 = rot)', c:'#ef6b5f', inv:true},
+  {k:'hmm', n:'HMM', s:'HMM-Bullen-Wahrscheinlichkeit + Kurs', c:'#3ecf8e'},
+  {k:'atrf', n:'ATR Flux', s:'ATR-Kompression/Expansion + Kurs', c:'#4fc3d9'},
+  {k:'msar', n:'MS-AR', s:'Markov-Switching-AR (Volatilitäts-Regime) + Kurs', c:'#c9cf4e'}];
+const G = '#2fbf71', R = '#e5484d', Y = '#e6b422';
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const nf = (v, d=0) => v == null ? '–' : v.toLocaleString('de-DE', {minimumFractionDigits:d, maximumFractionDigits:d});
+const fd = s => s.split('-').reverse().join('.');
+let D, years = 1;
+try { const y = localStorage.getItem('krypto_y'); if (y !== null) years = +y; } catch (e) {}
+const bullOf = (ind, v) => v == null ? null : (ind.inv ? v < 50 : v > 50);
+const regime = n => n == null ? null : (n >= 4 ? 'g' : n <= 2 ? 'r' : 'y');
+const RC = {g:G, r:R, y:Y};
+
+function slice() {
+  const n = D.t.length; let i0 = 0;
+  if (years) { const c = new Date(D.t[n-1]); c.setFullYear(c.getFullYear() - years); const cs = c.toISOString().slice(0,10); i0 = D.t.findIndex(t => t >= cs); }
+  return [Math.max(0, i0), n - 1];
+}
+
+function chart(box, opt) {
+  const draw = () => {
+    const W = box.clientWidth, H = box.clientHeight, [i0, i1] = slice();
+    const L = 34, Rm = 64, T = 8, B = 22, pw = W - L - Rm, ph = H - T - B;
+    const N = i1 - i0, x = i => L + (i - i0) / Math.max(1, N) * pw;
+    const pr = D.close.slice(i0, i1 + 1).filter(v => v), lo = Math.log(Math.min(...pr)), hi = Math.log(Math.max(...pr));
+    const yp = v => T + (1 - (Math.log(v) - lo) / (hi - lo || 1)) * ph, yv = v => T + (1 - v / 100) * ph;
+    let s = '';
+    // Hintergrund-Regime als zusammenhängende Flächen
+    let st = i0, cur = opt.bg(i0);
+    for (let i = i0 + 1; i <= i1 + 1; i++) {
+      const c = i <= i1 ? opt.bg(i) : null;
+      if (c !== cur) { if (cur) s += `<rect x="${x(st).toFixed(1)}" y="${T}" width="${Math.max(1, x(i) - x(st)).toFixed(1)}" height="${ph}" fill="${cur}" opacity=".22"/>`; st = i; cur = c; }
+    }
+    // Achsen
+    const step = Math.max(1, Math.round(N / Math.max(2, Math.floor(pw / 90))));
+    for (let i = i0; i <= i1; i += step) s += `<text x="${x(i)}" y="${H - 6}" text-anchor="middle">${D.t[i].slice(0, 7).split('-').reverse().join('.')}</text>`;
+    for (let k = 0; k <= 4; k++) { const v = Math.exp(lo + (hi - lo) * k / 4); s += `<text x="${W - Rm + 6}" y="${(yp(v) + 4).toFixed(1)}">$${nf(v >= 1000 ? Math.round(v / 100) * 100 : v)}</text>`; }
+    if (opt.ind) {
+      for (const v of [0, 50, 100]) s += `<text x="${L - 6}" y="${yv(v) + 4}" text-anchor="end">${v}</text>`;
+      s += `<line x1="${L}" x2="${L + pw}" y1="${yv(50)}" y2="${yv(50)}" stroke="#9aa3b2" stroke-dasharray="4 4" stroke-width="1"/>`;
+    }
+    // Kurs
+    let pth = '';
+    for (let i = i0; i <= i1; i++) if (D.close[i]) pth += (pth ? 'L' : 'M') + x(i).toFixed(1) + ' ' + yp(D.close[i]).toFixed(1);
+    if (opt.ind) {
+      s += `<path d="${pth}" fill="none" stroke="var(--px)" stroke-width="1.3" opacity=".85"/>`;
+      let q = '';
+      for (let i = i0; i <= i1; i++) { const v = D[opt.ind.k][i]; if (v == null) { q += ''; continue; } q += (q && D[opt.ind.k][i-1] != null ? 'L' : 'M') + x(i).toFixed(1) + ' ' + yv(v).toFixed(1); }
+      s += `<path d="${q}" fill="none" stroke="${opt.ind.c}" stroke-width="1.6"/>`;
+    } else {
+      // Konsens: Kurslinie in der Regimefarbe
+      let seg = '', col = null;
+      for (let i = i0; i <= i1; i++) {
+        const c = RC[regime(D.n[i])] || '#9aa3b2';
+        if (c !== col) { if (seg) s += `<path d="${seg}" fill="none" stroke="${col}" stroke-width="2"/>`; seg = i > i0 ? 'M' + x(i - 1).toFixed(1) + ' ' + yp(D.close[i - 1]).toFixed(1) : ''; col = c; }
+        seg += (seg ? 'L' : 'M') + x(i).toFixed(1) + ' ' + yp(D.close[i]).toFixed(1);
+      }
+      if (seg) s += `<path d="${seg}" fill="none" stroke="${col}" stroke-width="2"/>`;
+    }
+    s += `<line id="cx" x1="0" x2="0" y1="${T}" y2="${T + ph}" stroke="#e8eaee" stroke-width="1" opacity="0"/><rect x="${L}" y="${T}" width="${pw}" height="${ph}" fill="transparent"/>`;
+    box.innerHTML = `<svg>${s}</svg><div class="tip" hidden></div>`;
+    const svg = box.firstChild, tip = box.lastChild, cx = svg.querySelector('#cx');
+    const move = ev => {
+      const r = svg.getBoundingClientRect(), px = (ev.touches ? ev.touches[0].clientX : ev.clientX) - r.left;
+      const i = Math.min(i1, Math.max(i0, Math.round(i0 + (px - L) / pw * N)));
+      cx.setAttribute('x1', x(i)); cx.setAttribute('x2', x(i)); cx.setAttribute('opacity', '.5');
+      let h = `<div>${fd(D.t[i])}</div><div>Kurs <b>$${nf(D.close[i])}</b></div>`;
+      if (opt.ind) h += `<div>${esc(opt.ind.n)} <b>${nf(D[opt.ind.k][i], 1)}</b></div>`;
+      else h += `<div>Bullisch <b>${nf(D.n[i])} von 6</b></div>`;
+      tip.innerHTML = h; tip.hidden = false;
+      const tw = tip.offsetWidth; tip.style.left = Math.min(W - tw - 4, Math.max(4, x(i) + 12)) + 'px'; tip.style.top = (T + 4) + 'px';
+    };
+    svg.addEventListener('pointermove', move); svg.addEventListener('pointerleave', () => { tip.hidden = true; cx.setAttribute('opacity', '0'); });
+  };
+  const ro = new ResizeObserver(draw); ro.observe(box);
+  return draw;
+}
+
+function donut() {
+  const i = D.t.length - 1, cnt = {g:0, r:0, y:0};
+  IND.forEach(ind => { const v = D[ind.k][i]; if (v == null) return; if (Math.abs(v - 50) < 2) cnt.y++; else bullOf(ind, v) ? cnt.g++ : cnt.r++; });
+  const tot = 6, R0 = 70, C = 2 * Math.PI * R0; let off = 0, arcs = '';
+  for (const [k, col] of [['g', G], ['r', R], ['y', Y]]) {
+    const len = cnt[k] / tot * C; if (!len) continue;
+    arcs += `<circle r="${R0}" cx="100" cy="100" fill="none" stroke="${col}" stroke-width="26" stroke-dasharray="${Math.max(0, len - 3)} ${C}" stroke-dashoffset="${-off}" transform="rotate(-90 100 100)"/>`; off += len;
+  }
+  const reg = regime(D.n[i]);
+  document.getElementById('bias').textContent = reg === 'g' ? 'Ausrichtung: bullisch' : reg === 'r' ? 'Ausrichtung: bärisch' : 'Ausrichtung: unentschieden';
+  document.getElementById('donut').innerHTML = `<svg viewBox="0 0 200 200" width="200" height="200" role="img" aria-label="${cnt.g} bullisch, ${cnt.r} bärisch, ${cnt.y} unentschieden">${arcs}<text x="100" y="98" text-anchor="middle" style="font-size:40px;fill:#e8eaee;font-weight:600">${cnt.g}</text><text x="100" y="120" text-anchor="middle" style="font-size:13px">von 6 bullisch</text></svg>
+    <div class="legend"><span><i style="background:${G}"></i>Bullisch ${cnt.g}</span><span><i style="background:${R}"></i>Bärisch ${cnt.r}</span><span><i style="background:${Y}"></i>Unentschieden ${cnt.y}</span></div>
+    <ul class="list">${IND.map(ind => { const v = D[ind.k][i], b = bullOf(ind, v), u = Math.abs(v - 50) < 2; return `<li><span>${esc(ind.n)}</span><span style="color:${u ? Y : b ? G : R}">${nf(v, 0)} · ${u ? 'knapp ' : ''}${b ? 'bullisch' : 'bärisch'}</span></li>`; }).join('')}</ul>`;
+}
+
+function render() {
+  document.querySelectorAll('#range button').forEach(b => b.setAttribute('aria-pressed', +b.dataset.y === years));
+  draws.forEach(f => f());
+}
+
+const draws = [];
+fetch('bitcoin.json').then(r => r.json()).then(d => {
+  D = d; const i = D.t.length - 1, reg = regime(D.n[i]);
+  const word = reg === 'g' ? 'grün (bullisch)' : reg === 'r' ? 'rot (bärisch)' : 'gelb (unentschieden)';
+  document.getElementById('title').textContent = `Bitcoin-Konsens ${reg === 'g' ? 'grün' : reg === 'r' ? 'rot' : 'gelb'}: ${nf(D.n[i])} von 6 bullisch`;
+  document.getElementById('lead').textContent = `Stand ${fd(D.stand)}. Der Konsens ist ${word}. Sechs Indikatoren mit Schwelle 50, Hintergrund nach Mehrheit.`;
+  const ch30 = (D.close[i] / D.close[i - 30] - 1) * 100;
+  document.getElementById('figs').innerHTML = `<div><b>$${nf(D.close[i])}</b><span>Bitcoin, 30 Tage ${ch30 >= 0 ? '+' : ''}${nf(ch30, 1)} %</span></div><div><b>${D.heute.fng}</b><span>Crypto Fear &amp; Greed (${fd(D.heute.fng_d)})</span></div><div><b>${nf(D.heute.funding8h_pct, 4)} %</b><span>Funding je 8 Std. (Deribit)</span></div>`;
+  draws.push(chart(document.getElementById('c_kons'), {bg: k => RC[regime(D.n[k])] || null}));
+  const P = document.getElementById('panels');
+  P.innerHTML = IND.map(ind => { const v = D[ind.k][i], b = bullOf(ind, v); return `<section class="p"><div class="h"><h2>${esc(ind.n)}</h2><span class="val" style="background:${b ? G : R}33;color:${b ? G : R}">${nf(v, 0)} · ${b ? 'bullisch' : 'bärisch'}</span></div><div class="sub">${esc(ind.s)} · Schwelle 50</div><div class="fig" id="c_${ind.k}"></div></section>`; }).join('');
+  IND.forEach(ind => draws.push(chart(document.getElementById('c_' + ind.k), {ind, left: true, bg: k => { const b = bullOf(ind, D[ind.k][k]); return b == null ? null : b ? G : R; }})));
+  donut();
+  const NM = {sent:'Sentiment', mom:'Momentum', crash:'Crash-Warnung', hmm:'HMM', atrf:'ATR Flux', msar:'MS-AR', konsens:'Konsens (4 von 6)'};
+  const c = o => `${nf(o.cagr, 1)} %</td><td>${nf(o.sharpe, 2)}</td><td>${nf(o.dd, 1)} %`;
+  document.getElementById('bt').innerHTML = `<thead><tr><th>Signal</th><th>2016–21 Rendite p. a.</th><th>Sharpe</th><th>Max. Verlust</th><th>2022–26 Rendite p. a.</th><th>Sharpe</th><th>Max. Verlust</th></tr></thead><tbody>${D.bt.map(b => `<tr${b.k === 'konsens' ? ' style="font-weight:600"' : ''}><td>${NM[b.k]}</td><td>${c(b.is)}</td><td>${c(b.oos)}</td></tr>`).join('')}<tr style="color:var(--mut)"><td>Nur halten</td><td>${c(D.bt[0].is_bh)}</td><td>${c(D.bt[0].oos_bh)}</td></tr></tbody>`;
+  const pv = v => v < 0.05 ? `signifikant (p = ${nf(v, 3)})` : `nicht signifikant (p = ${nf(v, 2)})`;
+  document.getElementById('pv').textContent = `2016–2021 ${pv(D.p.is)}, ab 2022 ${pv(D.p.oos)}`;
+  const qs = D.quellen_stand || {}, NQ = {kurs:'Kurs', fng:'Fear & Greed', funding:'Funding', trends:'Google Trends'};
+  document.getElementById('quellen').textContent = `Aktualisiert ${D.erzeugt}. Quellen: ` + Object.keys(NQ).map(k => `${NQ[k]} ${qs[k] === 'heute' ? 'heute' : 'Alt vom ' + fd(qs[k] || '')}`).join(' · ') + '. Die unfertige Tageskerze von heute ist nicht enthalten.';
+  render();
+}).catch(e => { document.getElementById('lead').textContent = 'Daten konnten nicht geladen werden.'; });
+document.getElementById('range').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; years = +b.dataset.y; try { localStorage.setItem('krypto_y', years); } catch (er) {} render(); });
+}
+</script>

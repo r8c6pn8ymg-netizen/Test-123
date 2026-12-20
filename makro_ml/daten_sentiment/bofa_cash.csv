@@ -1,0 +1,84 @@
+date,bofa_cash,quelle
+2020-01-01,4.2,"MaceNews Jan 2020; Feb-Bericht: 'von 4,2 % im Januar' (thinkadvisor 2020-01-22)"
+2020-02-01,4.0,"thinkadvisor.com/2020/02/19 (4,0 % von 4,2 %); Maerz-Bericht 'von 4 % auf 5,1 %'"
+2020-03-01,5.1,"thinkadvisor.com/2020/03/17 (5,1 % von 4,0 %)"
+2020-04-01,5.9,"business-standard.com 2020-04-15 (5,9 % von 5,1 %)"
+2020-05-01,5.7,"thinkadvisor.com/2020/05/21; business-standard.com 2020-05-19 (5,7 % von 5,9 %)"
+2020-06-01,4.7,"marketrealist.com 2020/06; Juli-Bericht 'von 4,7 % im Juni'"
+2020-07-01,4.9,"bloomberg.com 2020-07-14 (4,9 % von 4,7 %)"
+2020-08-01,4.6,"thinkadvisor.com/2020/08/19 (4,6 % von 4,9 %)"
+2020-09-01,4.8,"thinkadvisor.com/2020/11/18 (Sep 4,8 / Okt 4,4 / Nov 4,1)"
+2020-10-01,4.4,"thinkadvisor.com/2020/11/18 (4,1 % von 4,4 % im Oktober)"
+2020-11-01,4.1,thinkadvisor.com/2020/11/18
+2020-12-01,4.0,"yahoo.com 'Going all-in' Jan 2021 (3,9 % von 4 % Dez und 4,1 % Nov)"
+2021-01-01,3.9,yahoo.com 'Going all-in' Jan 2021; sharecast.com
+2021-02-01,3.8,"thinkadvisor.com/2021/02/16 (3,8 %, tiefster Stand seit Maerz 2013)"
+2021-03-01,4.0,"MaceNews Mai 2021 ('erstmals seit Juli gestiegen, auf 4,0 %')"
+2021-04-01,4.1,macenews.com BofA FMS Mai 2021
+2021-05-01,4.1,macenews.com BofA FMS Mai 2021 (unveraendert)
+2021-06-01,3.9,"macenews.com BofA FMS Juli 2021 ('4,1 % von 3,9 % im Juni')"
+2021-07-01,4.1,macenews.com BofA FMS Juli 2021
+2021-08-01,4.2,"macenews.com BofA FMS Sep 2021 (4,2 % Aug, 4,1 % Jul)"
+2021-09-01,4.3,macenews.com BofA FMS Sep 2021
+2021-10-01,4.7,business-standard.com 2021-10-19 (Kasse 12-Monats-Hoch); macenews Dez 2021
+2021-11-01,4.4,"macenews.com BofA FMS Dez 2021 (4,4 % Nov, 4,7 % Okt)"
+2021-12-01,5.1,"macenews.com BofA FMS Dez 2021; BofA-Notiz 18.01.2022 ('fiel leicht auf 5,0')"
+2022-01-01,5.0,BofA-Notiz 18.01.2022 (advisoranalyst.com PDF); MaceNews Jan 2022
+2022-02-01,5.3,MaceNews Feb 2022
+2022-03-01,5.9,hedgefundtips.com Maerz 2022; MaceNews
+2022-04-01,5.5,"kitco.com 2022-05-18; fortune.com 2022-05-17 (Mai 6,1 % von 5,5 % im April)"
+2022-05-01,6.1,kitco.com 2022-05-18; fortune.com 2022-05-17
+2022-06-01,5.6,"investing.com Hartnett Juni 2022 ('von 6,1 % auf 5,6 %')"
+2022-07-01,6.1,"moneymanagement.com.au Juli 2022 (6,1 % von 5,6 %); bloomberg.com 2022-07-19"
+2022-08-01,5.7,"business-standard.com 2022-09-14 (Sep 6,1 % von 5,7 %)"
+2022-09-01,6.1,business-standard.com 2022-09-14; hedgefundtips.com Sep 2022
+2022-10-01,6.3,"MaceNews Jan 2023 (Okt 6,3 / Nov 6,2 / Dez 5,9)"
+2022-11-01,6.2,MaceNews Jan 2023
+2022-12-01,5.9,"MaceNews Jan 2023; irishtimes.com 2023-01-24 ('von 5,9 auf 5,3')"
+2023-01-01,5.3,irishtimes.com 2023-01-24; MaceNews Jan 2023
+2023-02-01,5.2,"businesstoday.in 2023-03-21 ('5,5 % von 5,2 % im Vormonat') - Feb-Bericht selbst ohne Zahl"
+2023-03-01,5.5,businesstoday.in 2023-03-21
+2023-04-01,5.5,MaceNews Apr 2023
+2023-05-01,5.6,MaceNews Mai 2023
+2023-06-01,5.1,MaceNews Juni 2023
+2023-07-01,5.3,"irishtimes.com 2023-08-22 ('von 5,3 auf 4,8')"
+2023-08-01,4.8,irishtimes.com 2023-08-22
+2023-09-01,4.9,MaceNews Sep 2023
+2023-10-01,5.3,ii.co.uk Okt 2023 (Kaufsignal)
+2023-11-01,4.7,"MaceNews Jan 2024 (Nov 4,7 / Dez 4,5)"
+2023-12-01,4.5,MaceNews Jan 2024
+2024-01-01,4.8,"MaceNews Jan 2024 (4,8 % von 4,5 %)"
+2024-02-01,4.2,MaceNews Feb 2024
+2024-03-01,4.4,MaceNews Maerz 2024
+2024-04-01,4.2,MaceNews Apr 2024
+2024-05-01,4.0,"investing.com / benzinga Mai 2024 (4,0 % von 4,2 %)"
+2024-06-01,4.0,"fxwatcher Juli 2024 ('von 4,0 %')"
+2024-07-01,4.1,fxwatcher Juli 2024
+2024-08-01,4.3,Lumida Aug 2024
+2024-09-01,4.2,"Okt-2024-Bericht ('von 4,2 %')"
+2024-10-01,3.9,sellside substack Okt 2024
+2024-11-01,4.3,"Dez-2024-Bericht ('von 4,3 %')"
+2024-12-01,3.9,Dez-2024-Bericht (Reuters)
+2025-01-01,3.9,Reuters Jan 2025
+2025-02-01,3.5,"Reuters Feb 2025; Maerz-Bericht ('von 3,5 %')"
+2025-03-01,4.1,"Reuters Maerz 2025 (4,1 % von 3,5 %)"
+2025-04-01,4.8,lloydsbank / trustnet Apr 2025
+2025-05-01,4.5,"investordaily Mai 2025 (4,5 % von 4,8 %)"
+2025-06-01,4.2,"Juli-2025-Bericht ('Rueckgang um 0,3 von 4,2 %') - schwach belegt"
+2025-07-01,3.9,investordaily Juli 2025
+2025-08-01,3.9,investordaily Aug 2025
+2025-09-01,3.9,investordaily Sep 2025 (dritter Monat in Folge)
+2025-10-01,3.8,Reuters Okt 2025
+2025-11-01,3.7,Reuters Nov 2025
+2025-12-01,3.3,morningstar / marketwatch 2025-12-16
+2026-01-01,3.2,BofA-Notiz / Reuters Jan 2026 (Rekordtief)
+2026-02-01,3.4,macenews.com Feb 2026
+2026-03-01,4.3,"macenews.com / bloomberg.com Maerz 2026 (4,3 % von 3,4 %)"
+2026-04-01,4.3,"Mai-2026-Bericht ('von 4,3 %')"
+2026-05-01,3.9,reuters / kitco.com 2026-05-19
+2026-06-01,4.1,"ii.co.uk Juni 2026 ('von 3,9 auf 4,1')"
+2026-07-01,3.6,"invezz.com 2026-07-14; seekingalpha ('von 4,1 %')"
+2026-08-01,3.5,"Sep-2026-Bericht ('von 3,5 %')"
+2026-09-01,3.9,ii.co.uk / investments.halifax.co.uk Sep 2026
+2026-10-01,3.9,Okt-2026-Bericht (unveraendert)
+2026-11-01,3.6,"newsquawk 2026-11-17; hedgeco.net; paperjam ('von 3,9 %')"
