@@ -36,7 +36,7 @@ SEC_DIR = ds.CACHE / "sec"
 SEC_UA = "makro-ml-cockpit dominikm2002@icloud.com"
 SP500_URL = "https://en.wikipedia.org/wiki/List_of_S%26P_500_companies"
 SEC_MAX_AGE_DAYS = 6
-CACHE_VERSION = 21  # 21 = Beneish M-Score (Forderungen, Sachanlagen, Nutzungsrechte je Quartal, Vertriebs- und Verwaltungskosten sowie nicht-operatives Ergebnis 12 Monate); 17-20 = Altman Z-Score (Gewinnruecklagen, Verbindlichkeiten je Quartal, Gewinn vor Steuern und Zinsaufwand 12 Monate, Ersatzposten); 16 = Quartalsreihen fuer den Piotroski F-Score (Bilanzsumme, Umlaufvermoegen, kurzfr. Verbindlichkeiten, Leasing, Bruttogewinn 12 Monate); 12-15 = Gewinn der Muttergesellschaft ohne Minderheiten (ProfitLoss nur mit EPS-Probe derselben Basis und Einreichung); 11 = Bilanzposten je Stichtag, 12-Monats-EPS, Deckblatt-Aktien (Audit 2); 10 = 10 = Bank-Umsatz auch fuer 12 Monate; 9 = letzte 12 Monate aus Quartalsberichten; 8 = Umsatzposten laut GuV des Jahresberichts; 7 = mit Abschreibungen (EBITDA); Zwischenspeicher-Format (2 = Erstveroeffentlichung, 3 = Basis-Aktienzahl, 4/5 = Posten, 6 = Jahresberichte)
+CACHE_VERSION = 22  # 22 = Umsatz je Geschaeftsjahr laut GuV des Jahres (_guv_rev_jahr), GuV-Rangfolge (_guv_rev_pick), REIT-/Versorger-Posten, Gegenprobe gegen Teilposten (_rev_teilposten, z. B. General Mills); 21 = Beneish M-Score (Forderungen, Sachanlagen, Nutzungsrechte je Quartal, Vertriebs- und Verwaltungskosten sowie nicht-operatives Ergebnis 12 Monate); 17-20 = Altman Z-Score (Gewinnruecklagen, Verbindlichkeiten je Quartal, Gewinn vor Steuern und Zinsaufwand 12 Monate, Ersatzposten); 16 = Quartalsreihen fuer den Piotroski F-Score (Bilanzsumme, Umlaufvermoegen, kurzfr. Verbindlichkeiten, Leasing, Bruttogewinn 12 Monate); 12-15 = Gewinn der Muttergesellschaft ohne Minderheiten (ProfitLoss nur mit EPS-Probe derselben Basis und Einreichung); 11 = Bilanzposten je Stichtag, 12-Monats-EPS, Deckblatt-Aktien (Audit 2); 10 = 10 = Bank-Umsatz auch fuer 12 Monate; 9 = letzte 12 Monate aus Quartalsberichten; 8 = Umsatzposten laut GuV des Jahresberichts; 7 = mit Abschreibungen (EBITDA); Zwischenspeicher-Format (2 = Erstveroeffentlichung, 3 = Basis-Aktienzahl, 4/5 = Posten, 6 = Jahresberichte)
 
 # Kennzahl-Bausteine: Name -> XBRL-Konzepte in Reihenfolge der Bevorzugung (je Geschaeftsjahr der erste vorhandene)
 DUR = {  # Zeitraum-Groessen (Geschaeftsjahr)
@@ -1027,10 +1027,109 @@ def _add_opt(a: pd.DataFrame, b: pd.DataFrame) -> pd.DataFrame:
     return _prefer(_combine(a, b), a, b)
 
 
+# Weitere Gesamtumsatz-Posten der GuV: Immobilienfirmen (REITs) mit Mieteinnahmen, z. B. Camden 'Property revenues' =
+# OperatingLeaseLeaseIncome 1,57 Mrd. $ (RevenueFromContractWithCustomer... dort nur Verwaltungsgebuehren 13 Mio. $);
+# regulierte Versorger, z. B. NiSource 'Total Operating Revenues' = RegulatedOperatingRevenue 6,64 Mrd. $ (Kundenumsatz
+# 6,52 + uebrige 0,12). Nur als GuV-Posten (_report_rev_concept, groesste Zeile) und fuer die Gegenprobe (_rev_teilposten).
+REV_EXTRA = ["OperatingLeaseLeaseIncome", "RealEstateRevenueNet", "OperatingLeasesIncomeStatementLeaseRevenue",
+             "RegulatedOperatingRevenue", "RegulatedAndUnregulatedOperatingRevenue"]
+
+
+def _rev_teilposten(rev: pd.DataFrame, alle, probe: list[pd.DataFrame]) -> pd.DataFrame:
+    """Gegenprobe Umsatz je Zeitraum gegen Teilposten. Die SEC-Meldungen einer Firma fuehren unter verschiedenen
+    Umsatz-Posten (Liste alle) oft auch Teilumsaetze; der Vorrang je Jahr (_prefer) kann dann einen Teilposten waehlen.
+    Ersetzt wird der gewaehlte Wert nur, wenn er sachlich nicht der Gesamtumsatz sein kann:
+    1. Er ist kleiner als positiver Bruttogewinn, positives operatives Ergebnis oder positiver Nettogewinn desselben
+       Zeitraums (Liste probe; ein Verlust groesser als der Umsatz ist moeglich, z. B. EQT mit Absicherungsverlusten).
+       Dann gilt der groesste Umsatzposten, sofern er mindestens so gross ist wie dieser Gewinn - sonst bleibt der Wert
+       (echte Faelle: Veraeusserungs- oder Beteiligungsgewinne ueber dem Umsatz, z. B. Roivant 2024).
+       Beispiel General Mills 2019-2024: 'Revenues' 2,0 Mrd. $ (Teilposten) bei operativem Ergebnis 2,5-3,4 Mrd. $,
+       Umsatz laut GuV 16,9-20,1 Mrd. $ unter RevenueFromContractWithCustomerExcludingAssessedTax.
+    2. Er ist kleiner als ein Viertel des Medians der bis zu zwei Werte davor und danach (Bruch der Reihe), und ein
+       anderer Umsatzposten desselben Zeitraums liegt beim Median (Faktor 2): dann gilt dieser Posten (der dem Median
+       naechste) - nur bei Gewinn im Zeitraum (ein Verlust kann einen echten Einbruch begleiten, EQT 12 Monate bis
+       September 2021: 0,48 Mrd. $ nach Absicherungsverlusten). Beispiel L3Harris 2012/2013: 0,37/0,42 Mrd. $ statt
+       5,5/5,1 Mrd. $. Ein echter Einbruch ohne passenden anderen Posten bleibt.
+    alle: Liste der Umsatzposten-Tabellen oder eine Funktion, die sie liefert (erst bei Bedarf berechnet)."""
+    if rev is None or rev.empty:
+        return rev
+    rev = rev.copy()
+    memo: list = []
+
+    def cands(d):
+        if not memo:
+            memo.append(alle() if callable(alle) else alle)
+        return [x.loc[d] for x in memo[0] if x is not None and d in x.index and pd.notna(x.at[d, "val"]) and x.at[d, "val"] > 0]
+    for d in rev.index:
+        v = rev.at[d, "val"]
+        if not (pd.notna(v) and v > 0):
+            continue
+        p = [x.at[d, "val"] for x in probe if x is not None and d in x.index and pd.notna(x.at[d, "val"]) and x.at[d, "val"] > 0]
+        if p and max(p) > v:
+            best = max(cands(d), key=lambda r: r["val"], default=None)
+            if best is not None and best["val"] > v and best["val"] >= max(p):
+                rev.loc[d, _EMPTY] = best[_EMPTY].values
+    vals = rev["val"].tolist()
+    for k, d in enumerate(rev.index):
+        v = vals[k]
+        nb = [x for x in vals[max(0, k - 2):k] + vals[k + 1:k + 3] if pd.notna(x) and x > 0]
+        if not (pd.notna(v) and v > 0) or len(nb) < 2:
+            continue
+        med = float(pd.Series(nb).median())
+        if v >= 0.25 * med:
+            continue
+        gw = [x.at[d, "val"] for x in probe if x is not None and d in x.index and pd.notna(x.at[d, "val"])]
+        if not gw or min(gw) <= 0:
+            continue   # Verlust im Zeitraum: echter Einbruch moeglich (EQT 3. Quartal 2021, Absicherungsverluste)
+        ok = [r for r in cands(d) if med / 2 <= r["val"] <= med * 2]
+        if ok:
+            best = min(ok, key=lambda r: abs(r["val"] - med))
+            rev.loc[d, _EMPTY] = best[_EMPTY].values
+    return rev
+
+
+def _guv_rev_pick(rows: list[dict], datum: str | None = None) -> str | None:
+    """Umsatz-Posten einer GuV-Tabelle (Spalte datum, ohne datum die erste Spalte), in dieser Rangfolge:
+    1. Steht eine Verbrauchsteuer-Zeile in der GuV, nur Umsatzzeilen danach (Nettoumsatz; Constellation Brands 'Sales'
+       10,96, 'Excise taxes', 'Net sales' 10,21 Mrd. $). Steht der Nettoumsatz unter einem eigenen Posten der Firma
+       (Constellation 2017: stz_SalesRevenueNetOfExciseTaxes), ist der Posten unbekannt (None, bisherige Auswahl bleibt).
+    2. RevenuesNetOfInterestExpense (Nettoertraege nach Zinsaufwand, Broker wie Interactive Brokers 2019: 1,94 statt
+       'Total revenues' 2,58 Mrd. $) - wie die Bank-Formel.
+    3. Revenues, die Summenzeile (EQT 2021: 'Total revenues' 3,06 Mrd. $ nach Absicherungsverlusten, groesser ist die
+       Einzelzeile Erdgasverkauf 6,8 Mrd. $).
+    4. sonst die groesste Umsatzzeile (Gesamtzeile).
+    Bank-Aufbau (Zinsueberschuss + uebrige Ertraege, ohne Summenzeile): None - Umsatz ist die Summe beider (Bank-Formel)."""
+    els = {r["el"] for r in rows}
+    if {"us-gaap_InterestIncomeExpenseNet", "us-gaap_NoninterestIncome"} & els and "us-gaap_Revenues" not in els \
+            and "us-gaap_RevenuesNetOfInterestExpense" not in els:
+        return None
+    exc = [k for k, r in enumerate(rows) if r["el"].endswith("ExciseAndSalesTaxes") or re.search(r"excise", r.get("label", ""), re.I)]
+    cand = []
+    for k, r in enumerate(rows):
+        c = r["el"][len("us-gaap_"):] if r["el"].startswith("us-gaap_") else ""
+        if c not in DUR["rev"] + REV_EXTRA or not r["vals"]:
+            continue
+        if datum is None:
+            v = next(iter(r["vals"].values()))
+        else:
+            v = next((x for d_, x in r["vals"].items() if abs((pd.Timestamp(d_) - pd.Timestamp(datum)).days) <= 10), None)
+        if v is not None and v != 0:
+            cand.append((k, abs(v), c))
+    if exc and cand:
+        if not any(k > exc[0] for k, _, _ in cand):   # Nettoumsatz unter eigenem Posten der Firma (stz_...): unbekannt
+            return None
+        cand = [x for x in cand if x[0] > exc[0]]
+    names = {c for _, _, c in cand}
+    for pref in ("RevenuesNetOfInterestExpense", "Revenues"):
+        if pref in names:
+            return pref
+    return max(cand, key=lambda x: x[1])[2] if cand else None
+
+
 def _report_rev_concept(cik: int) -> str | None:
-    """Welcher Umsatz-Posten steht in der Gewinn- und Verlustrechnung des juengsten Jahresberichts? Bei mehreren
-    Umsatzzeilen die Gesamtzeile (groesster Wert). Manche Firmen melden im Datensatz zusaetzlich einen anderen
-    'Revenues'-Wert aus dem Anhang (z. B. Republic Services 19,0 statt 16,6 Mrd. $) - massgeblich ist die GuV."""
+    """Welcher Umsatz-Posten steht in der Gewinn- und Verlustrechnung des juengsten Jahresberichts (_guv_rev_pick)?
+    Manche Firmen melden im Datensatz zusaetzlich einen anderen 'Revenues'-Wert aus dem Anhang (z. B. Republic Services
+    19,0 statt 16,6 Mrd. $) - massgeblich ist die GuV."""
     if cik in YAHOO_CIK:
         return None
     try:
@@ -1041,14 +1140,55 @@ def _report_rev_concept(cik: int) -> str | None:
         rows = berichte.statements(reps[-1].get("cik", cik), reps[-1]["acc"]).get("is", {}).get("rows", [])
     except Exception:
         return None
-    # Bank-Aufbau (Zinsueberschuss + uebrige Ertraege): Umsatz = Summe beider, nicht eine einzelne Gebuehren-Zeile
-    els = {r["el"] for r in rows}
-    if {"us-gaap_InterestIncomeExpenseNet", "us-gaap_NoninterestIncome"} & els and "us-gaap_Revenues" not in els \
-            and "us-gaap_RevenuesNetOfInterestExpense" not in els:
+    return _guv_rev_pick(rows)
+
+
+def _guv_rev_jahr(cik: int, datum, passt=None) -> tuple[str, float, str, float] | None:
+    """Umsatz laut GuV fuer das Geschaeftsjahr mit Ende datum: (Posten, Wert, Einreichungsdatum) aus dem juengsten
+    Jahresbericht, der dieses Jahr als Spalte zeigt (wie die uebrigen Jahreswerte: zuletzt gemeldeter Stand; T-Mobile
+    2011 = Vorgaenger T-Mobile USA 20,6 Mrd. $ wie Gewinn, nicht MetroPCS). Firmen wechseln den Posten ueber die Jahre
+    (Constellation Energy 2021: Gesamtumsatz 19,65 Mrd. $ unter 'Revenues', seit 2025 unter
+    RevenueFromContractWithCustomerIncludingAssessedTax, derselbe Posten fuer 2021 dort nur 18,46 Mrd. $).
+    passt(Posten, Wert): Gegenprobe gegen die SEC-Meldungen desselben Postens; ein Tabellenwert ohne Bestaetigung
+    zaehlt nicht (Ares 2019: Tabelle 0,44 statt 1,77 Mrd. $), dann der naechstaeltere Bericht.
+    GuV ohne bestimmbaren Posten (Bank-Aufbau, eigener Posten der Firma) oder kein bestaetigter Wert: None.
+    Vierter Wert: Summe weiterer, getrennt gezeigter Umsatzzeilen der GuV ohne Summenzeile (Snap-on: 'Net sales' 3,35
+    und 'Financial services revenue' 0,24 Mrd. $; Gesamtumsatz 3,59 Mrd. $ nur im Anhang)."""
+    if cik in YAHOO_CIK:
         return None
-    cand = [(abs(next(iter(r["vals"].values()))), r["el"][len("us-gaap_"):]) for r in rows
-            if r["el"].startswith("us-gaap_") and r["el"][len("us-gaap_"):] in DUR["rev"] and r["vals"]]
-    return max(cand)[1] if cand else None
+    try:
+        import berichte
+        reps = berichte.annual_reports(cik)
+    except Exception:
+        return None
+    d = pd.Timestamp(datum)
+    near = lambda k: abs((pd.Timestamp(k) - d).days) <= 10   # noqa: E731
+    cand = [r for r in reps if d - pd.Timedelta(days=10) <= pd.Timestamp(r["end"]) <= d + pd.Timedelta(days=3 * 366 + 10)]
+    for r in reversed(cand):
+        try:
+            rows = berichte.statements(r.get("cik", cik), r["acc"]).get("is", {}).get("rows", [])
+        except Exception:
+            continue
+        if not any(near(k) for row in rows for k in row["vals"]):
+            continue   # Bericht ohne GuV oder ohne Spalte dieses Jahres
+        c = _guv_rev_pick(rows, str(d.date()))
+        if not c:
+            return None
+        for row in rows:
+            if row["el"] == "us-gaap_" + c:
+                v = next((x for k, x in row["vals"].items() if near(k) and x), None)
+                if v is not None and (passt is None or passt(c, abs(float(v)))):
+                    extra = 0.0
+                    for o in rows:
+                        oc = o["el"].split("_", 1)[-1]
+                        if oc in DUR["rev"] + REV_EXTRA or not re.search(r"Revenue", oc) or \
+                                re.search(r"Cost|Expense|Abstract|Deferred|Tax|Deduction|Allowance|Percent", oc):
+                            continue
+                        w = next((x for k, x in o["vals"].items() if near(k) and x), None)
+                        if w is not None and w > 0:
+                            extra += float(w)
+                    return c, abs(float(v)), r["filed"], extra
+    return None
 
 
 def _report_capex(cik: int, need: set[str], fy_all: list) -> pd.DataFrame:
@@ -1195,6 +1335,25 @@ def fundamentals(cik: int, refresh: bool) -> dict | None:
                       _combine(A(["InterestIncomeExpenseNet"]), A(["NoninterestIncome"])), A(DUR["rev"]))
     rc = _report_rev_concept(cik)   # Umsatzposten, der tatsaechlich in der GuV steht, hat Vorrang
     out["rev"] = _prefer(A([rc]), rev_std) if rc else rev_std
+    # Je Geschaeftsjahr, in dem die Umsatz-Posten verschiedene Werte haben (> 2 %): der Posten der GuV dieses Jahres
+    rev_alle = {c: A([c]) for c in DUR["rev"] + REV_EXTRA}
+    rev_jahr: dict = {}
+    for d in out["rev"].index:
+        v = out["rev"].at[d, "val"]
+        werte = {c: x.at[d, "val"] for c, x in rev_alle.items() if d in x.index and pd.notna(x.at[d, "val"])}
+        if not (pd.notna(v) and v) or all(abs(w / v - 1) <= 0.02 for w in werte.values()):
+            continue
+        def passt(c, v, d=d):
+            x = rev_alle.get(c)
+            return x is not None and d in x.index and any(pd.notna(w) and w and abs(v / w - 1) <= 0.02
+                                                          for w in (x.at[d, "val"], x.at[d, "val0"]))
+        g = _guv_rev_jahr(cik, d, passt)
+        if g and g[0] in werte and g[1] < v * 0.98 and g[3] and abs((g[1] + g[3]) / v - 1) <= 0.01:
+            continue   # bisheriger Wert = Summe der getrennt gezeigten Umsatzzeilen der GuV (Snap-on): bleibt
+        if g and g[0] in werte:
+            rev_jahr[d] = g[0]
+            x0 = rev_alle[g[0]].loc[d]   # erstmals gemeldet: derselbe Posten (Zeitpunkt-Sicht), Stand: GuV
+            out["rev"].loc[d, _EMPTY] = [g[1], pd.Timestamp(g[2]), x0["val0"], x0["filed0"]]
     # Nettogewinn der Aktionaere: ohne Anteil Dritter, falls nur der Gesamtgewinn gemeldet ist
     # Gewinn der Aktionaere der Muttergesellschaft (Audit 2, Plan 4.2): nie mit Anteil der Minderheitsgesellschafter.
     # ProfitLoss allein nur fuer Zeitraeume ohne Gewinnanteil Dritter; mit Minderheitsanteil in der Bilanz nur, wenn
@@ -1205,6 +1364,7 @@ def fundamentals(cik: int, refresh: bool) -> dict | None:
     out["ni"] = _prefer(A(["NetIncomeLoss", "NetIncomeLossAvailableToCommonStockholdersBasic"]),
                         _combine(pl, A([nci_ni]), -1),
                         _annual(pfacts, ["ProfitLoss"], instant=False))
+    out["rev"] = _rev_teilposten(out["rev"], list(rev_alle.values()), [out["gross"], out["ebit"], out["ni"]])
     # Investitionen: Sachanlagen-Posten; fehlt er, die Einzelposten, unter denen die Firma investiert (sonstige Sachanlagen,
     # Oel/Gas-Anlagen, Immobilien-Entwicklung, Verbesserungen ...), ohne Ueberschneidung summiert; Immobilien-/Firmenkaeufe
     # zaehlen nicht. Dazu separat gemeldete Bauinvestitionen (v. a. Versorger).
@@ -1238,7 +1398,20 @@ def fundamentals(cik: int, refresh: bool) -> dict | None:
                             A(["StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest"], True, fy_ends))
     # Letzte 12 Monate (Quartalsberichte) fuer die Bewertung ueber die Zeit und heute
     # Umsatz der letzten 12 Monate in derselben Rangfolge wie der Jahreswert (GuV-Posten, Revenues, Bank-Formel, Rest)
-    out["t_rev"] = _prefer(*([_ttm(facts, [rc])] if rc else []), _ttm(facts, ["Revenues"]), _ttm(facts, ["RevenuesNetOfInterestExpense"]),
+    # Quartale eines Geschaeftsjahres mit eigenem GuV-Posten (rev_jahr): derselbe Posten fuer die 12 Monate
+    t_jahr = pd.DataFrame(columns=_EMPTY)
+    if rev_jahr:
+        fy_e = sorted(out["rev"].index)
+        t_c = {c: _ttm(facts, [c]) for c in set(rev_jahr.values())}
+        rows_ = []
+        for c, tt in t_c.items():
+            for q in tt.index:
+                e = next((x for x in fy_e if x >= q - pd.Timedelta(days=10)), None)
+                if e is not None and rev_jahr.get(e) == c and (e - q).days < 370:
+                    rows_.append(tt.loc[[q]])
+        if rows_:
+            t_jahr = pd.concat(rows_).sort_index()
+    out["t_rev"] = _prefer(t_jahr, *([_ttm(facts, [rc])] if rc else []), _ttm(facts, ["Revenues"]), _ttm(facts, ["RevenuesNetOfInterestExpense"]),
                            _combine(_ttm(facts, ["InterestIncomeExpenseNet"]), _ttm(facts, ["NoninterestIncome"])),
                            _ttm(facts, DUR["rev"]))
     t_pl = _ttm(facts, ["ProfitLoss"])
@@ -1249,6 +1422,8 @@ def fundamentals(cik: int, refresh: bool) -> dict | None:
     for k, cs in (("ocf", DUR["ocf"]), ("capex", DUR["capex"]), ("cip", ["PaymentsForConstructionInProcess"]),
                   ("div", DUR["div"]), ("ebit", DUR["ebit"]), ("da", DUR["da"])):
         out["t_" + k] = _ttm(facts, cs)
+    out["t_rev"] = _rev_teilposten(out["t_rev"], lambda: [_ttm(facts, [c]) for c in DUR["rev"] + REV_EXTRA],
+                                   [_ttm(facts, ["GrossProfit"]), out["t_ebit"], out["t_ni"]])
     q_ends = set(out["t_ni"].index) | set(out["t_rev"].index)
     for k in ("ltd", "ltd_nc", "ltd_c", "std", "cash"):
         out["q_" + k] = _qinst(facts, INST[k], q_ends)
@@ -1743,8 +1918,11 @@ def compute(f: dict, close: pd.Series, splits: pd.Series, cpi: pd.Series | None 
     eps = col("eps") / fac / ratio   # je gehandelter Aktie (heutige Split-Basis)
     div = col("div").abs()
     pos = lambda s: s.where(s > 0)  # noqa: E731
+    gm = gross / pos(rev) * 100
+    if ctx.get("cik") in YAHOO_CIK:   # Yahoo: Bruttogewinn ueber Umsatz (negative Herstellkosten, z. B. Scout24 nach
+        gm = gm.where(~(gross > rev))  # Gesamtkostenverfahren) ist kein Bruttogewinn -> keine Angabe
     yearly = {
-        "rev": rev / 1e9, "rev_g": rev.pct_change(fill_method=None) * 100, "gm": gross / pos(rev) * 100, "om": ebit / pos(rev) * 100,
+        "rev": rev / 1e9, "rev_g": rev.pct_change(fill_method=None) * 100, "gm": gm, "om": ebit / pos(rev) * 100,
         "nm": ni / pos(rev) * 100, "ni": ni / 1e9, "eps": eps, "fcf": fcf / 1e9, "fcf_m": fcf / pos(rev) * 100,
         "roe": ni / pos(eq) * 100, "roa": ni / pos(assets) * 100, "de": debt / pos(eq), "cr": ca / pos(cl),
         "shares": shares / 1e9, "payout": div / pos(ni) * 100, "ebit": ebit / 1e9,

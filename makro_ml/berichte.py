@@ -72,13 +72,45 @@ def _date(txt: str) -> str | None:
     return f"{int(m.group(3)):04d}-{_MON[m.group(1).lower()]:02d}-{int(m.group(2)):02d}"
 
 
+_EINHEIT = {"millions": 1e6, "thousands": 1e3, "billions": 1e9}
+_PER_SHARE = re.compile(r"PerShare|PerUnit|NumberOfShares|SharesOutstanding|SharesIssued")
+
+
+def _einheit(title: str) -> float:
+    """Einheit der Betraege laut Tabellenkopf: '$ in Millions'; nur 'shares in Millions' (DuPont 2024: Dollar in
+    vollen Betraegen, Aktien in Mio.) gilt nicht fuer Dollar; sonst ein allgemeines 'In Millions'."""
+    m = re.search(r"\$\s*in\s+(millions|thousands|billions)", title, re.I)
+    if m:
+        return _EINHEIT[m.group(1).lower()]
+    m = re.search(r"(?<!shares )\bin\s+(millions|thousands|billions)", title, re.I)
+    return _EINHEIT[m.group(1).lower()] if m else 1.0
+
+
+def _einheit_korrigieren(out: dict) -> bool:
+    """Zwischengespeicherte Tabellen, die frueher mit der Aktien-Einheit ('shares in Millions') multipliziert wurden,
+    auf die Dollar-Einheit zuruecksetzen. True, wenn etwas geaendert wurde."""
+    neu = False
+    for t in out.values():
+        if not isinstance(t, dict) or "title" not in t or "rows" not in t:
+            continue
+        soll = _einheit(t["title"])
+        alt = t.get("scale", 1.0) or 1.0
+        if soll != alt:
+            f = soll / alt
+            for r in t["rows"]:
+                if not _PER_SHARE.search(r["el"]):
+                    r["vals"] = {d: v * f for d, v in r["vals"].items()}
+            t["scale"] = soll
+            neu = True
+    return neu
+
+
 def parse_table(h: str) -> dict:
     """R<n>.htm -> {"scale": Faktor, "dates": [...], "rows": [{"el", "label", "vals": {datum: wert}}]}.
     Betraege werden mit der Einheit der Tabelle ($ in Millions/Thousands) multipliziert; je-Aktie-Zeilen nicht."""
     head = re.search(r"<th[^>]*class=\"tl\"[^>]*>(.*?)</th>", h, re.S)
     title = html.unescape(re.sub(r"<[^>]+>", " ", head.group(1))) if head else ""
-    scale = 1e6 if re.search(r"in Millions", title, re.I) else 1e3 if re.search(r"in Thousands", title, re.I) else \
-        1e9 if re.search(r"in Billions", title, re.I) else 1.0
+    scale = _einheit(title)
     trs = re.findall(r"<tr[^>]*>(.*?)</tr>", h, re.S)
     dates = []
     for tr in trs[:4]:   # Kopfzeilen: Spalten-Datum
@@ -93,7 +125,7 @@ def parse_table(h: str) -> dict:
         lab = re.search(r"<a[^>]*>(.*?)</a>", tr, re.S)
         cells = re.findall(r"<td class=\"(?:nump|num|text)\"[^>]*>(.*?)</td>", tr, re.S)
         name = el.group(1)
-        per_share = bool(re.search(r"PerShare|PerUnit|NumberOfShares|SharesOutstanding|SharesIssued", name))
+        per_share = bool(_PER_SHARE.search(name))
         vals = {}
         for d, c in zip(dates, cells):
             v = _num(c)
@@ -111,6 +143,19 @@ _KIND = {
     and not re.search(r"comprehensive", n, re.I),
     "bs": lambda n: re.search(r"(balance sheets?|financial (condition|position))", n, re.I),
 }
+# GuV in einer gemeinsamen Aufstellung mit dem sonstigen Ergebnis (ASC 220 erlaubt eine einzige Aufstellung), z. B.
+# Camden 'Statements Of Income And Comprehensive Income', AEP 'Statements of Comprehensive Income'. Nur wenn der
+# Bericht keine eigene GuV hat (dann ist die Aufstellung des Gesamtergebnisses die GuV).
+_IS_GESAMT = lambda n: re.search(r"(statements? of|income statements?).*comprehensive|comprehensive (income|earnings|loss)", n, re.I)
+_KV = 3   # 2 = GuV auch '(Loss) Earnings', Sonderzeichen im Titel, gemeinsame Aufstellung mit dem sonstigen Ergebnis;
+#            3 = GuV auch ohne Rubrik 'Statements' (aeltere Berichte: keine oder 'Uncategorized', nur die ersten 10 Tabellen)
+
+
+def _titel(n: str) -> str:
+    """Titel fuer die Erkennung: '(Loss)'/'(Income)'-Einschuebe und Sonderzeichen weg ('Statements of (Loss) Earnings',
+    'STATEMENTS??OF??CONSOLIDATED??INCOME')."""
+    n = re.sub(r"\((loss|income|deficit|earnings)\)", " ", n, flags=re.I)
+    return re.sub(r"[^A-Za-z]+", " ", n).strip()
 
 
 def statements(cik: int, acc: str) -> dict:
@@ -118,18 +163,28 @@ def statements(cik: int, acc: str) -> dict:
     DIR.mkdir(parents=True, exist_ok=True)
     path = DIR / f"{cik}_{acc}.json"
     if path.exists():
-        return json.loads(path.read_text())
+        old = json.loads(path.read_text())
+        if "is" in old or old.get("_kv") == _KV:   # aeltere Eintraege ohne GuV einmal neu lesen (Titelerkennung 2/3)
+            if _einheit_korrigieren(old):
+                path.write_text(json.dumps(old))
+            return old
     a = acc.replace("-", "")
     try:
         fs = ET.fromstring(_get(f"{BASE}/{cik}/{a}/FilingSummary.xml"))
     except Exception:
-        out = {}
+        out = {"_kv": _KV}
         path.write_text(json.dumps(out))
         return out
     reps = [(r.findtext("ShortName") or "", r.findtext("HtmlFileName") or "", r.findtext("MenuCategory") or "") for r in fs.iter("Report")]
-    out = {}
+    out = {"_kv": _KV}
     for kind, test in _KIND.items():
-        cand = [x for x in reps if x[2] == "Statements" and test(x[0]) and not re.search(r"parenthetical", x[0], re.I)]
+        cand = [x for x in reps if x[2] == "Statements" and test(_titel(x[0])) and not re.search(r"parenthetical", x[0], re.I)]
+        if kind == "is" and not cand:
+            cand = [x for x in reps if x[2] == "Statements" and _IS_GESAMT(_titel(x[0]))
+                    and not re.search(r"parenthetical", x[0], re.I)]
+        if kind == "is" and not cand:   # aeltere Berichte ohne Rubrik (eBay 2013) oder 'Uncategorized' (Constellation 2021)
+            frei = [x for x in reps[:10] if x[2] in ("", "Uncategorized") and not re.search(r"parenthetical", x[0], re.I)]
+            cand = [x for x in frei if test(_titel(x[0]))] or [x for x in frei if _IS_GESAMT(_titel(x[0]))]
         if not cand or not cand[0][1]:
             continue
         try:
@@ -345,6 +400,8 @@ def filing_tables(cik: int, acc: str) -> dict:
     path = DIR / f"{cik}_{acc}_bc2.json"
     if path.exists():
         out = json.loads(path.read_text())
+        if _einheit_korrigieren(out):
+            path.write_text(json.dumps(out))
         if out.get("cover"):
             fix_symbol_class(out["cover"])
         return out

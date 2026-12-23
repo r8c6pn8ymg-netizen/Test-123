@@ -10,7 +10,14 @@ Zusaetzlich (Audit 2) zum juengsten Quartals-/Jahresbericht: die im heutigen EV 
 Schuldenzeilen der Bilanz, Kasse gegen die Kassenzeile(n) und die Aktienzahl laut SEC-Deckblattangabe (dei) gegen das
 Deckblatt des Berichts. Zeigt das Cockpit zum Stichtag keinen EV-Wert (z. B. 'unvollständig'), ist das nicht pruefbar.
 
-Aufruf aus makro_ml/:  python3 pruefe_firmen.py [TICKER ...]
+Plausibilitaet (immer, alle Firmen, alle Jahre, ohne Netz; auch allein: python3 pruefe_firmen.py --plausi): sachlich
+unmoegliche Werte der Cockpit-Ausgabe - Bruttogewinn ueber dem Umsatz, Umsatzbruch auf unter ein Viertel der
+Nachbarjahre bei gleich grossem positivem Gewinn (Teilposten statt Gesamtumsatz, z. B. General Mills 2019-2024 mit 2,0 statt
+16,9-20,1 Mrd. $). Jeder Treffer ist ein Fehler (Exit-Code 1), ausser er steht mit Begruendung in PLAUSI_OK (geprueft:
+echter Fall laut Jahresbericht). Auffaellig, aber moeglich (nur gemeldet): Netto- oder operative Marge ueber 100 %,
+Umsatzsprung um mehr als Faktor 4.
+
+Aufruf aus makro_ml/:  python3 pruefe_firmen.py [TICKER ...] | --plausi
 """
 from __future__ import annotations
 
@@ -75,6 +82,61 @@ def check(ticker: str, cik: int) -> list[dict]:
 
 
 _IDX: dict = {}
+
+
+# Geprueft echte Faelle (Ticker, Geschaeftsjahr JJJJ) -> Begruendung laut Jahresbericht
+PLAUSI_OK: dict[tuple[str, str], str] = {
+    ("LNG", "2015"): "Cheniere: Herstellungskosten laut 10-K negativ (-15 Mio. $, Derivategewinne), Umsatz 271 Mio. $",
+    ("NBIS", "2023"): "Nebius: Gewinn aus aufgegebenem Geschäftsbereich (Verkauf Yandex-Geschäft, 0,56 Mrd. $), "
+                      "Umsatz fortgeführt laut Jahresbericht 9,8 Mio. $",
+}
+
+
+def _reihe(m: dict, k: str) -> dict:
+    s = m.get(k) or {}
+    return {d: v for d, v in zip(s.get("d", []), s.get("v", [])) if v is not None}
+
+
+def plausibel(firms: list[dict]) -> tuple[list[dict], list[dict]]:
+    """(Fehler, Auffaelligkeiten) ueber alle Firmen und Geschaeftsjahre der Cockpit-Ausgabe."""
+    err, warn = [], []
+    for F in firms:
+        t, m = F.get("t", "?"), F.get("m") or {}
+        rev, gm, om, nm, ni = (_reihe(m, k) for k in ("rev", "gm", "om", "nm", "ni"))
+        for d, v in gm.items():
+            if v > 100.5:
+                err.append(dict(t=t, gj=d, regel="Bruttogewinn über Umsatz", text=f"Bruttomarge {v:.1f} %, Umsatz {rev.get(d)} Mrd. $"))
+        ds_ = sorted(rev)
+        for k, d in enumerate(ds_):
+            v = rev[d]
+            nb = [rev[x] for x in ds_[max(0, k - 2):k] + ds_[k + 1:k + 3] if rev[x] > 0]
+            if v > 0 and len(nb) >= 2:
+                med = float(pd.Series(nb).median())
+                gn = [abs(ni[x]) for x in ds_[max(0, k - 2):k] + ds_[k + 1:k + 3] if x in ni and ni[x]]
+                g_med = float(pd.Series(gn).median()) if gn else None
+                if v < 0.25 * med and ni.get(d, 0) > 0 and g_med and 1 / 3 <= ni[d] / g_med <= 3:   # Gewinn: echter Einbruch hat Verlust
+                    err.append(dict(t=t, gj=d, regel="Umsatzbruch bei gleichem Gewinn",
+                                    text=f"Umsatz {v:.3g} Mrd. $ statt um {med:.3g} (Nachbarjahre), Gewinn {ni[d]:.3g} Mrd. $"))
+            if k and rev[ds_[k - 1]] > 0 and v > 0 and not 0.25 <= v / rev[ds_[k - 1]] <= 4:
+                warn.append(dict(t=t, gj=d, regel="Umsatzsprung", text=f"{rev[ds_[k - 1]]:.3g} -> {v:.3g} Mrd. $"))
+        for name, ser in (("Nettomarge", nm), ("operative Marge", om)):
+            for d, v in ser.items():
+                if v > 100:
+                    warn.append(dict(t=t, gj=d, regel=f"{name} über 100 %", text=f"{v:.0f} %, Umsatz {rev.get(d)} Mrd. $"))
+    ok = lambda r: (r["t"], r["gj"][:4]) in PLAUSI_OK   # noqa: E731
+    return [r for r in err if not ok(r)], warn + [dict(r, regel=r["regel"] + " (geprüft: " + PLAUSI_OK[(r["t"], r["gj"][:4])] + ")")
+                                                  for r in err if ok(r)]
+
+
+def plausi_main() -> int:
+    firms = [r for p in sorted((firmen.OUT / "firmen").glob("*.json")) for r in json.loads(p.read_text())["firms"]]
+    err, warn = plausibel(firms)
+    print(f"PLAUSIBILITÄT: {len(firms)} Firmen, Fehler {len(err)}, auffällig {len(warn)}")
+    for r in err:
+        print(f"  FEHLER {r['t']:8} {r['gj']}  {r['regel']}: {r['text']}")
+    for r in warn:
+        print(f"  auffällig {r['t']:8} {r['gj']}  {r['regel']}: {r['text']}")
+    return 1 if err or not firms else 0
 
 
 def _record(ticker: str) -> dict:
@@ -178,8 +240,14 @@ def main(tickers: list[str] | None = None) -> int:
     for row in g[g.ergebnis == "abweichend"].itertuples():
         print(f"  {row.t:6} {row.kz:22} {row.gj}  Cockpit {row.wert:,.0f}  Bericht: "
               f"{json.dumps(row.kandidaten, ensure_ascii=False)[:180]}")
-    return 1 if n_ab > 0.02 * max(1, len(g)) else 0
+    rc = 1 if n_ab > 0.02 * max(1, len(g)) else 0
+    if not tickers:
+        print()
+        rc = max(rc, plausi_main())
+    return rc
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--plausi"]:
+        sys.exit(plausi_main())
     sys.exit(main(sys.argv[1:] or None))
