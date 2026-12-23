@@ -36,7 +36,7 @@ SEC_DIR = ds.CACHE / "sec"
 SEC_UA = "makro-ml-cockpit dominikm2002@icloud.com"
 SP500_URL = "https://en.wikipedia.org/wiki/List_of_S%26P_500_companies"
 SEC_MAX_AGE_DAYS = 6
-CACHE_VERSION = 22  # 22 = Umsatz je Geschaeftsjahr laut GuV des Jahres (_guv_rev_jahr), GuV-Rangfolge (_guv_rev_pick), REIT-/Versorger-Posten, Gegenprobe gegen Teilposten (_rev_teilposten, z. B. General Mills); 21 = Beneish M-Score (Forderungen, Sachanlagen, Nutzungsrechte je Quartal, Vertriebs- und Verwaltungskosten sowie nicht-operatives Ergebnis 12 Monate); 17-20 = Altman Z-Score (Gewinnruecklagen, Verbindlichkeiten je Quartal, Gewinn vor Steuern und Zinsaufwand 12 Monate, Ersatzposten); 16 = Quartalsreihen fuer den Piotroski F-Score (Bilanzsumme, Umlaufvermoegen, kurzfr. Verbindlichkeiten, Leasing, Bruttogewinn 12 Monate); 12-15 = Gewinn der Muttergesellschaft ohne Minderheiten (ProfitLoss nur mit EPS-Probe derselben Basis und Einreichung); 11 = Bilanzposten je Stichtag, 12-Monats-EPS, Deckblatt-Aktien (Audit 2); 10 = 10 = Bank-Umsatz auch fuer 12 Monate; 9 = letzte 12 Monate aus Quartalsberichten; 8 = Umsatzposten laut GuV des Jahresberichts; 7 = mit Abschreibungen (EBITDA); Zwischenspeicher-Format (2 = Erstveroeffentlichung, 3 = Basis-Aktienzahl, 4/5 = Posten, 6 = Jahresberichte)
+CACHE_VERSION = 23  # 23 = Umsatz auch fuer Jahre aus aelteren Berichten als beide Nachbarjahre laut GuV, Gegenprobe gegen jede gemeldete Jahresangabe (_jahreswerte), Umsatzwachstum aus einem Bericht (_rev_wachstum), Jahre fremder Vorgaenger nach umgekehrter Fusion entfernt (FREMD_BIS); 22 = Umsatz je Geschaeftsjahr laut GuV des Jahres (_guv_rev_jahr), GuV-Rangfolge (_guv_rev_pick), REIT-/Versorger-Posten, Gegenprobe gegen Teilposten (_rev_teilposten, z. B. General Mills); 21 = Beneish M-Score (Forderungen, Sachanlagen, Nutzungsrechte je Quartal, Vertriebs- und Verwaltungskosten sowie nicht-operatives Ergebnis 12 Monate); 17-20 = Altman Z-Score (Gewinnruecklagen, Verbindlichkeiten je Quartal, Gewinn vor Steuern und Zinsaufwand 12 Monate, Ersatzposten); 16 = Quartalsreihen fuer den Piotroski F-Score (Bilanzsumme, Umlaufvermoegen, kurzfr. Verbindlichkeiten, Leasing, Bruttogewinn 12 Monate); 12-15 = Gewinn der Muttergesellschaft ohne Minderheiten (ProfitLoss nur mit EPS-Probe derselben Basis und Einreichung); 11 = Bilanzposten je Stichtag, 12-Monats-EPS, Deckblatt-Aktien (Audit 2); 10 = 10 = Bank-Umsatz auch fuer 12 Monate; 9 = letzte 12 Monate aus Quartalsberichten; 8 = Umsatzposten laut GuV des Jahresberichts; 7 = mit Abschreibungen (EBITDA); Zwischenspeicher-Format (2 = Erstveroeffentlichung, 3 = Basis-Aktienzahl, 4/5 = Posten, 6 = Jahresberichte)
 
 # Kennzahl-Bausteine: Name -> XBRL-Konzepte in Reihenfolge der Bevorzugung (je Geschaeftsjahr der erste vorhandene)
 DUR = {  # Zeitraum-Groessen (Geschaeftsjahr)
@@ -632,6 +632,12 @@ def _annual(facts: dict, concepts: list[str], instant: bool, fy_ends: set | None
 PREDECESSOR = {2115436: 34088,    # ExxonMobil Holdings Corp (2026) <- Exxon Mobil Corp
                2012383: 1364742,  # BlackRock, Inc. (neue Holding 2024) <- BlackRock Finance, Inc. (bis 2023 BlackRock, Inc.)
                1996862: 1144519}  # Bunge Global SA (2023) <- Bunge Ltd
+# Umgekehrte Fusion: die SEC-Nummer gehoerte vorher einer anderen Firma, buchhalterischer Vorgaenger ist die
+# uebernommene. Jahreswerte, die nur in Berichten vor dem Vollzug stehen, gehoeren der fremden Firma -> keine Angabe.
+FREMD_BIS = {1283699: "2013-05-01",   # T-Mobile US: bis 2010 MetroPCS (Vollzug 01.05.2013)
+             833444: "2016-09-02",    # Johnson Controls International: bis 2015 Tyco (Vollzug 02.09.2016)
+             1418135: "2018-07-09",   # Keurig Dr Pepper: bis 2017 Dr Pepper Snapple (Vollzug 09.07.2018)
+             1415404: "2023-12-31"}   # EchoStar: bis 2020 EchoStar allein, ab 2021 mit DISH (Vollzug 31.12.2023)
 
 
 # ------------------------------------------------------------------ Auslaendische Firmen (SEC-Formular 20-F/40-F)
@@ -1143,6 +1149,102 @@ def _report_rev_concept(cik: int) -> str | None:
     return _guv_rev_pick(rows)
 
 
+def _jahreswerte(facts: dict, concept: str, datum) -> list[float]:
+    """Alle in Jahresberichten (10-K) gemeldeten Werte eines Postens fuer das Geschaeftsjahr mit Ende datum (+-10
+    Tage, Dauer ~1 Jahr): Erstmeldung und jede spaetere Anpassung."""
+    d = pd.Timestamp(datum)
+    out = []
+    for unit, vals in facts.get("us-gaap", {}).get(concept, {}).get("units", {}).items():
+        if unit != "USD":
+            continue
+        for x in vals:
+            if not str(x.get("form", "")).startswith("10-K") or not x.get("start"):
+                continue
+            e = pd.Timestamp(x["end"])
+            if abs((e - d).days) <= 10 and 340 <= (e - pd.Timestamp(x["start"])).days <= 380:
+                out.append(abs(float(x["val"])))
+    return out
+
+
+def _jahre_zusammen(out: dict, keys: list[str]) -> None:
+    """Ein Geschaeftsjahr mit zwei Stichtagen wenige Tage auseinander (Tyson 2009: 30.09. und 03.10.; Yum 2015:
+    26.12. und nach Umstellung 31.12.) wird EIN Jahr: Stichtag, den die meisten Posten nutzen (bei Gleichstand der
+    spaetere), Wert der juengsten Meldung, Erstmeldung der fruehesten. Sonst stuende das Jahr doppelt in den Grafiken."""
+    ends = sorted({e for k in keys if k in out for e in out[k].index})
+    gruppen, cur = [], []
+    for e in ends:
+        if cur and (e - cur[0]).days > 20:
+            gruppen.append(cur)
+            cur = []
+        cur.append(e)
+    if cur:
+        gruppen.append(cur)
+    for g in (g for g in gruppen if len(g) > 1):
+        zahl = {e: sum(1 for k in keys if k in out and e in out[k].index) for e in g}
+        ziel = max(g, key=lambda e: (zahl[e], e))
+        for k in keys:
+            d = out.get(k)
+            if d is None or d.empty:
+                continue
+            rows = d.loc[[e for e in g if e in d.index]]
+            if len(rows) == 0 or (len(rows) == 1 and rows.index[0] == ziel):
+                continue
+            neu = rows.loc[rows["filed"].idxmax()].copy() if len(rows) > 1 else rows.iloc[0].copy()
+            erst = rows.loc[rows["filed0"].idxmin()] if len(rows) > 1 else rows.iloc[0]
+            neu["val0"], neu["filed0"] = erst["val0"], erst["filed0"]
+            d = d.drop(index=rows.index)
+            d.loc[ziel] = neu
+            out[k] = d.sort_index()
+
+
+def _rev_wachstum(facts: dict, rev: pd.DataFrame, concepts: list[str]) -> pd.DataFrame:
+    """Umsatzwachstum je Geschaeftsjahr auf EINER Grundlage: beide Jahre aus demselben Jahresbericht und Posten
+    (juengster Bericht mit beiden Jahren, dessen Wert fuer das Jahr dem angezeigten Umsatz entspricht). So zaehlt eine
+    Abspaltung nicht als Umsatzrueckgang (DuPont 2023: angezeigt 13,0 -> 6,6 Mrd. $, im selben Bericht 6,6 -> 6,6).
+    Ohne solchen Bericht keine Angabe hier (compute nimmt dann das Verhaeltnis der Jahreswerte, wie bisher).
+    Spalte val = Wachstum als Anteil (0,05 = +5 %)."""
+    if rev.empty:
+        return pd.DataFrame(columns=_EMPTY)
+    by = {}   # (Posten, Einreichung) -> {Ende: Wert}
+    g = facts.get("us-gaap", {})
+    for c in concepts:
+        for unit, vals in g.get(c, {}).get("units", {}).items():
+            if unit != "USD":
+                continue
+            for x in vals:
+                if not str(x.get("form", "")).startswith("10-K") or not x.get("start"):
+                    continue
+                e = pd.Timestamp(x["end"])
+                if 340 <= (e - pd.Timestamp(x["start"])).days <= 380:
+                    by.setdefault((c, x["filed"]), {})[e] = float(x["val"])
+    for fl in {f for (c, f) in by if c == "InterestIncomeExpenseNet"}:   # Banken: Zinsueberschuss + uebrige Ertraege
+        a, b = by.get(("InterestIncomeExpenseNet", fl), {}), by.get(("NoninterestIncome", fl), {})
+        if a and b:
+            by[("_bank", fl)] = {e: a[e] + b[e] for e in a if e in b}
+    near = lambda m, d: next((v for k, v in m.items() if abs((k - d).days) <= 10), None)   # noqa: E731
+    idx = list(rev.index)
+    rows = []
+    for i in range(1, len(idx)):
+        d, p = idx[i], idx[i - 1]
+        v = rev.at[d, "val"]
+        if not (330 <= (d - p).days <= 400) or not (pd.notna(v) and v):
+            continue
+        w = rev.at[p, "val"]
+        best = None   # Rang: beide Jahre wie angezeigt > eines wie angezeigt (richtiger Posten); dann juengster Bericht
+        for (_c, fl), m in by.items():
+            a, b = near(m, d), near(m, p)
+            if a is None or not b or b <= 0:
+                continue
+            rang = (abs(a / v - 1) <= 0.02) + (pd.notna(w) and bool(w) and abs(b / w - 1) <= 0.02)
+            if rang and (best is None or (rang, fl) > best[:2]):
+                best = (rang, fl, a / b - 1)
+        if best:
+            rows.append((d, best[2], pd.Timestamp(best[1]), best[2], pd.Timestamp(best[1])))
+    if not rows:
+        return pd.DataFrame(columns=_EMPTY)
+    return pd.DataFrame(rows, columns=["end"] + _EMPTY).set_index("end").sort_index()
+
+
 def _guv_rev_jahr(cik: int, datum, passt=None) -> tuple[str, float, str, float] | None:
     """Umsatz laut GuV fuer das Geschaeftsjahr mit Ende datum: (Posten, Wert, Einreichungsdatum) aus dem juengsten
     Jahresbericht, der dieses Jahr als Spalte zeigt (wie die uebrigen Jahreswerte: zuletzt gemeldeter Stand; T-Mobile
@@ -1338,15 +1440,18 @@ def fundamentals(cik: int, refresh: bool) -> dict | None:
     # Je Geschaeftsjahr, in dem die Umsatz-Posten verschiedene Werte haben (> 2 %): der Posten der GuV dieses Jahres
     rev_alle = {c: A([c]) for c in DUR["rev"] + REV_EXTRA}
     rev_jahr: dict = {}
+    # Jahr aus einem aelteren Bericht als beide Nachbarjahre: spaetere Berichte zeigen es unter einem anderen Posten
+    # (angepasst, z. B. PPG 2012: 15,2 vor, 13,5 Mrd. $ nach der Abspaltung) -> ebenfalls die GuV des Jahres
+    fl = out["rev"]["filed"]
+    alt_basis = {d for i, d in enumerate(fl.index) if 0 < i < len(fl) - 1 and pd.notna(fl.iloc[i])
+                 and fl.iloc[i] < fl.iloc[i - 1] and fl.iloc[i] < fl.iloc[i + 1]}
     for d in out["rev"].index:
         v = out["rev"].at[d, "val"]
         werte = {c: x.at[d, "val"] for c, x in rev_alle.items() if d in x.index and pd.notna(x.at[d, "val"])}
-        if not (pd.notna(v) and v) or all(abs(w / v - 1) <= 0.02 for w in werte.values()):
+        if not (pd.notna(v) and v) or (d not in alt_basis and all(abs(w / v - 1) <= 0.02 for w in werte.values())):
             continue
-        def passt(c, v, d=d):
-            x = rev_alle.get(c)
-            return x is not None and d in x.index and any(pd.notna(w) and w and abs(v / w - 1) <= 0.02
-                                                          for w in (x.at[d, "val"], x.at[d, "val0"]))
+        def passt(c, v, d=d):   # jede bei der SEC gemeldete Jahresangabe desselben Postens zaehlt (PPG 2012: 15,2
+            return any(w and abs(v / w - 1) <= 0.02 for w in _jahreswerte(facts, c, d))   # / 13,5 / 12,7 Mrd. $)
         g = _guv_rev_jahr(cik, d, passt)
         if g and g[0] in werte and g[1] < v * 0.98 and g[3] and abs((g[1] + g[3]) / v - 1) <= 0.01:
             continue   # bisheriger Wert = Summe der getrennt gezeigten Umsatzzeilen der GuV (Snap-on): bleibt
@@ -1365,6 +1470,7 @@ def fundamentals(cik: int, refresh: bool) -> dict | None:
                         _combine(pl, A([nci_ni]), -1),
                         _annual(pfacts, ["ProfitLoss"], instant=False))
     out["rev"] = _rev_teilposten(out["rev"], list(rev_alle.values()), [out["gross"], out["ebit"], out["ni"]])
+    out["rev_gb"] = _rev_wachstum(facts, out["rev"], DUR["rev"] + REV_EXTRA)
     # Investitionen: Sachanlagen-Posten; fehlt er, die Einzelposten, unter denen die Firma investiert (sonstige Sachanlagen,
     # Oel/Gas-Anlagen, Immobilien-Entwicklung, Verbesserungen ...), ohne Ueberschneidung summiert; Immobilien-/Firmenkaeufe
     # zaehlen nicht. Dazu separat gemeldete Bauinvestitionen (v. a. Versorger).
@@ -1459,6 +1565,12 @@ def fundamentals(cik: int, refresh: bool) -> dict | None:
         dd.setdefault(x["end"], (float(x["val"]), x["filed"]))
     out["dei_shares"] = pd.DataFrame([(pd.Timestamp(e), v, pd.Timestamp(fd), v, pd.Timestamp(fd)) for e, (v, fd) in dd.items()],
                                      columns=["end"] + _EMPTY).set_index("end").sort_index() if dd else pd.DataFrame(columns=_EMPTY)
+    if cik in FREMD_BIS:   # Jahreswerte der fremden Firma vor einer umgekehrten Fusion entfernen
+        grenze = pd.Timestamp(FREMD_BIS[cik])
+        for k in list(DUR) + list(INST) + ["rev_gb"]:
+            if k in out and len(out[k]):
+                out[k] = out[k][~(pd.to_datetime(out[k]["filed"]) < grenze)]
+    _jahre_zusammen(out, list(DUR) + list(INST) + ["rev_gb"])
     ser = {k: {"end": [str(x.date()) for x in d.index], "val": d["val"].tolist(), "filed": [str(x.date()) for x in d["filed"]],
                "val0": d["val0"].tolist(), "filed0": [str(x.date()) for x in d["filed0"]]} for k, d in out.items()}
     ser["_v"] = CACHE_VERSION
@@ -1890,6 +2002,15 @@ def now_values(base: pd.DataFrame, ctx: dict, px: float | None, today: pd.Timest
     return now, meta, mcap
 
 
+def _basisbruch(rev: pd.Series, ni: pd.Series) -> pd.Series:
+    """True fuer Jahre, deren Umsatz gegenueber dem Vorjahr auf ein Drittel faellt oder sich verdreifacht, waehrend der
+    Gewinn in beiden Jahren positiv ist und sich hoechstens verdoppelt bzw. halbiert: andere Abgrenzung des Umsatzes
+    (Adyen 2023 netto statt brutto, Erie 2013 ohne die Exchange), kein echtes Wachstum -> kein Umsatzwachstum."""
+    r, n = rev.astype(float), ni.astype(float)
+    q, qn = r / r.shift(1), n / n.shift(1)
+    return ((q > 3) | (q < 1 / 3)) & (n > 0) & (n.shift(1) > 0) & qn.between(0.5, 2)
+
+
 def compute(f: dict, close: pd.Series, splits: pd.Series, cpi: pd.Series | None = None, ctx: dict | None = None) -> dict:
     """Kennzahlen einer Firma (Jahresgrafiken, Bewertung je Monat, heutige Werte mit Status). ctx: Angaben aus dem
     juengsten Bericht (Deckblatt, Bilanzzeilen, Finanzierungssparte, Gattungen) und heutiger Kurs - siehe main."""
@@ -1929,6 +2050,15 @@ def compute(f: dict, close: pd.Series, splits: pd.Series, cpi: pd.Series | None 
     }
     gap = pd.Series(idx, index=idx).diff().dt.days
     yearly["rev_g"] = yearly["rev_g"].where(gap.between(330, 400))
+    gb = _s(f, "rev_gb")   # Wachstum aus einem Bericht (gleiche Abgrenzung beider Jahre); ohne einen solchen Bericht
+    if not gb.empty:       # nur das Verhaeltnis der Jahreswerte, wenn beide aus demselben Bericht stammen, sonst keine Angabe
+        gbv = gb["val"].astype(float).reindex(idx) * 100 if not gb.empty else pd.Series(np.nan, index=idx)
+        rf = v["rev"]["filed"].reindex(idx)
+        nie = (v["rev"]["val"].astype(float) - v["rev"]["val0"].astype(float)).abs().reindex(idx) <= 1e-6 * rev.abs()
+        gleich = rf.eq(rf.shift(1)) | (nie & nie.shift(1, fill_value=False))   # derselbe Bericht oder beide nie angepasst
+        yearly["rev_g"] = gbv.where(gbv.notna(), yearly["rev_g"].where(gleich)).where(yearly["rev_g"].notna())
+    yearly["rev_g"] = yearly["rev_g"].where(~_basisbruch(rev, ni))
+    yearly["div"] = div / 1e9
     out = {}
     for k, s_ in yearly.items():
         s_ = s_.replace([np.inf, -np.inf], np.nan).dropna()

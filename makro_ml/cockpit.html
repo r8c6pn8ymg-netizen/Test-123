@@ -2354,9 +2354,11 @@ window.renderFirmen = async function () {
         const b = ni[ni.length - 6], l = ni[ni.length - 1], p0 = icPx(F, b.d.slice(0, 7)), p1 = icPx(F, l.d.slice(0, 7)), s0 = shM.get(b.d), s1 = shM.get(l.d);
         if (p0 == null || p1 == null || !s0 || !s1) return ICR(t, null, 'Kurs oder Aktienzahl zum Geschäftsjahresende fehlt');
         const dyM = new Map(((F.m.dy && F.m.dy.d) ? F.m.dy.d.map((d, i) => [d, F.m.dy.v[i]]) : []));
-        let ret = 0; for (const x of ni.slice(-5)) {   // einbehalten = Gewinn − Dividenden; Dividenden aus der Ausschuettungsquote, sonst Dividendenrendite × Boersenwert
+        const dvM = new Map(AN(F, 'div').map(x => [x.d, x.v]));   // gezahlte Dividenden je Geschaeftsjahr (auch in Verlustjahren)
+        let ret = 0; for (const x of ni.slice(-5)) {   // einbehalten = Gewinn − Dividenden; Dividenden gemeldet, sonst aus der Ausschuettungsquote, sonst Dividendenrendite × Boersenwert
           const p = payM.get(x.d), ym = x.d.slice(0, 7), dy = dyM.get(ym), px = icPx(F, ym), s = shM.get(x.d);
-          if (p != null) ret += x.v * (1 - p / 100);
+          if (dvM.has(x.d)) ret += x.v - dvM.get(x.d);
+          else if (p != null) ret += x.v * (1 - p / 100);
           else if (dy != null && px != null && s) ret += x.v - dy / 100 * px * s;
           else if (!pay.length && !F.m.dy) ret += x.v;   // zahlt keine Dividende
           else return ICR(t, null, `Dividende ${icY(x.d)} weder als Ausschüttungsquote noch als Dividendenrendite gemeldet`); }

@@ -193,3 +193,60 @@ def test_yahoo_bruttogewinn_ueber_umsatz_keine_angabe(monkeypatch):
     # SEC-Firma: wie gemeldet (negative Herstellungskosten moeglich, Cheniere 2015)
     m2 = firmen.compute(f, close, pd.Series(dtype=float), ctx={"cik": 3570})
     assert round(dict(zip(m2["gm"]["d"], m2["gm"]["v"]))["2022-12-31"], 1) == 101.5
+
+
+def _fact(start, end, val, filed):
+    return {"start": start, "end": end, "val": val, "filed": filed, "form": "10-K"}
+
+
+def test_jahreswerte_alle_meldungen():
+    # PPG 2012: 15,2 (Bericht 2013), 13,5 (2014, nach Abspaltung), 12,7 Mrd. $ (2015) - jede Meldung zaehlt
+    facts = {"us-gaap": {"SalesRevenueNet": {"units": {"USD": [
+        _fact("2012-01-01", "2012-12-31", 15.2e9, "2013-02-21"), _fact("2012-01-01", "2012-12-31", 13.512e9, "2014-02-20"),
+        _fact("2012-01-01", "2012-12-31", 12.686e9, "2015-02-19"), _fact("2012-10-01", "2012-12-31", 3.5e9, "2013-02-21")]}}}}
+    assert sorted(firmen._jahreswerte(facts, "SalesRevenueNet", "2012-12-31")) == [12.686e9, 13.512e9, 15.2e9]
+
+
+def test_umsatzwachstum_aus_einem_bericht():
+    # DuPont 2023: angezeigt 13,0 (2022, alter Bericht) -> 6,6 Mrd. $ (2023, nach Abspaltung); im neuen Bericht stehen
+    # beide Jahre auf derselben Grundlage (6,5 -> 6,6) -> Wachstum +1,5 %, kein Einbruch um 49 %
+    facts = {"us-gaap": {"Revenues": {"units": {"USD": [
+        _fact("2022-01-01", "2022-12-31", 13.02e9, "2023-02-10"), _fact("2021-01-01", "2021-12-31", 12.57e9, "2023-02-10"),
+        _fact("2023-01-01", "2023-12-31", 6.61e9, "2026-02-10"), _fact("2022-01-01", "2022-12-31", 6.512e9, "2026-02-10")]}}}}
+    rev = _df({"2022-12-31": 13.02e9, "2023-12-31": 6.61e9})
+    g = firmen._rev_wachstum(facts, rev, ["Revenues"])
+    assert round(g.at[pd.Timestamp("2023-12-31"), "val"] * 100, 1) == 1.5
+
+
+def test_basisbruch_umsatz_bei_gleichem_gewinn():
+    # Adyen 2023: Umsatz 9,4 -> 2,0 Mrd. $ (netto statt brutto), Gewinn 0,59 -> 0,76 -> kein Wachstum; Corona-Einbruch
+    # mit Verlust (Carnival) bleibt
+    idx = pd.to_datetime(["2022-12-31", "2023-12-31"])
+    assert list(firmen._basisbruch(pd.Series([9.41e9, 2.02e9], idx), pd.Series([0.59e9, 0.76e9], idx))) == [False, True]
+    assert list(firmen._basisbruch(pd.Series([20.8e9, 5.6e9], idx), pd.Series([3.0e9, -10.2e9], idx))) == [False, False]
+
+
+def test_jahre_mit_fast_gleichem_stichtag_zusammen():
+    # Tyson 2009: 30.09. und 03.10. = dasselbe Geschaeftsjahr; Yum 2015: 26.12. (Erstmeldung 13,1) und 31.12. (angepasst 6,4)
+    rev = pd.DataFrame({"val": [13.11e9, 6.42e9], "filed": pd.to_datetime(["2016-02-10", "2017-02-10"]),
+                        "val0": [13.11e9, 6.42e9], "filed0": pd.to_datetime(["2016-02-10", "2017-02-10"])},
+                       index=pd.to_datetime(["2015-12-26", "2015-12-31"]))
+    ni = _df({"2015-12-26": 1.29e9})
+    out = {"rev": rev, "ni": ni}
+    firmen._jahre_zusammen(out, ["rev", "ni"])
+    assert len(out["rev"]) == 1 and len(out["ni"]) == 1
+    r = out["rev"].iloc[0]
+    assert (r["val"], r["val0"]) == (6.42e9, 13.11e9)
+    assert out["rev"].index[0] == out["ni"].index[0]
+
+
+def test_sec_abgleich_findet_12_monate_und_doppeljahr(tmp_path):
+    import json
+    f = {"rev": {"end": ["2014-12-31", "2015-12-26", "2015-12-31"], "val": [13.3e9, 13.1e9, 6.4e9],
+                 "filed": ["2016-02-10", "2016-02-10", "2017-02-10"], "val0": [13.3e9, 13.1e9, 6.4e9],
+                 "filed0": ["2015-02-10", "2016-02-10", "2017-02-10"]},
+         "t_rev": {"end": ["2014-12-31"], "val": [13.3e9], "filed": ["2015-02-10"], "val0": [10.0e9], "filed0": ["2015-02-10"]}}
+    (tmp_path / "1041061.json").write_text(json.dumps(f))
+    err, _ = pf.sec_abgleich(tmp_path, {1041061: "YUM"})
+    regeln = sorted(r["regel"] for r in err)
+    assert regeln == ["12 Monate ≠ Jahreswert (rev)", "zwei Geschäftsjahre fast gleichen Datums"]

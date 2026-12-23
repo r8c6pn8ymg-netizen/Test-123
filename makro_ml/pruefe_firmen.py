@@ -22,6 +22,7 @@ Aufruf aus makro_ml/:  python3 pruefe_firmen.py [TICKER ...] | --plausi
 from __future__ import annotations
 
 import json
+import pathlib
 import re
 import sys
 
@@ -128,9 +129,71 @@ def plausibel(firms: list[dict]) -> tuple[list[dict], list[dict]]:
                                                   for r in err if ok(r)]
 
 
+def sec_abgleich(sec_dir=None, namen: dict | None = None) -> tuple[list[dict], list[dict]]:
+    """Gegenprobe im SEC-Zwischenspeicher (cache/sec) je Firma und Geschaeftsjahr:
+    - 12-Monats-Wert zum Geschaeftsjahresende = Jahreswert (Erstmeldung) fuer Umsatz, Gewinn, operativen Cashflow und
+      operatives Ergebnis (sonst rechnet die Bewertung je Monat mit anderen Zahlen als die Jahresgrafik);
+    - kein Jahresumsatz aus einem aelteren Bericht als beide Nachbarjahre (andere Abgrenzung, z. B. vor einer
+      Abspaltung) und keine zwei Geschaeftsjahre im Abstand unter 60 Tagen (zwei Firmen vermischt, z. B. nach einer
+      umgekehrten Fusion)."""
+    sec_dir = sec_dir or firmen.SEC_DIR
+    namen = namen or {}
+    err, warn = [], []
+    for path in sorted(pathlib.Path(sec_dir).glob("*.json")):
+        try:
+            f = json.loads(path.read_text())
+        except Exception:
+            continue
+        cik = int(path.stem) if path.stem.isdigit() else 0
+        t = namen.get(cik, path.stem)
+        # umgekehrte Fusion: 12-Monats-Werte bis zum Vollzug gehoeren zur damals boersennotierten Firma (wie der Kurs),
+        # die Jahreswerte zum buchhalterischen Vorgaenger -> dort kein Abgleich
+        grenze = pd.Timestamp(firmen.FREMD_BIS[cik]) if cik in firmen.FREMD_BIS else None
+        for k in ("rev", "ni", "ocf", "ebit"):
+            a, b = f.get(k) or {}, f.get("t_" + k) or {}
+            tt = {pd.Timestamp(e): v for e, v in zip(b.get("end", []), b.get("val0", [])) if v is not None}
+            for e, v in zip(a.get("end", []), a.get("val0", [])):
+                if v is None or v != v:
+                    continue
+                e = pd.Timestamp(e)
+                if grenze is not None and e < grenze:
+                    continue
+                w = next((x for d, x in tt.items() if abs((d - e).days) <= 10), None)
+                if w is None or w != w:
+                    continue
+                tol = 0.02 * max(abs(v), abs(w)) + 1e5
+                if abs(w - v) > tol:
+                    err.append(dict(t=t, gj=str(e.date()), regel=f"12 Monate ≠ Jahreswert ({k})",
+                                    text=f"Jahr {v / 1e9:.4g}, 12 Monate {w / 1e9:.4g} Mrd. $ (Erstmeldung)"))
+        r = f.get("rev") or {}
+        E, FL = [pd.Timestamp(x) for x in r.get("end", [])], r.get("filed", [])
+        for i in range(1, len(E) - 1):
+            if FL[i] < FL[i - 1] and FL[i] < FL[i + 1]:
+                warn.append(dict(t=t, gj=str(E[i].date()), regel="Umsatz aus älterem Bericht als die Nachbarjahre",
+                                 text=f"Bericht {FL[i]}, Nachbarn {FL[i - 1]} / {FL[i + 1]}"))
+        for i in range(1, len(E)):
+            if (E[i] - E[i - 1]).days < 60:
+                err.append(dict(t=t, gj=str(E[i].date()), regel="zwei Geschäftsjahre fast gleichen Datums",
+                                text=f"{E[i - 1].date()} und {E[i].date()} – zwei Firmen vermischt?"))
+    ok = lambda r: (r["t"], r["gj"][:4]) in PLAUSI_OK   # noqa: E731
+    return [r for r in err if not ok(r)], warn + [dict(r, regel=r["regel"] + " (geprüft: " + PLAUSI_OK[(r["t"], r["gj"][:4])] + ")")
+                                                  for r in err if ok(r)]
+
+
+def _namen() -> dict:
+    """SEC-Nummer -> Ticker aus der Firmenliste des Zwischenspeichers (ohne Abruf); fehlt sie, bleibt die Nummer."""
+    try:
+        sp = firmen.universe(False)[0]
+        return {int(c): t for c, t in zip(sp["cik"], sp["ticker"])}
+    except Exception:
+        return {}
+
+
 def plausi_main() -> int:
     firms = [r for p in sorted((firmen.OUT / "firmen").glob("*.json")) for r in json.loads(p.read_text())["firms"]]
     err, warn = plausibel(firms)
+    e2, w2 = sec_abgleich(namen=_namen())
+    err, warn = err + e2, warn + w2
     print(f"PLAUSIBILITÄT: {len(firms)} Firmen, Fehler {len(err)}, auffällig {len(warn)}")
     for r in err:
         print(f"  FEHLER {r['t']:8} {r['gj']}  {r['regel']}: {r['text']}")
