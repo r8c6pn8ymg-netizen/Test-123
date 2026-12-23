@@ -2500,6 +2500,40 @@ def backfill_fpe(tickers: list[str], hist: dict, today: str) -> int:
     return n   # taeglich aufgezeichnetes erwartetes KGV je Aktie (kein freier Verlauf verfuegbar)
 
 
+def markt_gewinn() -> bool:
+    """Gewinn je Anteil des S&P 500 (12 Monate, Spalte "E" in Robert Shillers ie_data.xls, monatlich ab 1990) fuer die
+    Investoren-Checkliste im Cockpit (Buffett: Gewinnwachstum ueber dem Marktdurchschnitt). Liest nur die Datei, die
+    makro_daten.py ohnehin laedt (cache/shiller_ie_data.xls); fehlt sie, bleibt die alte Ausgabe stehen."""
+    path = ds.CACHE / "shiller_ie_data.xls"
+    if not path.exists():
+        print("  ! S&P-500-Gewinn: shiller_ie_data.xls fehlt – markt_gewinn.json nicht erneuert")
+        return False
+    d = pd.read_excel(path, sheet_name="Data", header=None)
+    hdr = next(i for i in range(20) if str(d.iloc[i, 0]).strip() == "Date")
+    col = next(j for j in range(d.shape[1]) if str(d.iloc[hdr, j]).strip() == "E")
+    rows = d.iloc[hdr + 1:, [0, col]]
+    rows = rows[pd.to_numeric(rows.iloc[:, 0], errors="coerce").notna() & pd.to_numeric(rows.iloc[:, 1], errors="coerce").notna()]
+    s = {}
+    for x, e in zip(rows.iloc[:, 0], rows.iloc[:, 1]):
+        y, mo = int(float(x)), int(round(float(x) % 1 * 100)) or 10   # 1871.1 = Oktober (wie shiller_cape)
+        if y >= 1990 and float(e) > 0:
+            s[f"{y}-{mo:02d}"] = round(float(e), 4)
+    if len(s) < 120:
+        print(f"  ! S&P-500-Gewinn: nur {len(s)} Monate – markt_gewinn.json nicht erneuert")
+        return False
+    ms = sorted(s)
+    m0, out, cur = ms[0], [], pd.Period(ms[0], "M")
+    while str(cur) <= ms[-1]:
+        out.append(s.get(str(cur)))
+        cur += 1
+    OUT.mkdir(parents=True, exist_ok=True)
+    (OUT / "markt_gewinn.json").write_text(ds.to_json({
+        "m0": m0, "v": out, "stand": ms[-1],
+        "quelle": "Robert J. Shiller, Yale (shillerdata.com, ie_data.xls, Spalte E: Gewinn je Anteil des S&P 500, 12 Monate)"}),
+        encoding="utf-8")
+    return True
+
+
 def main(refresh: bool = True) -> int:
     import berichte
     t0 = time.time()
@@ -2713,6 +2747,10 @@ def main(refresh: bool = True) -> int:
     if len(index) - len(failed) - len(pending) < 450:   # zu wenige Firmen: alten Stand NICHT ueberschreiben
         print(f"FEHLER: nur {len(index) - len(failed) - len(pending)} Firmen mit Daten – Dateien nicht geschrieben")
         return 1
+    try:
+        markt_gewinn()
+    except Exception as e:
+        print(f"  ! S&P-500-Gewinn nicht geschrieben: {e}")
     try:
         FPE_HIST.write_text(json.dumps(hist))
     except Exception as e:

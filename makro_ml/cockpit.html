@@ -114,6 +114,27 @@ label.chk.off { opacity: .45; }
 .fv-list { max-height: 420px; overflow: auto; margin-top: 8px; border: 1px solid var(--line); border-radius: 8px; }
 .fv-list th[data-s] { cursor: pointer; white-space: nowrap; } .fv-list tr.fi-row { cursor: pointer; }
 .fv-list tr.fi-row:hover td, .fv-list tr.fi-row.sel td { background: var(--accent-bg); } .fv-list thead th { position: sticky; top: 0; background: var(--panel); }
+.fv-split { display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 8fr); gap: 18px; align-items: start; }
+@media (max-width: 1100px) { .fv-split { grid-template-columns: minmax(0, 1fr); } }
+.ic-title { font-weight: 650; font-size: 13px; margin: 2px 0 8px; }
+.ic-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; align-items: start; }
+@media (max-width: 1100px) { .ic-grid { grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); } }
+.ic-col { border: 1px solid var(--line); border-radius: 10px; padding: 8px 8px 10px; min-width: 0; background: var(--panel-2); }
+.ic-h { font-weight: 650; font-size: 13px; color: var(--fg); }
+.ic-sum { font-size: 11px; color: var(--muted); margin: 2px 0 8px; line-height: 1.35; } .ic-sum b { color: var(--fg); }
+.ic-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 7px; }
+.ic-list li { display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: 6px; font-size: 11.5px; line-height: 1.35; color: var(--fg-2); overflow-wrap: break-word; hyphens: auto; }
+.ic-list li small { display: block; color: var(--muted); font-size: 10.5px; margin-top: 2px; }
+.ic-list li.ic-g { display: block; font-size: 10px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin-top: 4px; }
+.ic-list li.ic-cat { display: block; font-weight: 650; color: var(--fg); }
+.ic-list li.ic-x { color: var(--muted); }
+.ic-m { display: inline-flex; align-items: center; justify-content: center; width: 15px; height: 15px; border-radius: 4px; border: 1.5px solid var(--muted); font-size: 11px; font-weight: 700; line-height: 1; box-sizing: border-box; vertical-align: -2px; color: var(--muted); }
+.ic-y .ic-m, .ic-m.ic-y-m { border-color: var(--bull); background: var(--bull-bg-2); color: var(--bull); }
+.ic-y { color: var(--fg); }
+.ic-u .ic-m, .ic-m.ic-u-m { border-style: dashed; }
+.ic-x .ic-m, .ic-m.ic-x-m { border-color: transparent; }
+.ic-more { margin-top: 8px; font-size: 11px; } .ic-more summary { cursor: pointer; color: var(--muted); } .ic-more .ic-list { margin-top: 6px; }
+.ic-legend { max-width: none; margin-top: 10px; }
 .fv-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; margin: 6px 0 10px; }
 .fv-card { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; cursor: pointer; }
 .fv-card[aria-pressed="true"] { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
@@ -2230,18 +2251,243 @@ window.renderFirmen = async function () {
       <div class="md-explain"><b>Beneish M-Score</b> (Messod Beneish, Indiana University, 1999): schätzt aus 8 Kennzahlen, ob ein Unternehmen seine Gewinne möglicherweise schönt. Über −1,78 = wahrscheinlich Manipulation, bis −1,78 = unauffällig (Grenze wie GuruFocus). Gerechnet wie bei GuruFocus: 12 Monate bis zum jüngsten Quartal bzw. Bilanz zum Quartalsende, verglichen mit demselben Quartal ein Jahr zuvor (Quartals- und Jahresberichte bei der SEC); Sachanlagen inklusive Nutzungsrechten aus Leasing, langfristige Schulden inklusive Leasing. Meldet eine Firma einen Posten nicht, zählt die Kennzahl neutral mit 1 (beim nicht-operativen Ergebnis 0). Abgleich NVIDIA 25.10.2026: alle Kennzahlen außer TATA wie bei GuruFocus; beim nicht-operativen Ergebnis nimmt GuruFocus 24.953 Mio. $, die SEC meldet 31.735 Mio. $ (NonoperatingIncomeExpense; fehlt der Posten, hier Gewinn vor Steuern − operatives Ergebnis) – daher hier −0,69 statt −0,61 (mit dem GuruFocus-Wert genau −0,61). Starkes Wachstum hebt den Wert; ein hoher Wert ist kein Beweis, nur ein statistischer Hinweis. Für Banken und Versicherungen nicht gedacht. Verlauf je Quartal unten im Diagramm „Beneish M-Score“.</div>
     </div></section>`;
   }
+  // Investoren-Checklisten (Vorlage "Super Investor Checklists", Brian Feroldi und Brian Stoffel): Buffett, Munger,
+  // Fisher, Lynch, Mauboussin. Ein Haken steht nur dort, wo sich die Frage mit den Zahlen aus den Berichten bei der SEC
+  // beantworten laesst; die Regel und die verwendeten Zahlen stehen bei jedem Punkt. Fragen zu Management, Branche oder
+  // zum Anleger selbst bekommen keinen Haken, sondern "nicht aus Zahlen prüfbar".
+  let MKTP = null;
+  const mktE = () => MKTP || (MKTP = fetch('markt_gewinn.json', { cache: 'no-store' }).then(r => r.ok ? r.json() : null).then(j => {
+    if (!j || !j.m0 || !Array.isArray(j.v)) return null;
+    const m = new Map(); let y = +j.m0.slice(0, 4), mo = +j.m0.slice(5, 7);
+    for (const v of j.v) { if (v != null) m.set(`${y}-${String(mo).padStart(2, '0')}`, v); if (++mo > 12) { mo = 1; y++; } }
+    return { m, stand: j.stand };
+  }).catch(() => null));
+  const AN = (F, k) => { const s = F.m && F.m[k]; return !s || s.m0 || !s.d ? [] : s.d.map((d, i) => ({ d, v: s.v[i] })).filter(x => x.v != null && isFinite(x.v)); };
+  const icMed = a => { const b = [...a].sort((x, y) => x - y), n = b.length; return n ? (n % 2 ? b[(n - 1) / 2] : (b[n / 2 - 1] + b[n / 2]) / 2) : null; };
+  const icAvg = a => a.length ? a.reduce((x, y) => x + y, 0) / a.length : null;
+  const icP = (v, d = 1) => v == null || !isFinite(v) ? '–' : nf(v, d) + ' %';
+  const icY = d => d.slice(0, 4);
+  const icMon = (ym, k) => { let y = +ym.slice(0, 4), m = +ym.slice(5, 7) + k; while (m < 1) { m += 12; y--; } while (m > 12) { m -= 12; y++; } return `${y}-${String(m).padStart(2, '0')}`; };
+  const icCagr = a => { if (a.length < 2 || !(a[0].v > 0) || !(a[a.length - 1].v > 0)) return null;
+    const yrs = (toT(a[a.length - 1].d) - toT(a[0].d)) / 3.156e10; return yrs > 0.5 ? ((a[a.length - 1].v / a[0].v) ** (1 / yrs) - 1) * 100 : null; };
+  const icPx = (F, ym) => { const s = F.fv && F.fv.px; if (!s || !s.m0) return null;
+    const i = (+ym.slice(0, 4) - +s.m0.slice(0, 4)) * 12 + (+ym.slice(5, 7) - +s.m0.slice(5, 7)); return i >= 0 && i < s.v.length ? s.v[i] : null; };
+  const icEps = F => { const e = AN(F, 'eps'); if (e.length) return e;   // ohne gemeldeten EPS: Nettogewinn ÷ Aktienzahl
+    const sh = new Map(AN(F, 'shares').map(x => [x.d, x.v])); return AN(F, 'ni').filter(x => sh.get(x.d) > 0).map(x => ({ d: x.d, v: x.v / sh.get(x.d) })); };
+  const icFin = F => F.s === 'Financials' || !!(F.az && F.az.fin) || !!(F.ms && F.ms.fin);
+  const ICQ = (t, w) => ({ t, q: true, w });                                // nur qualitativ, kein Haken
+  const ICR = (t, ok, w) => ({ t, r: ok == null ? null : !!ok, w });        // r: true = erfuellt, false = nicht, null = keine Daten
+  const ICG = g => ({ g });                                                 // Zwischenueberschrift
+  function icItems(F, meth, mkt) {
+    const fin = icFin(F), nowv = F.now || {}, fvi = F.fvi || {}, fvn = F.fvn || {};
+    const ni = AN(F, 'ni'), gm = AN(F, 'gm'), om = AN(F, 'om'), nm = AN(F, 'nm'), roe = AN(F, 'roe'), roa = AN(F, 'roa'), de = AN(F, 'de');
+    const rev = AN(F, 'rev'), fcf = AN(F, 'fcf'), sh = AN(F, 'shares'), pay = AN(F, 'payout'), cr = AN(F, 'cr'), eps = icEps(F);
+    const niM = new Map(ni.map(x => [x.d, x.v])), shM = new Map(sh.map(x => [x.d, x.v])), payM = new Map(pay.map(x => [x.d, x.v]));
+    const span = a => a.length ? `${icY(a[0].d)}–${icY(a[a.length - 1].d)}` : '';
+    const finW = 'bei Banken und Versicherern nicht vergleichbar (Fremdkapital ist dort das Geschäft)';
+    // Marge ueber 100 % = Umsatzposten bei der SEC vermutlich falsch zugeordnet (z. B. Teilumsatz) oder Sondereffekt: diese Jahre nicht bewerten
+    const oddD = new Set([...gm, ...om, ...nm].filter(x => x.v > 100).map(x => x.d)), odd = a => a.some(x => oddD.has(x.d));
+    const oddW = a => `Marge über 100 % im Jahr ${a.filter(x => oddD.has(x.d)).map(x => icY(x.d)).join(', ')} – Umsatz bei der SEC vermutlich falsch zugeordnet oder Sondereffekt; nicht bewertet`;
+    // --- Bausteine, die mehrere Investoren nutzen ---
+    const ni10 = ni.slice(-10);
+    const consist = ni10.length < 8 ? ICR('', null, `nur ${ni10.length} Geschäftsjahre mit Nettogewinn bei der SEC (nötig: 8)`)
+      : ICR('', ni10.every(x => x.v > 0), `Nettogewinn in ${ni10.filter(x => x.v > 0).length} von ${ni10.length} Geschäftsjahren positiv (${span(ni10)}); Haken, wenn in allen positiv`);
+    const gm10 = gm.slice(-10);
+    const pricing = gm10.length < 5 ? ICR('', null, fin ? finW : gm10.length ? `Bruttomarge nur ${gm10.length} Jahre gemeldet (nötig: 5)` : 'keine Bruttomarge gemeldet')
+      : odd(gm10) ? ICR('', null, oddW(gm10)) : (() => { const md = icMed(gm10.map(x => x.v)), l = gm10[gm10.length - 1]; return ICR('', l.v >= md - 2, `Bruttomarge ${icY(l.d)}: ${icP(l.v)}, Median ${span(gm10)}: ${icP(md)}; Haken, wenn höchstens 2 Prozentpunkte unter dem Median (Preise halten mit den Kosten Schritt)`); })();
+    const debtOk = (() => {
+      if (fin) return ICR('', null, finW);
+      const x = F.fs && F.fs.x;
+      if (x && x.debt != null && x.ni != null) {
+        if (!(x.ni > 0)) return ICR('', false, `Nettogewinn 12 Monate bis ${dmyS(F.fs.d)} nicht positiv – Schulden nicht aus Gewinn tilgbar`);
+        const r = x.debt / x.ni; return ICR('', r <= 4, `langfristige Schulden inkl. Leasing ${nf(x.debt / 1e9, 1)} Mrd. $ = ${nf(r, 1)} Jahresgewinne (12 Monate bis ${dmyS(F.fs.d)}); Haken bis 4 Jahresgewinne`);
+      }
+      const l = de[de.length - 1]; return l ? ICR('', l.v <= 0.5, `Verschuldungsgrad ${icY(l.d)}: ${nf(l.v, 2)}; Haken bis 0,5`) : ICR('', null, 'keine Schulden- oder Gewinnzahlen');
+    })();
+    const zm = (() => {
+      if (fin) return ICR('', null, finW);
+      if (!F.az || !F.ms) return ICR('', null, 'Altman Z-Score oder Beneish M-Score fehlt (siehe unten)');
+      return ICR('', F.az.z >= 2.99 && F.ms.m <= -1.78, `Altman Z-Score ${nf(F.az.z, 2)} (${azTxt(F.az.z)}), Beneish M-Score ${nf(F.ms.m, 2)} (${msTxt(F.ms.m)}); Haken, wenn beide unauffällig`);
+    })();
+    const fvx = fvn[meth], mlab = (FVM.find(m => m.id === meth) || {}).lab || meth;
+    const pot = fvx && F.px ? (fvx.v / F.px - 1) * 100 : null;
+    // --- Buffett ---
+    const B = [ICG('Geschäft'), ICQ('Ist das Geschäft verständlich?', 'Urteil des Anlegers'), ICQ('Wissen Sie, wie das Geld verdient wird?', 'Beschreibung in der Kurzinfo oben'),
+      { ...consist, t: 'Beständige Geschäftsentwicklung?' }, ICQ('Günstige langfristige Aussichten?'),
+      (() => { const r10 = roe.slice(-10);
+        if (gm10.length < 5 || r10.length < 5) return ICR('Großer Burggraben? (Näherung)', null, fin ? finW : 'Bruttomarge oder Eigenkapitalrendite zu kurz gemeldet');
+        if (odd(gm10)) return ICR('Großer Burggraben? (Näherung)', null, oddW(gm10));
+        const g = icMed(gm10.map(x => x.v)), r = icMed(r10.map(x => x.v));
+        return ICR('Großer Burggraben? (Näherung)', g >= 40 && r >= 15, `Median ${span(gm10)}: Bruttomarge ${icP(g)}, Eigenkapitalrendite ${icP(r)}; Haken ab 40 % bzw. 15 % (dauerhafter Vorteil nach Mary Buffett)`); })(),
+      ICQ('Könnte selbst ein Dummkopf damit Geld verdienen?'),
+      (() => { const f5 = fcf.filter(x => niM.has(x.d)).slice(-5);
+        if (f5.length < 5) return ICR('Betrieb mit wenig Reinvestition möglich?', null, fin ? finW : 'Free Cashflow nicht für 5 Jahre gemeldet');
+        const sf = icAvg(f5.map(x => x.v)) * 5, sn = f5.reduce((a, x) => a + niM.get(x.d), 0);
+        if (!(sn > 0)) return ICR('Betrieb mit wenig Reinvestition möglich?', false, `Nettogewinn ${span(f5)} in Summe nicht positiv`);
+        return ICR('Betrieb mit wenig Reinvestition möglich?', sf / sn >= 0.8, `Free Cashflow ÷ Nettogewinn ${span(f5)}: ${icP(sf / sn * 100, 0)} (${nf(sf, 1)} ÷ ${nf(sn, 1)} Mrd. $); Haken ab 80 %`); })(),
+      { ...pricing, t: 'Preise frei an die Inflation anpassbar? (Näherung)' },
+      ICQ('Geschäftsberichte der wichtigsten Wettbewerber gelesen?', 'Aufgabe des Anlegers'),
+      ICG('Management'), ICQ('Hat das Management Integrität gezeigt?'), ICQ('Hat das Management Intelligenz gezeigt?'), ICQ('Hat das Management viel Energie gezeigt?'),
+      ICQ('Handelt das Management rational?'), ICQ('Ist das Management offen zu den Aktionären (auch bei Problemen)?'),
+      ICQ('Hat das Management Wachstum durch Fusionen widerstanden?', 'Übernahmen sind in den geladenen SEC-Zahlen nicht einzeln erfasst'),
+      ICQ('Hat das Management dem „institutionellen Zwang“ widerstanden?'), ICQ('In den letzten 3 Jahren frei von Fusionen?', 'Übernahmen sind in den geladenen SEC-Zahlen nicht einzeln erfasst'),
+      ICQ('Aktienoptionen an die Leistung des Managements gebunden?'),
+      ICR('Werden Aktienoptionen als Aufwand verbucht?', true, 'Pflicht nach US-GAAP (ASC 718, seit 2006) und IFRS 2 (seit 2005) – gilt für alle Berichte bei der SEC'),
+      ICG('Finanzen'),
+      (() => { const r5 = roe.slice(-5); if (r5.length < 5) return ICR('Eigenkapitalrendite angemessen?', null, `Eigenkapitalrendite nur ${r5.length} Jahre gemeldet (nötig: 5)`);
+        const mn = Math.min(...r5.map(x => x.v)); return ICR('Eigenkapitalrendite angemessen?', mn >= 15, `Eigenkapitalrendite ${span(r5)}: niedrigstes Jahr ${icP(mn)}, Median ${icP(icMed(r5.map(x => x.v)))}; Haken, wenn jedes Jahr mindestens 15 %`); })(),
+      { ...debtOk, t: 'Konservativ finanziert?' },
+      (() => { const t = 'Gewinnwachstum in den meisten Jahren über dem Markt?';
+        if (!mkt) return ICR(t, null, 'S&P-500-Gewinn (Shiller-Daten) nicht geladen');
+        let n = 0, up = 0; const e10 = eps.slice(-11);
+        for (let i = 1; i < e10.length; i++) {
+          const ym = e10[i].d.slice(0, 7), m1 = mkt.m.get(ym), m0 = mkt.m.get(icMon(ym, -12)); if (m1 == null || m0 == null) continue;
+          n++; if (e10[i - 1].v > 0 && e10[i].v / e10[i - 1].v - 1 > m1 / m0 - 1) up++;
+        }
+        if (n < 5) return ICR(t, null, `nur ${n} Jahre mit Gewinn je Aktie und S&P-500-Gewinn vergleichbar (nötig: 5; Shiller-Daten bis ${mkt.stand.split('-').reverse().join('.')})`);
+        return ICR(t, up > n / 2, `Gewinn je Aktie in ${up} von ${n} Geschäftsjahren stärker gewachsen als der Gewinn des S&P 500 (12 Monate bis zum selben Monat; Shiller); Haken bei mehr als der Hälfte`); })(),
+      (() => { const n5 = nm.slice(-5); if (n5.length < 5) return ICR('Attraktive Gewinnmargen?', null, `Nettomarge nur ${n5.length} Jahre gemeldet (nötig: 5)`);
+        if (odd(n5)) return ICR('Attraktive Gewinnmargen?', null, oddW(n5));
+        const a = icAvg(n5.map(x => x.v)); return ICR('Attraktive Gewinnmargen?', a >= 10, `Nettomarge im Mittel ${span(n5)}: ${icP(a)}; Haken ab 10 %`); })(),
+      (() => { const t = 'Mindestens 1 $ Börsenwert je 1 $ einbehaltenen Gewinn geschaffen?';
+        if (ni.length < 6) return ICR(t, null, 'weniger als 6 Geschäftsjahre Nettogewinn');
+        const b = ni[ni.length - 6], l = ni[ni.length - 1], p0 = icPx(F, b.d.slice(0, 7)), p1 = icPx(F, l.d.slice(0, 7)), s0 = shM.get(b.d), s1 = shM.get(l.d);
+        if (p0 == null || p1 == null || !s0 || !s1) return ICR(t, null, 'Kurs oder Aktienzahl zum Geschäftsjahresende fehlt');
+        const dyM = new Map(((F.m.dy && F.m.dy.d) ? F.m.dy.d.map((d, i) => [d, F.m.dy.v[i]]) : []));
+        let ret = 0; for (const x of ni.slice(-5)) {   // einbehalten = Gewinn − Dividenden; Dividenden aus der Ausschuettungsquote, sonst Dividendenrendite × Boersenwert
+          const p = payM.get(x.d), ym = x.d.slice(0, 7), dy = dyM.get(ym), px = icPx(F, ym), s = shM.get(x.d);
+          if (p != null) ret += x.v * (1 - p / 100);
+          else if (dy != null && px != null && s) ret += x.v - dy / 100 * px * s;
+          else if (!pay.length && !F.m.dy) ret += x.v;   // zahlt keine Dividende
+          else return ICR(t, null, `Dividende ${icY(x.d)} weder als Ausschüttungsquote noch als Dividendenrendite gemeldet`); }
+        if (!(ret > 0)) return ICR(t, null, `kein einbehaltener Gewinn ${icY(ni[ni.length - 5].d)}–${icY(l.d)}`);
+        const dm = p1 * s1 - p0 * s0;
+        return ICR(t, dm >= ret, `Börsenwert ${icY(b.d)}→${icY(l.d)}: ${dm >= 0 ? '+' : ''}${nf(dm, 1)} Mrd. $, einbehaltener Gewinn (Gewinn − Dividenden) ${nf(ret, 1)} Mrd. $ = ${nf(dm / ret, 2)} $ je 1 $; Haken ab 1 $`); })()];
+    // --- Munger ---
+    const MU = [ICG('Risiko'),
+      fvx ? ICR('Angemessene Sicherheitsmarge?', fvx.abst <= -25, `Kurs ${nf(Math.abs(fvx.abst), 0)} % ${fvx.abst <= 0 ? 'unter' : 'über'} dem fairen Wert „${mlab}“ (Karte oben); Haken ab 25 % darunter`) : ICR('Angemessene Sicherheitsmarge?', null, `kein fairer Wert „${mlab}“`),
+      ICQ('Menschen mit fragwürdigem Charakter meiden'),
+      nowv.fcf_y != null && fvi.y != null ? ICR('Angemessene Vergütung für das Risiko?', nowv.fcf_y > fvi.y, `Free-Cashflow-Rendite ${icP(nowv.fcf_y, 2)} gegen Rendite von AAA-Unternehmensanleihen ${icP(fvi.y, 2)}; Haken, wenn höher`) : ICR('Angemessene Vergütung für das Risiko?', null, fin ? finW : 'Free-Cashflow-Rendite fehlt'),
+      (() => { const t = 'Inflations- und Zinsrisiko beachtet?'; if (fin) return ICR(t, null, finW); const a = F.az && F.az.in;
+        if (a && !F.az.int0 && a.int > 0) { const c = (a.pretax + a.int) / a.int; return ICR(t, c >= 8, `Zinsdeckung: operatives Ergebnis ${nf(c, 1)}-mal so hoch wie der Zinsaufwand (12 Monate bis ${dmyS(F.az.d)}); Haken ab 8`); }
+        return { ...debtOk, t, w: (debtOk.w || '') + ' (kein Zinsaufwand gemeldet, daher Schulden gegen Gewinn)' }; })(),
+      { ...zm, t: 'Große Fehler vermeiden, dauerhaften Kapitalverlust meiden' },
+      ...['Unabhängigkeit: Objektivität und Rationalität erfordern unabhängiges Denken', 'Zustimmung oder Ablehnung anderer macht Sie nicht richtig oder falsch – nur Ihre Analyse zählt', 'Der Herde folgen führt zum Durchschnitt',
+        'Vorbereitung: lebenslang lernen, viel lesen, neugierig bleiben', 'Der Wille zur Vorbereitung ist wichtiger als der Wille zu gewinnen', 'Denkmodelle aus den großen Fachgebieten beherrschen', 'Immer wieder „warum?“ fragen',
+        'Demut: im eigenen Kompetenzkreis bleiben', 'Widersprechende Belege suchen und abgleichen', 'Keine falsche Genauigkeit und falsche Gewissheit', 'Sich nie selbst täuschen',
+        'Analyse: Wert getrennt vom Preis bestimmen, Fortschritt von Aktivität, Vermögen von Größe', 'Das Offensichtliche merken statt das Exotische', 'Unternehmensanalyst sein, nicht Markt- oder Makroanalyst', 'Gesamtrisiko und Folgewirkungen zweiter Ordnung betrachten', 'Vorwärts und rückwärts denken – umkehren',
+        'Kapitaleinsatz: der beste Einsatz misst sich am zweitbesten (Opportunitätskosten)', 'Gute Ideen sind selten – dann groß setzen', 'Sich nicht in ein Investment verlieben',
+        'Entschlossenheit: ängstlich sein, wenn andere gierig sind, und gierig, wenn andere ängstlich sind', 'Gelegenheiten kommen selten – zugreifen', 'Gelegenheit trifft auf vorbereiteten Geist',
+        'Geduld: Zinseszins nie unnötig unterbrechen', 'Unnötige Steuern und Handelskosten meiden', 'Aufmerksam für Glück sein', 'Den Weg genießen, nicht nur das Ergebnis',
+        'Wandel: sich der Welt anpassen, nicht umgekehrt', 'Lieblingsideen ständig hinterfragen', 'Die Wirklichkeit anerkennen, gerade wenn sie nicht gefällt',
+        'Fokus: Ruf und Integrität sind das Wertvollste', 'Vor Hochmut und Langeweile hüten', 'Über Details das Offensichtliche nicht übersehen', 'Unnötige Informationen ausblenden', 'Große Probleme angehen, nicht verdrängen'].map(t => ICQ(t, 'Grundsatz für den Anleger, keine Eigenschaft der Aktie'))];
+    // --- Fisher ---
+    const FI = [(() => { const r6 = rev.slice(-6), c = icCagr(r6); return odd(r6) ? ICR('1. Marktpotenzial für mehrere Jahre Umsatzwachstum? (Näherung)', null, oddW(r6)) : c == null ? ICR('1. Marktpotenzial für mehrere Jahre Umsatzwachstum?', null, 'Umsatz nicht für 6 Geschäftsjahre gemeldet')
+        : ICR('1. Marktpotenzial für mehrere Jahre Umsatzwachstum? (Näherung)', c >= 10, `Umsatz ${span(r6)}: ${icP(c)} pro Jahr; Haken ab 10 % pro Jahr`); })(),
+      ICQ('2. Will das Management neue Produkte für neue Märkte schaffen?'), ICQ('3. Wie wirksam ist die Forschung und Entwicklung?', 'Forschungsausgaben sind in den geladenen Zahlen nicht enthalten'),
+      ICQ('4. Überdurchschnittlicher Vertrieb?'),
+      (() => { const o5 = om.slice(-5); if (o5.length < 5) return ICR('5. Lohnende Gewinnmarge?', null, fin ? finW : o5.length ? `operative Marge nur ${o5.length} Jahre gemeldet (nötig: 5)` : 'keine operative Marge gemeldet');
+        if (odd(o5)) return ICR('5. Lohnende Gewinnmarge?', null, oddW(o5));
+        const a = icAvg(o5.map(x => x.v)); return ICR('5. Lohnende Gewinnmarge?', a >= 15, `operative Marge im Mittel ${span(o5)}: ${icP(a)}; Haken ab 15 %`); })(),
+      (() => { const o4 = om.slice(-4); if (o4.length < 4) return ICR('6. Werden die Margen verbessert?', null, fin ? finW : o4.length ? `operative Marge nur ${o4.length} Jahre gemeldet (nötig: 4)` : 'keine operative Marge gemeldet');
+        if (odd(o4)) return ICR('6. Werden die Margen verbessert?', null, oddW(o4));
+        const l = o4[3], a = icAvg(o4.slice(0, 3).map(x => x.v)); return ICR('6. Werden die Margen verbessert?', l.v >= a, `operative Marge ${icY(l.d)}: ${icP(l.v)}, Mittel der 3 Jahre davor: ${icP(a)}; Haken, wenn gleich oder höher`); })(),
+      ICQ('7. Hervorragende Beziehungen zu den Beschäftigten?'), ICQ('8. Hervorragendes Verhältnis unter den Führungskräften?'), ICQ('9. Gute Kostenrechnung und Kontrollen?'),
+      ICQ('10. Kurz- oder langfristiger Blick auf den Gewinn?'),
+      (() => { const s6 = sh.slice(-6); if (s6.length < 6) return ICR('11. Wachstum ohne neue Aktien finanzierbar?', null, `Aktienzahl nur ${s6.length} Jahre gemeldet`);
+        const ch = (s6[5].v / s6[0].v - 1) * 100; return ICR('11. Wachstum ohne neue Aktien finanzierbar?', ch <= 2, `verwässerte Aktienzahl ${span(s6)}: ${ch >= 0 ? '+' : ''}${icP(ch)}; Haken bei höchstens +2 %`); })(),
+      ICQ('12. Spricht das Management offen, auch wenn es schlecht läuft?'), ICQ('13. Management von unzweifelhafter Integrität?')];
+    // --- Lynch: Kategorie bestimmen, dann deren Schlüsselfragen ---
+    const e6 = eps.slice(-6), g5 = icCagr(e6), r6c = icCagr(rev.slice(-6));
+    const cyc = /^(Energy|Materials)$/.test(F.s || '') || /Auto|Airline|Steel|Chemical|Metal|Mining|Oil|Gas|Homebuild|Semiconductor|Paper|Construction Machinery|Marine|Trucking/i.test(F.i || '');
+    let cat, why;
+    const n2 = ni.slice(-2);
+    if (n2.length && n2.some(x => x.v <= 0)) { cat = 'turn'; why = `Verlust im Geschäftsjahr ${n2.filter(x => x.v <= 0).map(x => icY(x.d)).join(' und ')}`; }
+    else if (cyc) { cat = 'cyc'; why = `Branche ${F.i || F.s} schwankt mit der Konjunktur`; }
+    else if (nowv.pb != null && nowv.pb < 1) { cat = 'asset'; why = `Kurs unter Buchwert (KBV ${nf(nowv.pb, 2)})`; }
+    else { const g = g5 != null ? g5 : odd(rev.slice(-6)) ? null : r6c; cat = g == null ? null : g >= 20 ? 'fast' : g >= 7 ? 'stal' : 'slow';
+      why = g == null ? 'zu wenig Daten für das Wachstum' : `${g5 != null ? 'Gewinn je Aktie' : 'Umsatz'} ${span(g5 != null ? e6 : rev.slice(-6))}: ${icP(g)} pro Jahr (unter 7 % langsam, 7–20 % solide, ab 20 % schnell)`; }
+    const CAT = { fast: 'Fast Grower (schnell wachsend)', slow: 'Slow Grower (langsam wachsend)', stal: 'Stalwart (solider Großkonzern)', cyc: 'Cyclical (zyklisch)', turn: 'Turnaround (Sanierungsfall)', asset: 'Asset Play (Substanzwert)' };
+    const peg = g5 != null && g5 > 0 && nowv.pe > 0 ? nowv.pe / g5 : null;
+    const zOk = (t, lim, lab) => fin ? ICR(t, null, finW) : F.az ? ICR(t, F.az.z >= lim, `Altman Z-Score ${nf(F.az.z, 2)} (${azTxt(F.az.z)}); Haken ab ${lab}`) : ICR(t, null, 'kein Altman Z-Score');
+    const deUp = t => { const d4 = de.slice(-4); return d4.length < 4 ? ICR(t, null, fin ? finW : 'Verschuldungsgrad zu kurz gemeldet')
+      : ICR(t, d4[3].v <= d4[0].v + 0.1, `Verschuldungsgrad ${icY(d4[0].d)}: ${nf(d4[0].v, 2)}, ${icY(d4[3].d)}: ${nf(d4[3].v, 2)}; Haken, wenn nicht gestiegen`); };
+    const LY = [ICR('Kategorie: ' + (cat ? CAT[cat] : 'nicht bestimmbar'), null, why)];
+    LY[0].cat = true;
+    if (cat === 'fast') LY.push(
+      (() => { const ups = e6.slice(1).filter((x, i) => x.v > e6[i].v).length; return e6.length < 6 ? ICR('Ist das Wachstum nachhaltig? (Näherung)', null, 'Gewinn je Aktie zu kurz')
+        : ICR('Ist das Wachstum nachhaltig? (Näherung)', ups >= 4, `Gewinn je Aktie in ${ups} von 5 Jahren gestiegen (${span(e6)}); Haken ab 4`); })(),
+      peg == null ? ICR('PEG (KGV ÷ Wachstum) nahe 1?', null, 'KGV oder Gewinnwachstum nicht positiv') : ICR('PEG (KGV ÷ Wachstum) nahe 1?', peg <= 1.2, `KGV ${nf(nowv.pe, 1)} ÷ Gewinnwachstum ${nf(g5, 1)} = PEG ${nf(peg, 2)}; Haken bis 1,2`),
+      deUp('Gefährdet Überexpansion den Fortschritt? (Näherung: Schulden)'));
+    else if (cat === 'slow') LY.push(
+      (() => { const t = 'Ist die Dividende verlässlich und steigend?'; const dps = pay.filter(x => niM.has(x.d) && shM.get(x.d) > 0).map(x => ({ d: x.d, v: x.v / 100 * niM.get(x.d) / shM.get(x.d) })).slice(-6);
+        if (dps.length < 6 || !(dps[0].v > 0)) return ICR(t, dps.length < 6 && !nowv.dy ? false : null, dps.length < 6 && !nowv.dy ? 'zahlt keine Dividende' : 'Dividende nicht für 6 Jahre gemeldet');
+        const cut = dps.slice(1).some((x, i) => x.v < dps[i].v * 0.98); return ICR(t, !cut && dps[5].v > dps[0].v, `Dividende je Aktie ${span(dps)}: ${nf(dps[0].v, 2)} → ${nf(dps[5].v, 2)} $${cut ? ', zwischendurch gekürzt' : ', nie gekürzt'}; Haken, wenn nie gekürzt und gestiegen`); })(),
+      ICQ('Gibt es Potenzial über eine höhere Bewertung hinaus?'), ICQ('Würde eine Dividendenkürzung Sie zum Verkauf bringen?', 'Frage an den Anleger'));
+    else if (cat === 'stal') LY.push(
+      pot == null ? ICR('Sind 30–50 % Kursgewinn in wenigen Jahren wahrscheinlich? (Näherung)', null, `kein fairer Wert „${mlab}“`) : ICR('Sind 30–50 % Kursgewinn in wenigen Jahren wahrscheinlich? (Näherung)', pot >= 30, `Kurspotenzial bis zum fairen Wert „${mlab}“: ${pot >= 0 ? '+' : ''}${icP(pot, 0)}; Haken ab +30 %`),
+      ICQ('Anzeichen von „Diworsifikation“ (Zukäufe fern vom Kerngeschäft)?'),
+      (() => { const t = 'Liegt das KGV im üblichen Bereich?'; const s = F.m.pe; if (!s || !s.v || nowv.pe == null) return ICR(t, null, 'kein KGV-Verlauf');
+        const md = icMed(s.v.slice(-120).filter(x => x > 0)); return md == null ? ICR(t, null, 'kein positives KGV') : ICR(t, nowv.pe > 0 && Math.abs(nowv.pe / md - 1) <= 0.2, `KGV heute ${nf(nowv.pe, 1)}, Median der letzten 10 Jahre ${nf(md, 1)}; Haken bei höchstens ±20 % Abstand`); })());
+    else if (cat === 'cyc') LY.push(ICQ('Sind wir nahe einem Zyklustief oder -hoch?'), ICQ('Deuten Lager oder Nachfrage auf eine Wende?', 'Lagerbestände sind in den geladenen Zahlen nicht enthalten'), zOk('Ist die Bilanz robust genug für einen Abschwung?', 2.99, '2,99 (sichere Zone)'));
+    else if (cat === 'turn') LY.push(ICQ('Welche Maßnahmen (Kostensenkung, Abspaltung) lösen die Kernprobleme?'),
+      (() => { const t = 'Kann sie weitere Verluste und Schulden tragen?'; if (fin) return ICR(t, null, finW); const c = cr[cr.length - 1];
+        if (!F.az || !c) return ICR(t, null, 'Altman Z-Score oder Liquidität fehlt');
+        return ICR(t, F.az.z > 1.81 && c.v >= 1, `Altman Z-Score ${nf(F.az.z, 2)} (${azTxt(F.az.z)}), Liquidität (Current Ratio) ${icY(c.d)}: ${nf(c.v, 2)}; Haken, wenn Z über 1,81 und Liquidität mindestens 1`); })(),
+      ICQ('Ist die Wende schon im Kurs enthalten?'));
+    else if (cat === 'asset') LY.push(ICR('Realistischen Substanzwert (NAV) berechnet? (Näherung)', true, `Buchwert über dem Kurs (KBV ${nf(nowv.pb, 2)}); einzelne Vermögenswerte nicht neu bewertet`),
+      ICQ('Gibt es einen Auslöser (aktiver Investor, Abspaltung), der den Wert hebt?'), deUp('Verwässern Schulden den Substanzwert?'));
+    // --- Mauboussin (Burggraben) ---
+    const MA = [ICG('Überblick'), ICQ('In welcher Phase des Wettbewerbszyklus steht die Firma?'),
+      (() => { const t = 'Verdient sie mehr als ihre Kapitalkosten? (Näherung)'; if (fin) return ICR(t, null, finW); const a = F.az && F.az.in;
+        if (!a || !(a.ta - a.cl > 0)) return ICR(t, null, 'Bilanz oder Ergebnis des jüngsten Quartals fehlt');
+        const ebit = a.pretax + (F.az.int0 ? 0 : (a.int || 0)), r = ebit * 0.79 / (a.ta - a.cl) * 100;
+        return ICR(t, r >= 8, `Kapitalrendite (operatives Ergebnis nach 21 % Steuer ÷ (Bilanzsumme − kurzfristige Verbindlichkeiten), 12 Monate bis ${dmyS(F.az.d)}): ${icP(r)}; Haken ab 8 % (übliche Kapitalkosten)`); })(),
+      (() => { const t = 'Steigen, fallen oder stagnieren die Kapitalrenditen?'; const a5 = roa.slice(-5); if (a5.length < 5) return ICR(t, null, 'Gesamtkapitalrendite zu kurz gemeldet');
+        const md = icMed(a5.slice(0, 4).map(x => x.v)), l = a5[4].v, tr = l > md + 1 ? 'steigend' : l < md - 1 ? 'fallend' : 'stabil';
+        return ICR(t, tr !== 'fallend', `Gesamtkapitalrendite (ROA) ${icY(a5[4].d)}: ${icP(l)}, Median der 4 Jahre davor ${icP(md)} → ${tr}; Haken, wenn stabil oder steigend`); })(),
+      ICQ('Wie entwickeln sich die Investitionen einschließlich Übernahmen?', 'Investitionen und Übernahmen sind nicht einzeln geladen'),
+      ICG('Die ersten drei der fünf Kräfte'), { ...pricing, t: 'Können Preiserhöhungen der Lieferanten an die Kunden weitergegeben werden? (Näherung)' },
+      ...['Wie viel Macht haben die Lieferanten?', 'Gibt es Ersatzprodukte?', 'Gibt es Wechselkosten?', 'Wie viel Macht haben die Kunden?', 'Wie gut informiert sind die Kunden?'].map(t => ICQ(t)),
+      ...['Marktanteile und Profitabilität der einzelnen Anbieter', 'Historische Entwicklung der Marktanteile', 'Wie stabil sind Branche und Marktanteile?', 'Wie entwickeln sich die Preise?', 'Branchentyp: zersplittert, jung, reif, schrumpfend, international, Netzwerk oder hyperkompetitiv?',
+        'Ein- und Austrittsraten der Branche', 'Reaktion der Platzhirsche auf Neueinsteiger', 'Ruf der Platzhirsche', 'Wie spezifisch sind die Anlagen?', 'Mindestgröße für effiziente Produktion', 'Überkapazitäten?', 'Lässt sich das Produkt unterscheiden?', 'Erwarteter Ertrag für Neueinsteiger', 'Vorab-Verträge der Platzhirsche?', 'Teure Lizenzen oder Patente?', 'Vorteile aus der Lernkurve?',
+        'Preisabsprachen?', 'Konzentration der Branche', 'Größenverteilung der Firmen', 'Wie ähnlich sind die Firmen in Anreizen, Philosophie und Eigentümern?', 'Schwankende Nachfrage?', 'Hohe Fixkosten?', 'Wächst die Branche?',
+        'Anfällig für disruptive Innovation?', 'Fördern Neuerungen Produktverbesserungen?', 'Schreitet die Innovation schneller voran als der Bedarf des Marktes?', 'Haben etablierte Anbieter die Leistungsschwelle überschritten?', 'Vertikal organisiert oder Wandel zu horizontalen Märkten?',
+        'Was macht die Firma in der Wertschöpfungskette anders als ihre Rivalen?', 'Produktionsvorteile?', 'Instabilität in der Geschäftsstruktur?', 'Komplexität, die Know-how oder Koordination erfordert?', 'Wie schnell ändern sich die Prozesskosten?', 'Patente, Urheberrechte, Marken?', 'Größenvorteile?', 'Größe des Vertriebs?', 'Vermögen und Umsatz geografisch gebündelt?', 'Einkaufsvorteile durch Größe?', 'Verbundvorteile (economies of scope)?', 'Vielfältige Forschungsprofile?',
+        'Vorteile beim Kunden?', 'Gewohnheit oder horizontale Differenzierung?', 'Ziehen Kunden das Produkt Konkurrenzprodukten vor?', 'Viele Produkteigenschaften, die Kunden abwägen?', 'Lässt sich das Produkt nur durch Ausprobieren beurteilen?', 'Kundenbindung, hohe Wechselkosten?', 'Netzwerk sternförmig oder interaktiv?', 'Quelle und Dauer des Mehrwerts?', 'Externe Mehrwertquellen (Subventionen, Zölle, Quoten, Regulierung)?',
+        'Gibt es Ergänzungsanbieter (Komplementoren)?', 'Wächst der Kuchen durch Firmen, die keine Wettbewerber sind?',
+        'Wollen Kunden die Marke „anheuern“?', 'Erhöht die Marke die Zahlungsbereitschaft?', 'Emotionale Bindung an die Marke?', 'Vertrauen Kunden dem Produkt wegen des Namens?', 'Steht die Marke für sozialen Status?', 'Senkt der Name die Kosten bei Lieferanten?'].map(t => ICQ(t, 'Branchen- und Wettbewerbsanalyse, nicht aus den Bilanzzahlen'))];
+    return [['Warren Buffett', B], ['Charlie Munger', MU], ['Philip Fisher', FI], ['Peter Lynch', LY], ['Michael Mauboussin', MA]];
+  }
+  async function renderCheck(F, meth) {
+    const box = $('#fiCheck'); if (!box) return;
+    const mkt = await mktE(); if (CUR !== F || !box.isConnected) return;
+    const L = icItems(F, meth, mkt);
+    const li = x => x.g ? `<li class="ic-g">${esc(x.g)}</li>`
+      : `<li class="${x.cat ? 'ic-cat' : x.q ? 'ic-x' : x.r === true ? 'ic-y' : x.r === false ? 'ic-n' : 'ic-u'}"${x.w ? ` title="${esc(x.w)}"` : ''}>${x.cat ? '' : `<span class="ic-m" role="img" aria-label="${x.q ? 'nicht aus Zahlen prüfbar' : x.r === true ? 'erfüllt' : x.r === false ? 'nicht erfüllt' : 'keine Daten'}">${x.q ? '–' : x.r === true ? '✓' : x.r === false ? '' : '?'}</span>`}<span>${esc(x.t)}${x.w && !x.q ? `<small>${esc(x.w)}</small>` : ''}</span></li>`;
+    box.innerHTML = `<div class="ic-grid">${L.map(([nm, it]) => {
+      const qn = it.filter(x => !x.g && !x.cat && !x.q), y = qn.filter(x => x.r === true).length, n = qn.filter(x => x.r === false).length, u = qn.filter(x => x.r === null).length, qq = it.filter(x => x.q);
+      const fold = qq.length > 20;   // lange Listen (Munger, Mauboussin): qualitative Fragen eingeklappt
+      return `<div class="ic-col" data-inv="${esc(nm)}"><div class="ic-h">${esc(nm)}</div><div class="ic-sum"><b>${y} von ${y + n}</b> prüfbaren Punkten erfüllt${u ? ` · ${u} ohne Daten` : ''}${qq.length ? ` · ${qq.length} nicht aus Zahlen prüfbar` : ''}</div>
+        <ul class="ic-list">${(fold ? it.filter(x => !x.q) : it).map(li).join('')}</ul>
+        ${fold ? `<details class="ic-more"><summary>${qq.length} weitere Punkte, nicht aus Zahlen prüfbar</summary><ul class="ic-list">${it.filter(x => x.q || x.g).filter((x, i, a) => !x.g || (a[i + 1] && !a[i + 1].g)).map(li).join('')}</ul></details>` : ''}</div>`;
+    }).join('')}</div>
+    <div class="note ic-legend"><span class="ic-m ic-y-m">✓</span> erfüllt · <span class="ic-m"></span> nicht erfüllt · <span class="ic-m ic-u-m">?</span> keine Daten · <span class="ic-m ic-x-m">–</span> nicht aus Zahlen prüfbar (Management, Branche, Anleger). Checklisten nach Feroldi/Stoffel, „Super Investor Checklists“. Haken nur aus den Zahlen der Berichte bei der SEC (Jahres- und Quartalsberichte), Kurs von Yahoo, S&amp;P-500-Gewinn von Robert Shiller${mkt ? ` (bis ${mkt.stand.split('-').reverse().join('.')})` : ''}. Die Grenzwerte (z. B. 15 % Eigenkapitalrendite) stehen bei jedem Punkt; sie sind übliche Faustregeln, keine Vorgaben der Investoren selbst, und nicht auf Rendite getestet. „Näherung“ = die Zahl beantwortet die Frage nur teilweise. Keine Anlageberatung.</div>`;
+  }
   function renderFair(F) {
     const box = $('#fiFair'); if (!box) return;
     const meth = FVM.some(m => m.id === ST.fvm) ? ST.fvm : 'kgv', N = F.fvn || {}, I = F.fvi || {}, M = FVM.find(m => m.id === meth);
-    if (!F.fv || !F.fv.px) { box.innerHTML = ''; FV = null; return; }
+    if (!F.fv || !F.fv.px) { box.innerHTML = `<section class="panel"><div class="ph"><span>Investoren-Checklisten ${esc(F.t)}</span></div><div class="pb"><div id="fiCheck"></div></div></section>`; FV = null; renderCheck(F, meth); return; }
     box.innerHTML = `<section class="panel"><div class="ph"><span>Fairer Wert ${esc(F.t)}</span><span class="eyebrow">Kurs ${F.px != null ? nf(F.px, 2) + ' $' : '–'}${F.pxd ? ' am ' + dmyS(F.pxd) : ''}</span></div><div class="pb">
       <div class="fv-cards">${FVM.map(m => { const x = N[m.id]; return `<div class="fv-card" role="button" tabindex="0" data-v="${m.id}" aria-pressed="${m.id === meth}"><div class="dim">${esc(m.lab)}</div>
         ${x ? `<div class="v">${nf(x.v, 2)} $</div><div>${fvChip(x.abst)} <span class="dim">${esc(fvTxt(x.abst))}</span></div><div class="h">Kurspotenzial bis zum fairen Wert: ${potTxt(fvPot(x.v, F.px))}</div><div class="h">${esc(x.how)}${x.stand ? ` · Zahlen bis ${dmyS(x.stand)}` : ''}</div>` : `<div class="v">–</div><div class="h">${esc(fvWhy(m.id, I, F))}</div>`}</div>`; }).join('')}</div>
+      <div class="fv-split"><div class="fv-left">
       <div class="filters"><div class="fld"><label>Zeitraum</label><div class="seg" id="fvPer">${['max', '20', '10', '5'].map(v => `<button type="button" data-v="${v}" aria-pressed="${(ST.fvp || '10') === v}">${v === 'max' ? 'Max' : v + ' J'}</button>`).join('')}</div></div>
       <div class="fld"><label>Skala</label><div class="seg" id="fvSc"><button type="button" data-v="log" aria-pressed="${ST.fvl !== false}">Logarithmisch</button><button type="button" data-v="lin" aria-pressed="${ST.fvl === false}">Linear</button></div></div></div>
       <div class="chartbox" id="fi_fv"></div>
       <div class="note">Linie: Monatsschlusskurs (split-bereinigt). Gestrichelt: fairer Wert „${esc(M.lab)}“, je Monat nur mit den damals schon veröffentlichten Zahlen, geglättet über die letzten 12 Monate (durchgehender Verlauf ohne Sprünge bei jedem Bericht, kein Blick in die Zukunft); die Karten oben zeigen den genauen heutigen Wert. Flächen (wie bei GuruFocus): grün = Kurs bis 10 % bzw. 10–30 % unter dem fairen Wert, rot = bis 10 % bzw. 10–30 % darüber; je weiter außen, desto kräftiger die Farbe (Grenzen ±10 % und ±30 % rechts beschriftet). Liegt der Kurs unter dem grünen Band, ist die Aktie nach dieser Methode mehr als 30 % billiger als der faire Wert; über dem roten Band mehr als 30 % teurer. Ring rechts = heutiger fairer Wert${meth === 'kgv' ? ' (mit dem erwarteten Gewinn der Analysten)' : ''}. Karte oben antippen = Methode wechseln.</div>
       <div class="md-explain"><b>${esc(M.lab)}:</b> ${esc(M.ex)}</div>
+      </div><div class="fv-right"><div class="ic-title">Investoren-Checklisten ${esc(F.t)}</div><div id="fiCheck"></div></div></div>
     </div></section>`;
     const un = s => { if (!s || !s.m0) return s; let y = +s.m0.slice(0, 4), mo = +s.m0.slice(5, 7); const d = [], v = []; s.v.forEach(x => { if (x != null) { d.push(`${y}-${String(mo).padStart(2, '0')}`); v.push(x); } if (++mo > 12) { mo = 1; y++; } }); return { d, v }; };
     FV = { F, meth, px: un(F.fv.px), fv: un(F.fv[M.ser || meth]), now: N[meth] || null };
@@ -2249,6 +2495,7 @@ window.renderFirmen = async function () {
     box.querySelectorAll('#fvPer button').forEach(b => b.addEventListener('click', () => { ST.fvp = b.dataset.v; store.set('state', ST); box.querySelectorAll('#fvPer button').forEach(x => x.setAttribute('aria-pressed', String(x === b))); drawFair(); }));
     box.querySelectorAll('#fvSc button').forEach(b => b.addEventListener('click', () => { ST.fvl = b.dataset.v === 'log'; store.set('state', ST); box.querySelectorAll('#fvSc button').forEach(x => x.setAttribute('aria-pressed', String(x === b))); drawFair(); }));
     drawFair();
+    renderCheck(F, meth);
   }
   // wie GuruFocus: Farbverlauf vom fairen Wert nach aussen kraeftiger (rot bis +30 %, gruen bis -30 %), ausserhalb kein Band
   const BANDS = []; for (let k = 0; k < 15; k++) { const op = (0.06 + k * 0.028).toFixed(3);

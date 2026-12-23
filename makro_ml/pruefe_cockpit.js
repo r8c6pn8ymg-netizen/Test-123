@@ -196,6 +196,16 @@ const ROOT = __dirname + path.sep;
         if (all < 15 || n < all) errs.push(`Unternehmen: nur ${n} von ${all} Grafiken mit Linien`);   // einzel = taegliche Aufzeichnung mit erst einem Wert
         const px = await p.evaluate(() => !!document.querySelector('#fi_px svg path[d^="M"]'));
         if (!px) errs.push('Unternehmen: Kurschart fehlt');
+        {   // Investoren-Checklisten neben dem Chart "Fairer Wert": 5 Spalten, jede mit Ergebniszeile; auf dem Desktop rechts neben dem Chart
+          const ic = await p.evaluate(() => { const c = [...document.querySelectorAll('#fiCheck .ic-col')], fv = document.querySelector('#fi_fv'), k = document.querySelector('#fiCheck');
+            return { inv: c.map(x => x.dataset.inv), sum: c.map(x => (x.querySelector('.ic-sum') || {}).textContent || ''), marks: document.querySelectorAll('#fiCheck li.ic-y, #fiCheck li.ic-n').length,
+              fvR: fv ? fv.getBoundingClientRect().right : null, kL: k ? k.getBoundingClientRect().left : null, fvSvg: !!(fv && fv.querySelector('svg')) }; });
+          if (ic.inv.join('|') !== 'Warren Buffett|Charlie Munger|Philip Fisher|Peter Lynch|Michael Mauboussin') errs.push(`Unternehmen: Investoren-Checklisten fehlen oder falsche Spalten (${ic.inv.join(', ')})`);
+          if (ic.sum.some(t => !/\d+ von \d+ prüfbaren Punkten erfüllt/.test(t))) errs.push('Unternehmen: Checkliste ohne Ergebniszeile');
+          if (ic.marks < 5) errs.push(`Unternehmen: nur ${ic.marks} geprüfte Checklisten-Punkte`);
+          if (!ic.fvSvg) errs.push('Unternehmen: Chart Fairer Wert fehlt');
+          if (name === 'Desktop' && ic.fvR != null && ic.kL != null && ic.kL < ic.fvR) errs.push('Unternehmen: Checklisten nicht rechts neben dem Chart');
+        }
         if (PROF) {   // Kurzinfo der gewaehlten Firma: Sektor, Branche, Beschreibung, Lage direkt unter dem Namen
           await p.waitForTimeout(500);
           const fi = await p.evaluate(() => { const b = document.querySelector('#fiInfo .info-box'), t = (document.querySelector('#fiSearch') || {}).value;

@@ -192,3 +192,23 @@ def test_universe_firma_in_mehreren_auslandsindizes(monkeypatch):
     assert len(sap) == 1 and sap.iloc[0]["idx"] == ["DAX", "SX5E"] and sap.iloc[0]["form"] == "20-F"
     assert (u["idx"].map(lambda x: "SX5E" in x)).sum() == 49 and not u["ticker"].duplicated().any()
     assert [m.split(" (")[0] for m in missing] == ["Dow-Jones-Liste", "Nasdaq-100-Liste", "Nikkei-225-Liste", "Hang-Seng-Liste"]
+
+
+def test_markt_gewinn_aus_shiller(tmp_path, monkeypatch):
+    """S&P-500-Gewinn je Anteil (Spalte E) fuer die Investoren-Checkliste: Monatsreihe ab 1990, Luecken als None,
+    1990.1 = Oktober wie in shiller_cape, ohne Datei kein Schreiben."""
+    monkeypatch.setattr(firmen, "OUT", tmp_path)
+    monkeypatch.setattr(firmen.ds, "CACHE", tmp_path)
+    assert firmen.markt_gewinn() is False and not (tmp_path / "markt_gewinn.json").exists()
+    rows = [["x"] * 4, ["Date", "P", "D", "E"], [1989.12, 1, 1, 9.0]]
+    rows += [[round(y + m / 100, 2), 1, 1, float(y - 1989 + m)] for y in range(1990, 2001) for m in range(1, 13)
+             if not (y == 1995 and m == 6)]
+    rows += [[2001.01, 1, 1, None]]
+    (tmp_path / "shiller_ie_data.xls").write_bytes(b"x")
+    monkeypatch.setattr(firmen.pd, "read_excel", lambda *a, **k: pd.DataFrame(rows))
+    assert firmen.markt_gewinn() is True
+    d = json.loads((tmp_path / "markt_gewinn.json").read_text())
+    assert d["m0"] == "1990-01" and d["stand"] == "2000-12" and len(d["v"]) == 132
+    assert d["v"][0] == 2.0 and d["v"][9] == 11.0      # 1990.1 -> Oktober 1990 (1 + 10)
+    assert d["v"][5 * 12 + 5] is None                  # Juni 1995 fehlt
+    assert d["v"][-1] == 23.0
