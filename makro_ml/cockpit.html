@@ -158,6 +158,7 @@ label.chk.off { opacity: .45; }
 .mdc-nodata { color: var(--muted); border-style: dashed; opacity: .7; }
 .mdc-nodata i { background: transparent; box-shadow: inset 0 0 0 1.5px var(--muted); }
 .md-gaphint { font-size: 12px; margin-top: 6px; line-height: 1.4; }
+#pfRr svg :not(.pf-pt) { pointer-events: none; }   /* Beschriftungen und Markierungen fangen kein Antippen ab, nur die Trefferflaechen */
 .tip { position: absolute; pointer-events: none; background: #1a1f26; border: 1px solid var(--line-2); border-radius: 8px; padding: 8px 10px;
   font-size: 12px; color: var(--fg); min-width: 170px; box-shadow: 0 6px 20px rgba(0,0,0,.4); z-index: 5; }
 .tip .t { font-weight: 600; margin-bottom: 3px; display: flex; gap: 6px; align-items: center; }
@@ -2451,7 +2452,7 @@ window.renderFirmen = async function () {
       ICQ('Wie entwickeln sich die Investitionen einschließlich Übernahmen?', 'Investitionen und Übernahmen sind nicht einzeln geladen'),
       ICG('Die ersten drei der fünf Kräfte'), { ...pricing, t: 'Können Preiserhöhungen der Lieferanten an die Kunden weitergegeben werden? (Näherung)' },
       ...['Wie viel Macht haben die Lieferanten?', 'Gibt es Ersatzprodukte?', 'Gibt es Wechselkosten?', 'Wie viel Macht haben die Kunden?', 'Wie gut informiert sind die Kunden?'].map(t => ICQ(t)),
-      ...['Marktanteile und Profitabilität der einzelnen Anbieter', 'Historische Entwicklung der Marktanteile', 'Wie stabil sind Branche und Marktanteile?', 'Wie entwickeln sich die Preise?', 'Branchentyp: zersplittert, jung, reif, schrumpfend, international, Netzwerk oder hyperkompetitiv?',
+      ...['Welchen Marktanteil hat jeder Anbieter?', 'Wie profitabel ist jeder Anbieter?', 'Historische Entwicklung der Marktanteile', 'Wie stabil ist die Branche?', 'Wie stabil sind die Marktanteile?', 'Wie entwickeln sich die Preise?', 'Branchentyp: zersplittert, jung, reif, schrumpfend, international, Netzwerk oder hyperkompetitiv?',
         'Ein- und Austrittsraten der Branche', 'Reaktion der Platzhirsche auf Neueinsteiger', 'Ruf der Platzhirsche', 'Wie spezifisch sind die Anlagen?', 'Mindestgröße für effiziente Produktion', 'Überkapazitäten?', 'Lässt sich das Produkt unterscheiden?', 'Erwarteter Ertrag für Neueinsteiger', 'Vorab-Verträge der Platzhirsche?', 'Teure Lizenzen oder Patente?', 'Vorteile aus der Lernkurve?',
         'Preisabsprachen?', 'Konzentration der Branche', 'Größenverteilung der Firmen', 'Wie ähnlich sind die Firmen in Anreizen, Philosophie und Eigentümern?', 'Schwankende Nachfrage?', 'Hohe Fixkosten?', 'Wächst die Branche?',
         'Anfällig für disruptive Innovation?', 'Fördern Neuerungen Produktverbesserungen?', 'Schreitet die Innovation schneller voran als der Bedarf des Marktes?', 'Haben etablierte Anbieter die Leistungsschwelle überschritten?', 'Vertikal organisiert oder Wandel zu horizontalen Märkten?',
