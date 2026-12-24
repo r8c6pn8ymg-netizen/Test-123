@@ -966,9 +966,20 @@ window.staleHint = async function () {
   if (!q.length) return;
   const esc = x => String(x).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const el = document.createElement('div');
-  el.id = 'staleBar'; el.className = 'panel'; el.style.cssText = 'border-color:var(--warn);color:var(--warn);padding:10px 14px;font-size:13px';
-  el.innerHTML = `<b>Daten teilweise nicht aktuell:</b> Heute nicht erreichbar, es wird der letzte gespeicherte Stand gezeigt – ` +
-    q.map(([k, v]) => `${esc(k.slice(7))}${v && v.seit ? ' (Stand ' + esc(v.seit) + ')' : ''}`).join(', ');
+  el.id = 'staleBar'; el.className = 'panel'; el.style.cssText = 'border-color:var(--warn);color:var(--warn);padding:6px 12px;font-size:12px';
+  // kurz: je Quelle eine Angabe (Anzahl Dateien, aeltester Stand); die Dateiliste nur aufgeklappt
+  const NAME = { bis: 'BIS', termine_welt_abs: 'Termine Australien (ABS)', termine_welt: 'Termine andere Länder', fred: 'FRED', alfred: 'ALFRED', ecb: 'EZB', oecd: 'OECD', sipri: 'SIPRI' };
+  const grp = {};
+  q.forEach(([k, v]) => {
+    const f = k.slice(7), key = f.startsWith('termine_welt_') ? 'termine_welt_' + f.split('_')[2] : f.split(/[_.]/)[0];
+    const g = grp[key] || (grp[key] = { n: 0, seit: null });
+    g.n++; if (v && v.seit && (!g.seit || v.seit < g.seit)) g.seit = v.seit;
+  });
+  const dm = s => s ? s.slice(8, 10) + '.' + s.slice(5, 7) + '.' : '';
+  el.innerHTML = `<details><summary style="cursor:pointer"><b>Teilweise alter Stand:</b> ` +
+    Object.entries(grp).map(([k, g]) => `${esc(NAME[k] || NAME[k.replace(/_[^_]*$/, '')] || k)}${g.n > 1 ? ': ' + g.n + (k.startsWith('termine') ? ' Kalenderseiten' : ' Reihen') : ''}${g.seit ? ' vom ' + dm(g.seit) : ''}`).join(' · ') +
+    ` – Quelle heute nicht erreichbar</summary><div style="margin-top:4px;color:var(--muted,#999)">` +
+    q.map(([k, v]) => `${esc(k.slice(7))}${v && v.seit ? ' (Stand ' + esc(v.seit) + ')' : ''}`).join(', ') + `</div></details>`;
   const hdr = document.querySelector('#stamp');
   (hdr && hdr.closest('header, .top, .hdr') || document.querySelector('#app')).insertAdjacentElement(hdr && hdr.closest('header, .top, .hdr') ? 'afterend' : 'afterbegin', el);
 };
