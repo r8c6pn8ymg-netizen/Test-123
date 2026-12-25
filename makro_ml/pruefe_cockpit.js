@@ -237,7 +237,15 @@ const ROOT = __dirname + path.sep;
           if (SIGD) {   // Top 10 Kaufen / Verkaufen je Index: so viele Zeilen wie bewertete Firmen (hoechstens 10), Reihenfolge nach Gesamtwert
             const mit = Object.entries(SIGD.jetzt.firmen).filter(([t]) => FI.firms.some(f => f.t === t && inI(f, ind.id))).map(([, v]) => v.s);
             const soll = Math.min(10, mit.length), best = [...mit].sort((a, b) => b - a)[0];
-            const sg = await p.evaluate(() => [...document.querySelectorAll('#fiSig .sig-grid table')].map(t => [...t.querySelectorAll('tbody tr')].map(r => +r.cells[3].textContent.replace(/\./g, '').replace(',', '.'))));
+            const sg = await p.evaluate(() => [...document.querySelectorAll('#fiSig .sig-grid > div:not([id^="sigIns"]) table')].map(t => [...t.querySelectorAll('tbody tr')].map(r => +r.cells[3].textContent.replace(/\./g, '').replace(',', '.'))));
+            if (fs.existsSync(ROOT + 'output/insider.json')) {   // Insider-Kaeufe/-Verkaeufe rechts daneben: je hoechstens 10, absteigend nach Wert, nur Firmen des Index
+              await p.waitForFunction(() => document.querySelector('#sigInsK table'), null, { timeout: 8000 }).catch(() => {});
+              const ins = await p.evaluate(() => ['#sigInsK', '#sigInsV'].map(s => [...document.querySelectorAll(s + ' tbody tr.fi-row')].map(r => r.dataset.t)));
+              const IJ = JSON.parse(fs.readFileSync(ROOT + 'output/insider.json', 'utf8'));
+              ['P', 'S'].forEach((c, k) => { const a = {}; IJ.neueste.filter(r => r[5] === c && FI.firms.some(f => f.t === r[2] && inI(f, ind.id))).forEach(r => { a[r[2]] = (a[r[2]] || 0) + r[8]; });
+                const soll2 = Object.entries(a).sort((x, y) => y[1] - x[1]).slice(0, 10).map(x => x[0]);
+                if (ins[k].join() !== soll2.join()) errs.push(`Insider-${c === 'P' ? 'Käufe' : 'Verkäufe'} ${ind.n}: ${ins[k].slice(0, 3).join(',')} statt ${soll2.slice(0, 3).join(',')}`); });
+            }
             if (sg.length !== 2 || sg[0].length !== soll || sg[1].length !== soll) errs.push(`Kaufen/Verkaufen ${ind.n}: ${sg.map(x => x.length).join('/')} Zeilen statt ${soll}`);
             else if (soll && (Math.round(best) !== sg[0][0] || sg[0].some((v, i) => i && v > sg[0][i - 1]) || sg[1].some((v, i) => i && v < sg[1][i - 1]))) errs.push(`Kaufen/Verkaufen ${ind.n}: Reihenfolge falsch`);
           }

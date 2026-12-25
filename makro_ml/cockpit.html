@@ -100,6 +100,7 @@ label.chk.off { opacity: .45; }
 .sig-grid > div { min-width: 0; } .sig-grid table.rc { width: 100%; }
 .sig-grid table.rc td, .sig-grid table.rc th { white-space: nowrap; } .sig-grid table.rc td:nth-child(3) { white-space: normal; } .sig-grid tr.fi-row { cursor: pointer; }
 .sig-grid tr.fi-row:hover td, .sig-grid tr.fi-row.sel td { background: var(--accent-bg); }
+.sig-grid table.sig-ins td, .sig-grid table.sig-ins th { padding-left: 5px; padding-right: 5px; }
 .sig-badge { display: inline-block; padding: 3px 10px; border-radius: 6px; font-weight: 600; font-size: 13px; border: 1px solid currentColor; }
 .sig-bar { display: grid; grid-template-columns: minmax(110px, 160px) 1fr 34px; align-items: center; gap: 8px; font-size: 12.5px; margin: 3px 0; }
 .sig-bar .tr { height: 8px; background: var(--panel-2); border-radius: 4px; overflow: hidden; } .sig-bar .tr i { display: block; height: 100%; border-radius: 4px; }
@@ -1929,7 +1930,7 @@ window.renderFirmen = async function () {
     const head = `<thead><tr><th style="text-align:left">Variante</th><th title="Kauf (bestes Zehntel) minus Leerverkauf (schlechtestes Zehntel), nach Kosten und Leihgebühr, % pro Jahr; in Klammern Sharpe-Quote">Lernphase ${jahr(GL.von)}–${jahr(GL.bis)}</th><th title="Gleiche Rechnung in den Jahren danach – die Lernphase kannte diese Jahre nicht">Prüfphase ${jahr(GP.von)}–${jahr(GP.bis)}</th><th title="Prüfphase: Kaufliste minus Durchschnitt aller Firmen, % pro Jahr">Kauf − Ø</th><th title="Prüfphase: Durchschnitt aller Firmen minus Verkaufsliste, % pro Jahr">Ø − Verkauf</th><th title="t-Wert über der Mehrfachtest-Schwelle (Bonferroni) für ${RB.varianten} geprüfte Varianten">verlässlich</th></tr></thead>`;
     const urteil = RB.belastbar.length ? 'verlässlich besser: ' + RB.belastbar.map(k => esc(sigLab(k))).join(', ')
       : `<b>keine</b> der ${RB.varianten} geprüften Varianten (Kennzahlen einzeln, alle ${Object.keys(RB.kombis).length} Gruppen-Kombinationen, Standardschwellen) war vom Zufall zu unterscheiden`;
-    box.innerHTML = `<div class="sig-grid">${tab('Top 10 Kaufen', top, 'var(--bull)')}${tab('Top 10 Verkaufen (Leerverkauf)', flop, 'var(--bear)')}</div>
+    box.innerHTML = `<div class="sig-grid">${tab('Top 10 Kaufen', top, 'var(--bull)')}${tab('Top 10 Verkaufen (Leerverkauf)', flop, 'var(--bear)')}<div id="sigInsK"></div><div id="sigInsV"></div></div>
       <p class="note" style="margin:8px 0 0">${esc(IN.n)}: Rangfolge nach allen Kennzahlgruppen gleich gewichtet (${SIG.gruppen.map(esc).join(', ')}) – Bewertung, fairer Wert (grün/rot im Chart), Margen und Renditen, Piotroski, Altman, Beneish, Verschuldung, Wachstum, Checklisten-Punkte, Kursverlauf, Leerverkaufsquote. Stand ${esc(SIG.jetzt.monat.split('-').reverse().join('.'))}. Antippen zeigt die Gründe.
       <b>Rückblick:</b> Die Kaufliste dieser Rangfolge lag in der Prüfphase ${jahr(GP.von)}–${jahr(GP.bis)} ${pa(GP.long_minus_markt)} pro Jahr gegenüber dem Durchschnitt (t ${tt(GP.long_minus_markt)}), Kauf minus Leerverkauf ${pa(GP.ls)}; ${urteil}. Die Liste ist eine Einordnung, keine Vorhersage.</p>
       <details style="margin-top:8px"><summary>Rückblick: welche Kennzahl, Kombination oder Standardschwelle hätte funktioniert?</summary>
@@ -1947,6 +1948,26 @@ window.renderFirmen = async function () {
         ${sortL(RB.kombis).map(([k, v]) => btRow(k, v, k)).join('')}
       </tbody></table></div></details>`;
     box.querySelectorAll('tr.fi-row').forEach(tr => tr.addEventListener('click', () => { select(tr.dataset.t); window.scrollTo({ top: $('#fiHead').offsetTop - 10, behavior: 'smooth' }); }));
+    renderSigIns();
+  }
+  // Insider-Kaeufe und -Verkaeufe der letzten 92 Tage je Index - getrennt von der Rangfolge, nur Anzeige
+  window.ladeInsider = window.ladeInsider || (() => window._insP || (window._insP = fetch('insider.json', { cache: 'no-store' }).then(r => r.ok ? r.json() : null).catch(() => null)));
+  async function renderSigIns() {
+    const kb = $('#sigInsK'), vb = $('#sigInsV'); if (!kb || !vb) return;
+    const sel = SELI, I = await window.ladeInsider(); if (sel !== SELI || !$('#sigInsK')) return;
+    if (!I) { kb.innerHTML = ''; vb.innerHTML = ''; return; }
+    const agg = {};
+    for (const r of I.neueste) { const f = byT[r[2]]; if (!f || !inIdx(f, SELI)) continue;
+      const a = agg[r[2]] || (agg[r[2]] = { P: 0, S: 0, nP: new Set(), nS: new Set() }); a[r[5]] += r[8]; a['n' + r[5]].add(r[3]); }
+    const usd = v => v >= 1e9 ? nf(v / 1e9, 1) + ' Mrd.' : v >= 1e6 ? nf(v / 1e6, 0) + ' Mio.' : nf(v / 1e3, 0) + ' Tsd.';
+    const L = c => Object.entries(agg).filter(([, a]) => a[c] > 0).sort((x, y) => y[1][c] - x[1][c]).slice(0, 10);
+    const t = (titel, c, col) => { const rows = L(c);
+      return `<div class="info-t" style="color:${col};font-weight:600" title="Summe der Börsenkäufe bzw. -verkäufe von Vorständen, Direktoren und Großaktionären (SEC Form 4), eingereicht in den letzten ${I.tage || 92} Tagen">${titel}</div><div class="scroll-x"><table class="rc sig-ins" style="min-width:0"><thead><tr><th>#</th><th>Ticker</th><th style="text-align:left">Name</th><th title="Zahl der Insider">Ins.</th><th>Wert $</th></tr></thead><tbody>${rows.length
+        ? rows.map(([tk, a], i) => `<tr class="fi-row${SIGSEL === tk ? ' sel' : ''}" data-t="${esc(tk)}"><td>${i + 1}</td><td><b>${esc(tk)}</b></td><td style="text-align:left">${esc(byT[tk].n)}</td><td>${a['n' + c].size}</td><td>${usd(a[c])}</td></tr>`).join('')
+        : `<tr><td colspan="5" class="dim" style="text-align:left;white-space:normal">keine – Insider-Meldungen gibt es nur für US-Firmen (SEC)</td></tr>`}</tbody></table></div>`; };
+    kb.innerHTML = t(`Insider-Käufe (${I.tage || 92} Tage)`, 'P', 'var(--bull)');
+    vb.innerHTML = t(`Insider-Verkäufe (${I.tage || 92} Tage)`, 'S', 'var(--bear)');
+    [kb, vb].forEach(b => b.querySelectorAll('tr.fi-row').forEach(tr => tr.addEventListener('click', () => { select(tr.dataset.t); window.scrollTo({ top: $('#fiHead').offsetTop - 10, behavior: 'smooth' }); })));
   }
   function renderSigOne(t) {
     SIGSEL = t;
@@ -2733,7 +2754,7 @@ window.renderFirmen = async function () {
   async function renderIns(t) {
     const box = $('#fiIns'), my = ++insReq; if (!box) return;
     box.innerHTML = '';
-    if (!INS) INS = Promise.all(['insider.json', 'superinvestoren.json'].map(u => fetch(u, { cache: 'no-store' }).then(r => r.ok ? r.json() : null).catch(() => null)));
+    if (!INS) INS = Promise.all([window.ladeInsider(), fetch('superinvestoren.json', { cache: 'no-store' }).then(r => r.ok ? r.json() : null).catch(() => null)]);
     const [I, S] = await INS; if (my !== insReq || !I || !S) return;
     const k0 = /[A-Z]/.test(t[0]) ? t[0] : '0';
     let F = null;
