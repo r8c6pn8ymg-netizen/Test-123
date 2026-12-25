@@ -1663,13 +1663,21 @@ def split_factor(splits: pd.Series, after: pd.Timestamp) -> float:
 
 def checked_shares(shares: pd.Series, ni: pd.Series, eps: pd.Series, single_class: bool = True) -> pd.Series:
     """Aktienzahl gegen Nettogewinn / EPS pruefen (Audit 2, Plan 4.1). Ersetzt wird NUR ein offensichtlicher
-    Einheitenfehler der SEC-Meldung (Abweichung Faktor >= 100), nur bei einer Stammaktiengattung und nur, wenn die EPS
-    genau genug ist (|EPS| >= 0,50, Rundungsfehler <= 1 %). Gerundete Klein-EPS (z. B. 0,02) oder mehrere Gattungen
-    fuehren nie zu einer Ersatzzahl; fehlt die Zahl, bleibt sie leer."""
+    Einheitenfehler der SEC-Meldung, nur bei einer Stammaktiengattung und nur, wenn die EPS genau genug ist
+    (|EPS| >= 0,50). Gerundete Klein-EPS (z. B. 0,02) oder mehrere Gattungen fuehren nie zu einer Ersatzzahl; fehlt die
+    Zahl, bleibt sie leer.
+    Einheitenfehler heisst seit 25.12.2026: Gewinn / EPS liegt um den Faktor 1.000, 1 Mio. oder 1 Mrd. neben der
+    gemeldeten Zahl (Rest nach diesem Faktor zwischen 1/3 und 3, z. B. "716" statt 716 Mio. Aktien). Liegt die
+    Abweichung dazwischen, ist meist die EPS-Meldung selbst falsch (Halliburton 2./3. Quartal 2021: EPS 3.519.996,66 $
+    -> "41 Aktien" statt 890 Mio.; frueher KGV 0 und Dividendenrendite 19 Mio. %) - dann bleibt die gemeldete Zahl.
+    Aktienzahl 0 gilt als nicht gemeldet (leer)."""
+    shares = shares.where(shares != 0)
     e = eps.where(eps.abs() >= 0.5)
     implied = (ni / e).where(lambda x: x > 0)
-    ratio = shares / implied
-    unit_err = ((ratio >= 100) | (ratio <= 0.01)).fillna(False) & single_class
+    ratio = implied / shares
+    k = np.round(np.log10(ratio.where(ratio > 0)) / 3)               # Faktor 1000^k
+    rest = ratio / 1000.0 ** k
+    unit_err = (k.abs().between(1, 3) & rest.between(1 / 3, 3)).fillna(False) & single_class
     return shares.where(~unit_err, implied)
 
 

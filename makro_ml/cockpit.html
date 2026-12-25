@@ -96,6 +96,16 @@ label.chk.off { opacity: .45; }
 .fi-list { max-height: 380px; overflow: auto; margin-top: 8px; border: 1px solid var(--line); border-radius: 8px; }
 .fi-list table.rc td, .fi-list table.rc th { white-space: nowrap; }
 .fi-list tr.fi-row { cursor: pointer; }
+.sig-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr)); gap: 12px; margin-top: 12px; }
+.sig-grid > div { min-width: 0; } .sig-grid table.rc { width: 100%; }
+.sig-grid table.rc td, .sig-grid table.rc th { white-space: nowrap; } .sig-grid table.rc td:nth-child(3) { white-space: normal; } .sig-grid tr.fi-row { cursor: pointer; }
+.sig-grid tr.fi-row:hover td, .sig-grid tr.fi-row.sel td { background: var(--accent-bg); }
+.sig-badge { display: inline-block; padding: 3px 10px; border-radius: 6px; font-weight: 600; font-size: 13px; border: 1px solid currentColor; }
+.sig-bar { display: grid; grid-template-columns: minmax(110px, 160px) 1fr 34px; align-items: center; gap: 8px; font-size: 12.5px; margin: 3px 0; }
+.sig-bar .tr { height: 8px; background: var(--panel-2); border-radius: 4px; overflow: hidden; } .sig-bar .tr i { display: block; height: 100%; border-radius: 4px; }
+.sig-why { margin: 6px 0 0; padding-left: 18px; font-size: 13px; line-height: 1.5; color: var(--fg-2); }
+.sig-bt { max-height: 420px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; margin-top: 8px; }
+.sig-bt table.rc td, .sig-bt table.rc th { white-space: nowrap; } .sig-bt thead th { position: sticky; top: 0; background: var(--panel); }
 .fi-list tr.fi-row:hover td, .fi-list tr.fi-row.sel td { background: var(--accent-bg); }
 .fi-head { display: flex; flex-wrap: wrap; gap: 10px 22px; align-items: baseline; }
 .fi-head .big { font: 600 20px var(--sans); color: var(--fg); }
@@ -697,11 +707,13 @@ textarea { width: 100%; resize: vertical; }
         <div class="fld"><label for="fiIdx">Index</label><select id="fiIdx" class="fi-search"></select></div>
         <div class="fld"><label for="fiSearch">Ticker oder Name eingeben</label><input id="fiSearch" class="fi-search" list="fiList" autocomplete="off" placeholder="z. B. AAPL oder Apple"><datalist id="fiList"></datalist></div>
         <div id="fiStale"></div>
+        <div id="fiSig"></div>
         <details class="fi-all" id="fiAll"><summary>Alle Firmen anzeigen und auswählen</summary><div class="fi-list" id="fiTable"></div></details>
       </div>
     </section>
     <div id="fiFairAll"></div>
     <div id="fiHead"></div>
+    <div id="fiSigOne"></div>
     <div id="fiFair"></div>
     <div id="fiFs"></div>
     <div id="fiAz"></div>
@@ -1875,7 +1887,84 @@ window.renderFirmen = async function () {
     ${sorted.map(f => `<tr class="fi-row" data-t="${esc(f.t)}"><td><b>${esc(f.t)}</b></td><td style="text-align:left">${esc(f.n)}</td><td style="text-align:left" class="dim">${esc(f.s)}</td><td>${f.mcap ? nf(f.mcap, 0) + ' Mrd. $' : '–'}</td></tr>`).join('')}</tbody></table>`;
   }
   fillIdx();
-  $('#fiIdx').addEventListener('change', e => { SELI = e.target.value; store.set('idx', SELI); fillIdx(); renderFairAll(); if (CUR && CUR.t) document.querySelectorAll('#fiFairAll tr.fi-row').forEach(tr => tr.classList.toggle('sel', tr.dataset.t === CUR.t)); });
+  // Kauf-/Verkaufs-Einordnung je Aktie (aktien_signal.py): Rangfolge nach allen Kennzahlgruppen und Rueckblick seit 2010
+  let SIG = null, SIGSEL = null;
+  try { const r = await fetch('aktien_signal.json', { cache: 'no-store' }); if (r.ok) SIG = await r.json(); } catch (e) { SIG = null; }
+  const SIGSEK = { 'Communication Services': 'Kommunikation', 'Consumer Discretionary': 'Zyklischer Konsum', 'Consumer Staples': 'Basiskonsum',
+    'Energy': 'Energie', 'Financials': 'Finanzen', 'Health Care': 'Gesundheit', 'Industrials': 'Industrie', 'Information Technology': 'IT',
+    'Materials': 'Grundstoffe (Chemie, Metalle)', 'Real Estate': 'Immobilien', 'Utilities': 'Versorger' };
+  const SIGL = { kaufen: 'Kaufen', verkaufen: 'Verkaufen (Leerverkauf)', halten: 'Halten' };
+  const sigCol = s => s === 'kaufen' ? 'var(--bull)' : s === 'verkaufen' ? 'var(--bear)' : 'var(--muted)';
+  const fmtF = (k, v) => { const u = SIG.faktoren[k].unit; return u === '%' ? nf(v, 1) + ' %' : u === 'x' ? nf(v, 2) : u === '0-9' ? nf(v, 0) + ' von 9' : u === 'von 8' ? nf(v, 1) + ' von 8' : nf(v, 1); };
+  const pa = o => o && o.rendite_pa != null ? `${o.rendite_pa > 0 ? '+' : ''}${nf(o.rendite_pa, 1)} %` : '–';
+  const sr = o => o && o.sharpe != null ? nf(o.sharpe, 2) : '–';
+  const tt = o => o && o.t != null ? nf(o.t, 1) : '–';
+  const jahr = m => m ? String(m).slice(0, 4) : '–';
+  const sigLab = k => (SIG.faktoren[k] || {}).lab || k;
+  function renderSig() {
+    const box = $('#fiSig'); if (!box) return;
+    if (!SIG || !SIG.jetzt) { box.innerHTML = ''; return; }
+    const J = SIG.jetzt.firmen, RB = SIG.rueckblick, IN = INDS.find(i => i.id === SELI), P = SIG.parameter;
+    const L = Object.entries(J).filter(([t]) => byT[t] && inIdx(byT[t], SELI)).map(([t, v]) => ({ t, ...v }));
+    const top = [...L].sort((a, b) => b.s - a.s).slice(0, 10), flop = [...L].sort((a, b) => a.s - b.s).slice(0, 10);
+    const row = (x, i) => `<tr class="fi-row${SIGSEL === x.t ? ' sel' : ''}" data-t="${esc(x.t)}"><td>${i + 1}</td><td><b>${esc(x.t)}</b></td><td style="text-align:left">${esc(byT[x.t].n)}<br><span class="dim" style="font-size:11.5px">Aktie · ${esc(SIGSEK[byT[x.t].s] || byT[x.t].s || '')}</span></td><td>${nf(x.s, 0)}</td></tr>`;   // Branche dazu: z. B. "Dow Inc." ist der Chemiekonzern, nicht der Dow-Jones-Index
+    const tab = (titel, arr, col) => `<div><div class="info-t" style="color:${col};font-weight:600">${titel}</div><table class="rc" style="min-width:0"><thead><tr><th>#</th><th>Ticker</th><th style="text-align:left">Name</th><th title="Gesamtwert 0–100: Mittel der Ränge aller Kennzahlgruppen">Wert</th></tr></thead><tbody>${arr.map(row).join('')}</tbody></table></div>`;
+    const G = RB.kombis[RB.gesamt] || {}, GP = G.pruef || {}, GL = G.lern || {};
+    const btRow = (name, v, text, fett) => { const l = v.lern || {}, q = v.pruef || {}; const ok = RB.belastbar.includes(name);
+      return `<tr${fett ? ' style="font-weight:600"' : ''}><td style="text-align:left">${esc(text)}</td><td>${pa(l.ls)} <span class="dim">(${sr(l.ls)})</span></td><td>${pa(q.ls)} <span class="dim">(${sr(q.ls)}, t ${tt(q.ls)})</span></td><td>${pa(q.long_minus_markt)}</td><td>${pa(q.markt_minus_short)}</td><td>${ok ? '✓ ja' : 'nein'}</td></tr>`; };
+    const sortL = o => Object.entries(o).sort((a, b) => ((((b[1].lern || {}).ls) || {}).sharpe ?? -9) - ((((a[1].lern || {}).ls) || {}).sharpe ?? -9));
+    const head = `<thead><tr><th style="text-align:left">Variante</th><th title="Kauf (bestes Zehntel) minus Leerverkauf (schlechtestes Zehntel), nach Kosten und Leihgebühr, % pro Jahr; in Klammern Sharpe-Quote">Lernphase ${jahr(GL.von)}–${jahr(GL.bis)}</th><th title="Gleiche Rechnung in den Jahren danach – die Lernphase kannte diese Jahre nicht">Prüfphase ${jahr(GP.von)}–${jahr(GP.bis)}</th><th title="Prüfphase: Kaufliste minus Durchschnitt aller Firmen, % pro Jahr">Kauf − Ø</th><th title="Prüfphase: Durchschnitt aller Firmen minus Verkaufsliste, % pro Jahr">Ø − Verkauf</th><th title="t-Wert über der Mehrfachtest-Schwelle (Bonferroni) für ${RB.varianten} geprüfte Varianten">verlässlich</th></tr></thead>`;
+    const urteil = RB.belastbar.length ? 'verlässlich besser: ' + RB.belastbar.map(k => esc(sigLab(k))).join(', ')
+      : `<b>keine</b> der ${RB.varianten} geprüften Varianten (Kennzahlen einzeln, alle ${Object.keys(RB.kombis).length} Gruppen-Kombinationen, Standardschwellen) war vom Zufall zu unterscheiden`;
+    box.innerHTML = `<div class="sig-grid">${tab('Top 10 Kaufen', top, 'var(--bull)')}${tab('Top 10 Verkaufen (Leerverkauf)', flop, 'var(--bear)')}</div>
+      <p class="note" style="margin:8px 0 0">${esc(IN.n)}: Rangfolge nach allen Kennzahlgruppen gleich gewichtet (${SIG.gruppen.map(esc).join(', ')}) – Bewertung, fairer Wert (grün/rot im Chart), Margen und Renditen, Piotroski, Altman, Beneish, Verschuldung, Wachstum, Checklisten-Punkte, Kursverlauf, Leerverkaufsquote. Stand ${esc(SIG.jetzt.monat.split('-').reverse().join('.'))}. Antippen zeigt die Gründe.
+      <b>Rückblick:</b> Die Kaufliste dieser Rangfolge lag in der Prüfphase ${jahr(GP.von)}–${jahr(GP.bis)} ${pa(GP.long_minus_markt)} pro Jahr gegenüber dem Durchschnitt (t ${tt(GP.long_minus_markt)}), Kauf minus Leerverkauf ${pa(GP.ls)}; ${urteil}. Die Liste ist eine Einordnung, keine Vorhersage.</p>
+      <details style="margin-top:8px"><summary>Rückblick: welche Kennzahl, Kombination oder Standardschwelle hätte funktioniert?</summary>
+      <p class="note">Jeden Monat seit ${jahr(RB.start)}: die ${RB.groesste} größten US-Firmen nach damaligem Börsenwert nach der Kennzahl ordnen, bestes Zehntel kaufen, schlechtestes leerverkaufen, einen Monat halten. Nur Zahlen, die damals schon veröffentlicht waren: Bewertung und fairer Wert je Monat aus den damals eingereichten Berichten, Jahres- und Quartalszahlen erst ${P.verzug_monate} Monate nach Periodenende. Kosten ${nf(P.kosten_seite * 100, 2)} % je Kauf und Verkauf, Leihgebühr ${nf(P.leihe_jahr * 100, 0)} % pro Jahr, Dividenden eingerechnet. Die Lernphase ${jahr(GL.von)}–${jahr(GL.bis)} wählt, die Prüfphase zeigt, ob es danach weiter funktioniert hat. Verlässlich heißt: t-Wert in der Prüfphase über ${nf(RB.schwelle_t, 1)} (Mehrfachtest-Schwelle für ${RB.varianten} Varianten). Beste Kombination der Lernphase: ${esc(RB.auswahl)}.
+      <b>Grenzen:</b> Die Firmenliste ist die heutige Indexzusammensetzung – pleitegegangene oder abgestiegene Firmen fehlen (Survivorship Bias); das schönt vor allem die Verkaufsseite. Nur ${jahr(RB.start)} bis heute, da die SEC-Zahlen erst ab 2009 maschinenlesbar sind.</p>
+      <div class="sig-bt"><table class="rc" style="min-width:0">${head}<tbody>
+        ${btRow(RB.gesamt, G, 'Alle Gruppen gleich gewichtet (diese Liste)', true)}
+        <tr><td colspan="6" style="text-align:left" class="dim">Standardschwellen aus der Fachliteratur</td></tr>
+        ${Object.entries(RB.regeln).map(([k, v]) => btRow(k, v, SIG.regeln_text[k])).join('')}
+        ${RB.branche ? `<tr><td colspan="6" style="text-align:left" class="dim">Peer Group: Rang nur innerhalb der eigenen Branche (z. B. Bank gegen Bank)</td></tr>
+        ${Object.entries(RB.branche).map(([k, v]) => btRow('Branche: ' + k, v, 'Branche: ' + (k === RB.gesamt ? 'alle Gruppen' : k))).join('')}` : ''}
+        <tr><td colspan="6" style="text-align:left" class="dim">Einzelne Kennzahlen (nach Lernphase sortiert)</td></tr>
+        ${sortL(RB.einzel).map(([k, v]) => btRow(k, v, sigLab(k))).join('')}
+        <tr><td colspan="6" style="text-align:left" class="dim">Alle Kombinationen der Gruppen (nach Lernphase sortiert)</td></tr>
+        ${sortL(RB.kombis).map(([k, v]) => btRow(k, v, k)).join('')}
+      </tbody></table></div></details>`;
+    box.querySelectorAll('tr.fi-row').forEach(tr => tr.addEventListener('click', () => { select(tr.dataset.t); window.scrollTo({ top: $('#fiHead').offsetTop - 10, behavior: 'smooth' }); }));
+  }
+  function renderSigOne(t) {
+    SIGSEL = t;
+    const box = $('#fiSigOne'); if (!box) return;
+    document.querySelectorAll('#fiSig tr.fi-row').forEach(tr => tr.classList.toggle('sel', tr.dataset.t === t));
+    if (!SIG || !SIG.jetzt) { box.innerHTML = ''; return; }
+    const x = SIG.jetzt.firmen[t];
+    if (!x) { box.innerHTML = `<section class="panel"><div class="pb note">Kauf-/Verkaufs-Einordnung: Für ${esc(t)} liegen zu wenige Kennzahlen vor (nötig: Werte in mindestens ${Math.ceil(SIG.gruppen.length * 0.6)} von ${SIG.gruppen.length} Gruppen).</div></section>`; return; }
+    const why = x.why.map(([k, v, p]) => ({ k, v, p, ...SIG.faktoren[k] }));
+    const plus = why.filter(w => w.p >= 70).sort((a, b) => b.p - a.p).slice(0, 6), minus = why.filter(w => w.p <= 30).sort((a, b) => a.p - b.p).slice(0, 6);
+    const li = w => `<li><b>${esc(w.lab)}</b> ${fmtF(w.k, w.v)} – Rang ${w.p} von 100</li>`;
+    const bar = g => { const v = x.gr[g]; const c = v == null ? 'var(--muted)' : v >= 60 ? 'var(--bull)' : v <= 40 ? 'var(--bear)' : 'var(--neutral)';
+      return `<div class="sig-bar"><span>${esc(g)}</span><span class="tr"><i style="width:${v ?? 0}%;background:${c}"></i></span><b style="text-align:right">${v ?? '–'}</b></div>`; };
+    const RT = { 1: ['spricht für Kauf', 'var(--bull)'], '-1': ['spricht für Verkauf', 'var(--bear)'], 0: ['neutral', 'var(--muted)'] };
+    const regeln = Object.entries(x.regel || {}).map(([k, v]) => `<li>${esc(SIG.regeln_text[k])}: <b style="color:${RT[v][1]}">${RT[v][0]}</b></li>`).join('');
+    const RB = SIG.rueckblick, GP = (RB.kombis[RB.gesamt] || {}).pruef || {};
+    box.innerHTML = `<section class="panel"><div class="ph"><span>Kaufen oder Verkaufen? Einordnung nach Kennzahlen</span><span class="eyebrow">Stand ${esc(SIG.jetzt.monat.split('-').reverse().join('.'))}</span></div><div class="pb">
+      <div class="fi-head"><span class="sig-badge" style="color:${sigCol(x.sig)}">${SIGL[x.sig]}</span><span>Gesamtwert <b>${nf(x.s, 0)}</b> von 100 · Platz ${x.r} von ${SIG.jetzt.n} bewerteten Firmen</span></div>
+      <p class="note" style="margin:6px 0">Kaufen = bestes Zehntel, Verkaufen = schlechtestes Zehntel aller Firmen, dazwischen Halten. Der Gesamtwert ist das Mittel der Gruppen unten (je Gruppe Rang 0–100 gegenüber allen Firmen, 100 = am besten).${SIG.gruppen.some(g => x.gr[g] == null) ? ` „–“ = keine Daten (${esc(SIG.gruppen.filter(g => x.gr[g] == null).join(', '))}), zählt nicht mit – z. B. fehlt bei mehreren Aktiengattungen die geprüfte Aktienzahl und damit Bewertung und fairer Wert.` : ''}</p>
+      ${SIG.gruppen.map(bar).join('')}
+      <div class="sig-grid">
+        <div><div class="info-t" style="color:var(--bull);font-weight:600">Spricht dafür</div>${plus.length ? `<ul class="sig-why">${plus.map(li).join('')}</ul>` : '<p class="note">Keine Kennzahl im besten Drittel.</p>'}</div>
+        <div><div class="info-t" style="color:var(--bear);font-weight:600">Spricht dagegen</div>${minus.length ? `<ul class="sig-why">${minus.map(li).join('')}</ul>` : '<p class="note">Keine Kennzahl im schlechtesten Drittel.</p>'}</div>
+      </div>
+      ${regeln ? `<div class="info-t" style="margin-top:10px">Standardschwellen</div><ul class="sig-why">${regeln}</ul>` : ''}
+      <details style="margin-top:8px"><summary>Alle ${why.length} Kennzahlen mit Rang</summary><ul class="sig-why">${[...why].sort((a, b) => b.p - a.p).map(li).join('')}</ul></details>
+      <p class="note" style="margin-top:8px">Rückblick (Prüfphase ${jahr(GP.von)}–${jahr(GP.bis)}): Die Kaufliste dieser Rangfolge lag ${pa(GP.long_minus_markt)} pro Jahr gegenüber dem Durchschnitt${RB.belastbar.includes(RB.gesamt) ? '.' : ' – nicht verlässlich vom Zufall zu unterscheiden.'} Einordnung, keine Vorhersage und keine Anlageberatung.</p>
+    </div></section>`;
+  }
+  renderSig();
+  $('#fiIdx').addEventListener('change', e => { SELI = e.target.value; store.set('idx', SELI); fillIdx(); renderSig(); renderFairAll(); if (CUR && CUR.t) document.querySelectorAll('#fiFairAll tr.fi-row').forEach(tr => tr.classList.toggle('sel', tr.dataset.t === CUR.t)); });
   const cache = new Map();
   const chunk = c => { if (!cache.has(c)) cache.set(c, fetch(`firmen/${c}.json`, { cache: 'no-store' }).then(r => { if (!r.ok) throw new Error(c); return r.json(); })); return cache.get(c); };
   const ST = store.get('state', { t: byT.AAPL ? 'AAPL' : sorted[0].t, per: {} });
@@ -2499,6 +2588,7 @@ window.renderFirmen = async function () {
       <div class="filters"><div class="fld"><label>Zeitraum</label><div class="seg" id="fvPer">${['max', '20', '10', '5'].map(v => `<button type="button" data-v="${v}" aria-pressed="${(ST.fvp || '10') === v}">${v === 'max' ? 'Max' : v + ' J'}</button>`).join('')}</div></div>
       <div class="fld"><label>Skala</label><div class="seg" id="fvSc"><button type="button" data-v="log" aria-pressed="${ST.fvl !== false}">Logarithmisch</button><button type="button" data-v="lin" aria-pressed="${ST.fvl === false}">Linear</button></div></div></div>
       <div class="chartbox" id="fi_fv"></div>
+      <div class="note" id="fvSigNote"></div>
       <div class="note">Linie: Monatsschlusskurs (split-bereinigt). Gestrichelt: fairer Wert „${esc(M.lab)}“, je Monat nur mit den damals schon veröffentlichten Zahlen, geglättet über die letzten 12 Monate (durchgehender Verlauf ohne Sprünge bei jedem Bericht, kein Blick in die Zukunft); die Karten oben zeigen den genauen heutigen Wert. Flächen (wie bei GuruFocus): grün = Kurs bis 10 % bzw. 10–30 % unter dem fairen Wert, rot = bis 10 % bzw. 10–30 % darüber; je weiter außen, desto kräftiger die Farbe (Grenzen ±10 % und ±30 % rechts beschriftet). Liegt der Kurs unter dem grünen Band, ist die Aktie nach dieser Methode mehr als 30 % billiger als der faire Wert; über dem roten Band mehr als 30 % teurer. Ring rechts = heutiger fairer Wert${meth === 'kgv' ? ' (mit dem erwarteten Gewinn der Analysten)' : ''}. Karte oben antippen = Methode wechseln.</div>
       <div class="md-explain"><b>${esc(M.lab)}:</b> ${esc(M.ex)}</div>
       </div><div class="fv-right"><div class="ic-title">Investoren-Checklisten ${esc(F.t)}</div><div id="fiCheck"></div></div></div>
@@ -2551,7 +2641,10 @@ window.renderFirmen = async function () {
     const f = lg ? Math.log10 : x => x;
     let lo = f(Math.min(...allV)), hi = f(Math.max(...allV)); if (hi - lo < 1e-9) { hi += 0.5; lo -= 0.5; }
     const pad = (hi - lo) * 0.07; lo -= pad; hi += pad;
-    const Lp = 8, Rp = 70, Tp = 12, Bp = 26, t0 = tp[0], t1 = Math.max(tEnd, t0 + 864e5);
+    // Leiste unter dem Chart: damalige Einordnung je Monat (aktien_signal.json "hist": k = Kaufliste, v = Verkaufsliste)
+    const HZ = SIG && SIG.hist ? SIG.hist[F.t] : null, hz = new Map();
+    if (HZ) { let y = +HZ.m0.slice(0, 4), mo = +HZ.m0.slice(5, 7); for (const ch of HZ.z) { hz.set(`${y}-${String(mo).padStart(2, '0')}`, ch); if (++mo > 12) { mo = 1; y++; } } }
+    const Lp = 8, Rp = 70, Tp = 12, Bp = HZ ? 44 : 26, t0 = tp[0], t1 = Math.max(tEnd, t0 + 864e5);
     const X = t => Lp + (t - t0) / (t1 - t0) * (W - Lp - Rp), Y = y => Tp + (1 - (f(Math.max(y, 1e-9)) - lo) / (hi - lo)) * (H - Tp - Bp);
     let g = `<defs><clipPath id="fvclip"><rect x="${Lp}" y="${Tp}" width="${W - Lp - Rp}" height="${H - Tp - Bp}"/></clipPath></defs>`;
     // Teilstriche
@@ -2590,11 +2683,23 @@ window.renderFirmen = async function () {
       let prev = -99;   // nur Beschriftungen mit genug Abstand zueinander
       if (X(lt) > W - Rp - 30) for (const [fct, lab] of [[1.3, '+30 %'], [1.1, '+10 %'], [0.9, '−10 %'], [0.7, '−30 %']]) { const yy = Y(lv * fct); if (yy - prev < 12) continue; prev = yy; if (yy > Tp + 6 && yy < H - Bp - 2) g += `<text x="${W - Rp - 4}" y="${(yy + 3.5).toFixed(1)}" text-anchor="end" fill="${C('fg-2')}" font-family="var(--mono)" font-size="9.5">${lab}</text>`; }
     }
+    if (HZ) {   // Signal-Leiste: gruen = damals Kaufliste, rot = Verkaufsliste, grau = Halten, leer = kein Gesamtwert
+      const yb = H - Bp + 6, mw = (W - Lp - Rp) / Math.max(1, (t1 - t0) / 2.63e9);
+      g += `<text x="${W - Rp + 6}" y="${yb + 8}" fill="${C('muted')}" font-family="var(--sans)" font-size="10">Signal</text>`;
+      months.forEach((d, i) => { const z = hz.get(d); if (!z || z === '.') return;
+        const col = z === 'k' ? C('bull') : z === 'v' ? C('bear') : C('line-2');
+        g += `<rect x="${(X(tp[i]) - mw / 2).toFixed(1)}" y="${yb}" width="${Math.max(1, mw + 0.3).toFixed(1)}" height="10" fill="${col}"${z === 'h' ? ' fill-opacity="0.6"' : ''}/>`; });
+    }
     if (now && tNow) g += `<circle cx="${X(tNow).toFixed(1)}" cy="${Y(now.v).toFixed(1)}" r="5" fill="none" stroke="${C('fg')}" stroke-width="2"/>`;
     if (F.px && tNow) g += `<circle cx="${X(tNow).toFixed(1)}" cy="${Y(F.px).toFixed(1)}" r="4" fill="${C('accent')}" stroke="${C('bg')}" stroke-width="1.4"/>`;
     g += `<g class="fi-x" pointer-events="none"></g>`;
     box.innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Kurs und fairer Wert">${g}</svg><div class="tip fi-tip" hidden></div>`;
-    Object.assign(FV, { X, Y, W, H, tp, vp, months, fvm, Lp, Rp, Tp, Bp, tNow });
+    Object.assign(FV, { X, Y, W, H, tp, vp, months, fvm, Lp, Rp, Tp, Bp, tNow, hz });
+    const sn = $('#fvSigNote');
+    if (sn) { const st = HZ ? HZ.st || {} : null, Z = { k: 'Kaufliste', v: 'Verkaufsliste' };
+      sn.innerHTML = !HZ ? '' : `<b>Signal-Leiste unter dem Chart:</b> <span style="color:var(--bull)">grün</span> = in diesem Monat damals auf der Kaufliste (bestes Zehntel aller Firmen nach allen Kennzahlen), <span style="color:var(--bear)">rot</span> = Verkaufsliste (schlechtestes Zehntel), grau = Halten. Gerechnet nur mit den damals veröffentlichten Zahlen. `
+        + (['k', 'v'].filter(z => st[z]).map(z => `${Z[z]}: ${st[z].n} Monate, danach 12 Monate im Schnitt ${st[z].ex > 0 ? '+' : ''}${nf(st[z].ex, 1)} Prozentpunkte gegenüber allen Firmen, geklappt in ${st[z].tr} % der Monate`).join(' · ') || 'Seit Beginn nie auf der Kauf- oder Verkaufsliste.')
+        + ' (Monate überlappen sich, daher keine unabhängigen Fälle; die letzten 12 Monate fehlen, weil die Rendite danach noch offen ist.)'; }
   }
   function hoverFair(ev) {
     const box = ev.target.closest && ev.target.closest('#fi_fv'); if (!box || !FV || !FV.X) return;
@@ -2607,7 +2712,7 @@ window.renderFirmen = async function () {
     const lx = c.X(best.t).toFixed(1), ab = best.f ? (best.p / best.f - 1) * 100 : null;
     svg.querySelector('g.fi-x').innerHTML = `<line x1="${lx}" x2="${lx}" y1="${c.Tp}" y2="${c.H - c.Bp}" stroke="${C('fg-2')}" stroke-dasharray="3 3"/><circle cx="${lx}" cy="${c.Y(best.p).toFixed(1)}" r="4" fill="${C('accent')}"/>` + (best.f ? `<circle cx="${lx}" cy="${c.Y(best.f).toFixed(1)}" r="4" fill="none" stroke="${C('fg')}" stroke-width="1.6"/>` : '');
     const tip = box.querySelector('.fi-tip');
-    tip.innerHTML = `<div class="t">${esc(best.lab)}</div><div class="r"><span>Kurs</span><b>${nf(best.p, 2)} $</b></div><div class="r"><span>Fairer Wert (geglättet)</span><b>${best.f ? nf(best.f, 2) + ' $' : '–'}</b></div>${ab != null ? `<div class="r"><span>Abstand</span><b>${fvChip(ab)}</b></div><div class="r"><span>Kurspotenzial</span><b>${potTxt(fvPot(best.f, best.p))}</b></div><div class="r"><span></span><b>${esc(fvTxt(ab))}</b></div>` : ''}`;
+    tip.innerHTML = `<div class="t">${esc(best.lab)}</div><div class="r"><span>Kurs</span><b>${nf(best.p, 2)} $</b></div><div class="r"><span>Fairer Wert (geglättet)</span><b>${best.f ? nf(best.f, 2) + ' $' : '–'}</b></div>${c.hz && c.hz.get(best.lab.slice(3) + '-' + best.lab.slice(0, 2)) ? `<div class="r"><span>Einordnung damals</span><b>${({ k: 'Kaufen', v: 'Verkaufen', h: 'Halten', '.': '–' })[c.hz.get(best.lab.slice(3) + '-' + best.lab.slice(0, 2))]}</b></div>` : ''}${ab != null ? `<div class="r"><span>Abstand</span><b>${fvChip(ab)}</b></div><div class="r"><span>Kurspotenzial</span><b>${potTxt(fvPot(best.f, best.p))}</b></div><div class="r"><span></span><b>${esc(fvTxt(ab))}</b></div>` : ''}`;
     tip.hidden = false; placeTip(box, tip, lx / k);
   }
   async function select(t) {
@@ -2623,6 +2728,7 @@ window.renderFirmen = async function () {
     }
     if (!F) { $('#fiHead').innerHTML = '<div class="panel err">Für diese Firma liegen keine Daten vor.</div>'; $('#fiCharts').innerHTML = ''; $('#fiPrice').innerHTML = ''; $('#fiFair').innerHTML = ''; $('#fiFs').innerHTML = ''; $('#fiAz').innerHTML = ''; $('#fiMs').innerHTML = ''; FV = null; return; }
     CUR = F;
+    renderSigOne(t);
     renderFair(F);
     renderFs(F);
     renderAz(F);

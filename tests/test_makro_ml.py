@@ -938,6 +938,28 @@ def test_firmen_aktienzahl_nur_einheitenfehler_ersetzt():
     assert firmen.checked_shares(pd.Series([716.0]), pd.Series([8e9]), pd.Series([11.2]), single_class=False)[0] == 716.0
 
 
+def test_firmen_aktienzahl_falsche_eps_ersetzt_nicht():
+    """Halliburton 2021 (SEC-Zwischenspeicher, 12-Monats-Werte): EPS 3.519.996,66 bzw. 3.789.996,66 $ im 2. und 3. Quartal
+    sind falsch skaliert - die richtige Aktienzahl (890 Mio.) darf nicht durch "41 Aktien" ersetzt werden (KGV 0,
+    Dividendenrendite 19 Mio. % auf der Seite). Aktienzahl 0 gilt als nicht gemeldet."""
+    import firmen
+    sh = pd.Series([887e6, 889e6, 890e6, 894e6, 899e6, 903e6])
+    ni = pd.Series([-2.9e9, -1.758e9, 1.45e8, 3.98e8, 1.457e9, 1.55e9])
+    eps = pd.Series([-3.26, -1.99, 3519996.66, 3789996.66, 1.63, 1.74])
+    out = firmen.checked_shares(sh, ni, eps)
+    assert list(out) == list(sh)
+    # durchgehend in Tausend gemeldet (CIK 820318): jede Ersatzzahl passt zu den Nachbarn -> alle korrigiert
+    sh_k = pd.Series([60164.0, 61504.0, 63612.0, 64000.0])
+    ni_k = pd.Series([36.7e6, 38.7e6, 82.7e6, 70e6])
+    eps_k = pd.Series([0.61, 0.63, 1.30, 1.09])
+    assert (firmen.checked_shares(sh_k, ni_k, eps_k) > 5e7).all()
+    assert np.isnan(firmen.checked_shares(pd.Series([0.0, 1e9]), pd.Series([1e9, 1e9]), pd.Series([1.0, 1.0]))[0])
+    # Einheitenfehler nur bei Faktor 1.000 / 1 Mio. / 1 Mrd. (Rest 1/3 bis 3): 480,2 "Mio." gegen 1,16 Mrd. -> ersetzt;
+    # GE 2021 (umgekehrter Split, Faktor 120) und 40,7 Mio. gegen 155.000 (Faktor 263) -> gemeldete Zahl bleibt
+    out = firmen.checked_shares(pd.Series([480.2, 1.105e9, 40.71e6]), pd.Series([7.32e8, -4.1e7, 8.0e5]), pd.Series([0.63, -4.44, 5.15]))
+    assert out[0] == pytest.approx(7.32e8 / 0.63) and out[1] == 1.105e9 and out[2] == 40.71e6
+
+
 def test_firmen_schulden_regeln_ohne_doppelzaehlung():
     import firmen
     d = firmen.debt_from_tags

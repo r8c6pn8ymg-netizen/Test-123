@@ -218,6 +218,7 @@ const ROOT = __dirname + path.sep;
         const fvc = await p.evaluate(() => [document.querySelectorAll('#fiFairAll tr.fi-row').length, document.querySelectorAll('#fiFairAll .fv-chip').length,
           !!document.querySelector('#fi_fv svg path[d^="M"]'), document.querySelectorAll('#fiFair .fv-card').length]);
         const FI = JSON.parse(fs.readFileSync(ROOT + 'output/firmen_index.json', 'utf8'));
+        const SIGD = fs.existsSync(ROOT + 'output/aktien_signal.json') ? JSON.parse(fs.readFileSync(ROOT + 'output/aktien_signal.json', 'utf8')) : null;
         const nFirms = FI.firms.length, inI = (f, k) => (f.x || ['SPX']).includes(k);
         const nSpx = FI.firms.filter(f => inI(f, 'SPX')).length;   // Standard-Auswahl beim ersten Aufruf: S&P 500
         if (fvc[0] !== nSpx) errs.push(`Fairer Wert: ${fvc[0]} von ${nSpx} S&P-500-Firmen in der Übersicht`);
@@ -233,6 +234,28 @@ const ROOT = __dirname + path.sep;
           if (ind.id === 'SX5E' && want !== 50) errs.push(`Index Euro Stoxx 50: ${want} statt 50 Firmen`);
           if (ind.id === 'N225' && (want < 220 || want > 225)) errs.push(`Index Nikkei 225: ${want} Firmen`);
           if (ind.id === 'HSI' && (want < 70 || want > 100)) errs.push(`Index Hang Seng: ${want} Firmen`);
+          if (SIGD) {   // Top 10 Kaufen / Verkaufen je Index: so viele Zeilen wie bewertete Firmen (hoechstens 10), Reihenfolge nach Gesamtwert
+            const mit = Object.entries(SIGD.jetzt.firmen).filter(([t]) => FI.firms.some(f => f.t === t && inI(f, ind.id))).map(([, v]) => v.s);
+            const soll = Math.min(10, mit.length), best = [...mit].sort((a, b) => b - a)[0];
+            const sg = await p.evaluate(() => [...document.querySelectorAll('#fiSig .sig-grid table')].map(t => [...t.querySelectorAll('tbody tr')].map(r => +r.cells[3].textContent.replace(/\./g, '').replace(',', '.'))));
+            if (sg.length !== 2 || sg[0].length !== soll || sg[1].length !== soll) errs.push(`Kaufen/Verkaufen ${ind.n}: ${sg.map(x => x.length).join('/')} Zeilen statt ${soll}`);
+            else if (soll && (Math.round(best) !== sg[0][0] || sg[0].some((v, i) => i && v > sg[0][i - 1]) || sg[1].some((v, i) => i && v < sg[1][i - 1]))) errs.push(`Kaufen/Verkaufen ${ind.n}: Reihenfolge falsch`);
+          }
+        }
+        if (SIGD) {   // Antippen einer Aktie der Kaufliste: Einordnung mit Begruendung
+          const t0 = await p.evaluate(() => { const r = document.querySelector('#fiSig .sig-grid tr.fi-row'); return r ? r.dataset.t : null; });
+          if (t0) {
+            await p.click(`#fiSig tr.fi-row[data-t="${t0}"]`); await p.waitForTimeout(1200);
+            const one = await p.evaluate(() => { const b = document.querySelector('#fiSigOne'); return { badge: (b.querySelector('.sig-badge') || {}).textContent || '', bars: b.querySelectorAll('.sig-bar').length, why: b.querySelectorAll('.sig-why li').length, t: document.querySelector('#fiSearch').value }; });
+            if (one.t !== t0 || !/Kaufen|Halten|Verkaufen/.test(one.badge) || one.bars !== SIGD.gruppen.length || one.why < 3) errs.push(`Kaufen/Verkaufen: Begründung für ${t0} fehlt (${JSON.stringify(one)})`);
+          }
+          if (t0 && SIGD.hist && SIGD.hist[t0] && /[kvh]/.test(SIGD.hist[t0].z)) {   // Signal-Leiste im Chart "Fairer Wert"
+            const sl = await p.evaluate(() => [document.querySelectorAll('#fi_fv svg rect[height="10"]').length, (document.querySelector('#fvSigNote') || {}).textContent || '']);
+            if (!sl[0] || !sl[1].includes('Signal-Leiste')) errs.push(`Kaufen/Verkaufen: Signal-Leiste im Chart von ${t0} fehlt (${sl[0]} Felder)`);
+          }
+          const bt = await p.evaluate(() => document.querySelectorAll('#fiSig .sig-bt tbody tr').length);
+          const sollBt = 1 + 3 + (SIGD.rueckblick.branche ? 1 + Object.keys(SIGD.rueckblick.branche).length : 0) + Object.keys(SIGD.rueckblick.regeln).length + Object.keys(SIGD.rueckblick.einzel).length + Object.keys(SIGD.rueckblick.kombis).length;
+          if (bt !== sollBt) errs.push(`Kaufen/Verkaufen: Rückblick-Tabelle ${bt} statt ${sollBt} Zeilen`);
         }
         if ((FI.indices || []).length) { await p.selectOption('#fiIdx', 'SPX'); await p.waitForTimeout(300); }
         if (fvc[1] < nFirms / 2) errs.push(`Fairer Wert: nur ${fvc[1]} Einordnungen`);

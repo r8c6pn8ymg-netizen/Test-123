@@ -1,0 +1,122 @@
+"""Selbsttests fuer die Kauf-/Verkaufs-Einordnung (makro_ml/aktien_signal.py): zeitpunktgenaue Daten (kein Blick in
+die Zukunft), Rechenweg der Rueckblick-Portfolios und Kennzahlen, Richtung der Standardschwellen. Nur synthetische
+Daten, kein Netz."""
+import sys
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "makro_ml"))
+import aktien_signal as a  # noqa: E402
+
+
+def _firma(t="AAA", n=60, m0="2015-01", px=None, extra=None):
+    px = px if px is not None else [10.0 * (1.01 ** i) for i in range(n)]
+    m = {"pe": {"m0": m0, "v": [20.0] * n}, "dy": {"m0": m0, "v": [2.4] * n},
+         "roe": {"d": ["2015-12-31", "2016-12-31", "2017-12-31", "2018-12-31"], "v": [10.0, 12.0, 14.0, 16.0]},
+         "shares": {"d": ["2014-12-31", "2015-12-31", "2016-12-31", "2017-12-31", "2018-12-31"], "v": [100.0, 98, 96, 94, 92]}}
+    m.update(extra or {})
+    return {"t": t, "x": ["SPX"], "m": m, "fv": {"px": {"m0": m0, "v": px}, "gz": {"m0": m0, "v": [p * 2 for p in px]}}}
+
+
+def test_jahreszahlen_erst_nach_verzug_bekannt():
+    s = a._bekannt_ab({"d": ["2020-12-31", "2021-12-31"], "v": [1.0, 2.0]})
+    assert list(s.index.astype(str)) == ["2021-04", "2022-04"]          # 4 Monate nach Periodenende
+    p = a.firma_panel(_firma())
+    roe = p["roe"]
+    assert np.isnan(roe[pd.Period("2016-03", "M")])                    # Jahr 2015 noch nicht veroeffentlicht
+    assert roe[pd.Period("2016-04", "M")] == 10.0 and roe[pd.Period("2017-03", "M")] == 10.0
+    assert roe[pd.Period("2017-04", "M")] == 12.0
+
+
+def test_kein_blick_in_die_zukunft():
+    """Spaetere Kurse und Berichte duerfen keinen frueheren Kennzahlwert aendern; nur die Rendite des Monats nutzt den
+    Kurs des Folgemonats."""
+    base = _firma()
+    p1 = a.firma_panel(base)
+    px2 = list(base["fv"]["px"]["v"])
+    px2[40:] = [x * 3 for x in px2[40:]]
+    alt = _firma(px=px2, extra={"roe": {"d": ["2015-12-31", "2016-12-31", "2017-12-31", "2018-12-31"], "v": [10.0, 12.0, 14.0, 99.0]}})
+    p2 = a.firma_panel(alt)
+    cut = p1.index[39]
+    spalten = [c for c in p1.columns if c not in ("ret", "ret12", "px", "fv_gz", "mcap")]
+    pd.testing.assert_frame_equal(p1.loc[:cut, spalten], p2.loc[:cut, spalten])
+    # Monatsrendite = Kurs Folgemonat / Kurs - 1 + Dividendenrendite / 12
+    assert p1["ret"].iloc[0] == pytest.approx(0.01 + 2.4 / 1200)
+    assert np.isnan(p1["ret"].iloc[-1])                                  # letzter Monat: Zukunft unbekannt
+    # Momentum: 12 Monate bis Vormonat (der laufende Monat zaehlt nicht)
+    assert p1["mom"].iloc[13] == pytest.approx((1.01 ** 11 - 1) * 100)
+    # Aktienrueckkauf: Abnahme der Aktienzahl, erst 4 Monate nach Jahresende
+    assert p1["buyback"][pd.Period("2016-04", "M")] == pytest.approx(2.0)
+
+
+def test_datenfehler_werden_nicht_gewertet():
+    f = _firma(extra={"dy": {"m0": "2015-01", "v": [2.0] * 30 + [1.9e7] + [2.0] * 29},
+                      "pe": {"m0": "2015-01", "v": [20.0] * 30 + [0.0] + [20.0] * 29}})
+    p = a.firma_panel(f)
+    assert np.isnan(p["dy"].iloc[30]) and np.isnan(p["ey"].iloc[30])  # Dividendenrendite 19 Mio. %, KGV 0
+    assert p["dy"].iloc[29] == 2.0 and p["ey"].iloc[29] == pytest.approx(5.0)
+    # KUV und KBV unter 1 sind normal (Handel, Banken) und bleiben; erst unter 0,1 gilt es als Datenfehler
+    g = a.firma_panel(_firma(extra={"ps": {"m0": "2015-01", "v": [0.4] * 59 + [0.002]}, "pb": {"m0": "2015-01", "v": [0.8] * 60}}))
+    assert g["sy"].iloc[0] == pytest.approx(250.0) and g["by"].iloc[0] == pytest.approx(125.0) and np.isnan(g["sy"].iloc[59])
+
+
+def _panel(n_firmen=120, n_monate=40, seed=1, signal=1.0):
+    rng = np.random.default_rng(seed)
+    rows = []
+    for mo in pd.period_range("2012-01", periods=n_monate, freq="M"):
+        sc = rng.normal(size=n_firmen)
+        ret = signal * 0.01 * sc + rng.normal(scale=0.001, size=n_firmen)
+        for i in range(n_firmen):
+            rows.append({"monat": mo, "t": f"F{i}", "ey": sc[i], "ret": ret[i]})
+    return pd.DataFrame(rows)
+
+
+def test_portfolio_rechnung_und_kosten():
+    p = _panel()
+    rk = a.raenge(p, ["ey"])
+    assert rk["ey"].between(0, 1).all()
+    pf = a.portfolio(p, rk["ey"])
+    assert len(pf) == 40 and (pf["ls"] > 0).all()                       # Kennzahl sagt die Rendite voraus -> Gewinn
+    # Kosten: Kauf- und Verkaufsseite je 2 x 0,1 % x Umschlag, Leihgebuehr 1 %/12
+    g = p[p["monat"] == p["monat"].min()].assign(s=rk["ey"]).sort_values("s")
+    k = int(len(g) * a.ANTEIL)
+    roh = g.tail(k)["ret"].mean() - g.head(k)["ret"].mean()
+    assert pf["ls"].iloc[0] == pytest.approx(roh - 4 * a.KOSTEN_SEITE - a.LEIHE_JAHR / 12)
+    # zu wenige Firmen -> Monat zaehlt nicht
+    assert a.portfolio(p[p["t"].isin([f"F{i}" for i in range(50)])], rk["ey"]).empty
+
+
+def test_kennzahlen_mathematik():
+    r = pd.Series([0.01] * 24 + [-0.01] * 24)
+    k = a.kennzahlen(r)
+    assert k["n"] == 48
+    assert k["rendite_pa"] == pytest.approx(((1.01 ** 24 * 0.99 ** 24) ** (12 / 48) - 1) * 100, abs=0.01)
+    assert k["sharpe"] == pytest.approx(0.0, abs=1e-9)
+    assert k["max_dd"] == pytest.approx((0.99 ** 24 - 1) * 100, abs=0.1)
+    assert a.kennzahlen(pd.Series([0.01] * 10)) == {"n": 10}
+
+
+def test_gruppenwert_und_mindestabdeckung():
+    rk = pd.DataFrame({"ey": [0.9, 0.1, np.nan], "roe": [0.7, 0.3, np.nan], "mom": [0.5, np.nan, 0.8]})
+    s = a.gruppen_score(rk, ["Bewertung", "Qualität", "Kursverlauf"])
+    assert s[0] == pytest.approx((0.9 + 0.7 + 0.5) / 3)
+    assert s[1] == pytest.approx((0.1 + 0.3) / 2)                       # 2 von 3 Gruppen (>= 60 %) reichen
+    assert np.isnan(s[2])                                                # nur 1 von 3 Gruppen -> kein Wert
+
+
+def test_standardschwellen_richtung():
+    rows = []
+    for mo in pd.period_range("2015-01", periods=2, freq="M"):
+        for i in range(120):
+            rows.append({"monat": mo, "t": f"F{i}", "ret": 0.0, "fscore": 9 if i < 10 else 1 if i < 20 else 5,
+                         "zscore": 3.5 if i < 10 else 1.0, "mscore": -3.0 if i < 10 else -1.0,
+                         "fv_gz": -50.0 if i < 10 else 80.0 if i < 20 else 0.0})
+    p = pd.DataFrame(rows)
+    p.loc[p["t"].isin([f"F{i}" for i in range(10)]), "ret"] = 0.05     # die "guten" Firmen steigen
+    for r in a.REGELN:
+        pf = a.regel_portfolio(p, r)
+        assert len(pf) == 2 and pf["nk"].iloc[0] == 10, r
+        assert pf["long"].iloc[0] > pf["markt"].iloc[0], r              # Kaufseite = die guten Firmen
