@@ -150,10 +150,122 @@ def _cached(name: str, url: str, refresh: bool, max_age_h: float = 20, headers: 
         _write(path, raw)
         return raw
     except Exception as e:
+        ersatz = bis_ersatz(path, url)
+        if ersatz is not None:
+            return ersatz
         if path.exists():  # offline -> letzter Stand
             note_fallback(path, e)
             return path.read_bytes()
         raise
+
+
+# ------------------------------------------------------------------ BIS: Ersatz ueber die Gesamtdateien (data.bis.org)
+# Antwortet die Datenschnittstelle stats.bis.org nicht, liefert die BIS dieselben Reihen als Gesamtdatei je Datenfluss
+# (https://data.bis.org/static/bulk/<FLOW>_csv_flat.zip, taeglich neu erzeugt). Daraus wird genau die angefragte Reihe
+# im Format der Schnittstelle (Spalten mit Kurzcodes, TIME_PERIOD, OBS_VALUE) gebaut. Nur Laender des Cockpits werden
+# im Speicher gehalten. Ersetzt wird der gespeicherte Stand nur, wenn die Gesamtdatei mindestens so weit reicht.
+BIS_BULK = "https://data.bis.org/static/bulk/{flow}_csv_flat.zip"
+BIS_LAENDER = {"US", "XM", "JP", "GB", "CH", "CA", "AU", "NZ", "DE", "CN"}
+BIS_FREITEXT = {"TITLE", "TITLE_TS", "TITLE_GRP", "COMPILATION", "SOURCE_REF", "SUPP_INFO_BREAKS", "BREAKS",
+                "COVERAGE", "ADDITIONAL_INFORMATION"}        # Spalten mit Freitext: nie auf einen Code kuerzen
+BIS_BULK_GENUTZT: dict[str, str] = {}      # Datei -> Hinweis (fuer das Protokoll)
+_BIS_BULK: dict[str, tuple[list[str], list[list[str]]] | None] = {}
+_BIS_LOCK = threading.Lock()
+
+
+def _bis_bulk_rows(flow: str) -> tuple[list[str], list[list[str]]] | None:
+    """Kopfzeile (Kurzcodes) und Zeilen der Gesamtdatei eines Datenflusses, gefiltert auf BIS_LAENDER. Einmal je Lauf;
+    die ZIP-Datei liegt 20 Stunden im Zwischenspeicher. None, wenn auch data.bis.org nicht antwortet."""
+    import csv
+    import re
+    import zipfile
+    with _BIS_LOCK:
+        if flow in _BIS_BULK:
+            return _BIS_BULK[flow]
+        path = CACHE / f"bis_bulk_{flow}.zip"
+        try:
+            if not path.exists() or time.time() - path.stat().st_mtime > 20 * 3600:
+                raw = _download(BIS_BULK.format(flow=flow), tries=3,
+                                headers={"User-Agent": "Mozilla/5.0 (compatible; makro-ml-cockpit)"})
+                if raw[:2] != b"PK":
+                    raise ValueError("keine ZIP-Datei")
+                _write(path, raw)
+            with zipfile.ZipFile(path) as z:
+                name = next(n for n in z.namelist() if n.endswith(".csv"))
+                with z.open(name) as f:
+                    r = csv.reader(io.TextIOWrapper(f, encoding="utf-8-sig", newline=""))
+                    head = [h.split(":")[0] for h in next(r)]
+                    i_t, i_v = head.index("TIME_PERIOD"), head.index("OBS_VALUE")
+                    dims = list(range(head.index("ACTION") + 1, i_t))
+                    rows = []
+                    code = re.compile(r"^([A-Za-z0-9_.-]+): .*$", re.S)   # "D: Daily" -> "D"
+                    kodiert = {j for j, h in enumerate(head) if j in dims or (j > i_v and h not in BIS_FREITEXT)}
+                    for x in r:
+                        if len(x) <= i_v or not x[i_t]:
+                            continue
+                        x = [code.sub(r"\1", v) if j in kodiert else v for j, v in enumerate(x)]
+                        if any(x[j] in BIS_LAENDER for j in dims):
+                            rows.append(x)
+            _BIS_BULK[flow] = (head, rows)
+        except Exception:
+            _BIS_BULK[flow] = None
+        return _BIS_BULK[flow]
+
+
+def bis_bulk_csv(url: str) -> bytes | None:
+    """Antwort der Schnittstelle ``url`` (stats.bis.org/api/v2/data/dataflow/BIS/<FLOW>/<Version>/<Key>?format=csv
+    [&startPeriod=...]) aus der Gesamtdatei nachgebaut, oder None."""
+    import csv
+    import re
+    m = re.search(r"stats\.bis\.org/api/v2/data/dataflow/BIS/([A-Z_]+)/[\d.]+/([^?]+)", url)
+    if not m:
+        return None
+    flow, key = m.group(1), m.group(2)
+    start = re.search(r"startPeriod=([\d-]+)", url)
+    got = _bis_bulk_rows(flow)
+    if got is None:
+        return None
+    head, rows = got
+    i_t = head.index("TIME_PERIOD")
+    dims = list(range(head.index("ACTION") + 1, i_t))
+    want = key.split(".")
+    if len(want) != len(dims):
+        return None
+    sel = [x for x in rows if all(w == "" or x[j] in w.split("+") for w, j in zip(want, dims))
+           and (start is None or x[i_t] >= start.group(1))]
+    if not sel:
+        return None
+    keep = [j for j in range(len(head)) if j > head.index("ACTION")]
+    out = io.StringIO()
+    w = csv.writer(out, lineterminator="\n")
+    w.writerow([head[j] for j in keep])
+    for x in sorted(sel, key=lambda x: tuple(x[j] for j in dims) + (x[i_t],)):
+        w.writerow([x[j] for j in keep])
+    return out.getvalue().encode()
+
+
+def _letzte_periode(raw: bytes) -> str:
+    try:
+        d = pd.read_csv(io.BytesIO(raw), usecols=["TIME_PERIOD"], dtype=str, encoding="utf-8-sig")
+        return str(d["TIME_PERIOD"].max())
+    except Exception:
+        return ""
+
+
+def bis_ersatz(path: Path, url: str) -> bytes | None:
+    """Ersatz fuer einen gescheiterten Abruf von stats.bis.org (siehe oben). Schreibt die Datei und gibt die Daten
+    zurueck, wenn die Gesamtdatei mindestens bis zum gespeicherten Stand reicht; sonst None (alter Rueckgriff)."""
+    if "stats.bis.org" not in url:
+        return None
+    raw = bis_bulk_csv(url)
+    if raw is None:
+        return None
+    alt = path.read_bytes() if path.exists() else b""
+    if alt and _letzte_periode(raw) < _letzte_periode(alt):
+        return None
+    _write(path, raw)
+    BIS_BULK_GENUTZT[path.name] = "BIS-Gesamtdatei data.bis.org (Schnittstelle stats.bis.org nicht erreichbar)"
+    return raw
 
 
 def vorab_laden(threads: int = 6) -> tuple[int, int]:

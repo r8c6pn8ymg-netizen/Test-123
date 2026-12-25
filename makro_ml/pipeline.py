@@ -700,6 +700,9 @@ def main(refresh: bool = True):
     # Audit 3 (R1): stille Rueckgriffe auf gespeicherte Staende (FRED, BIS, EZB, OECD, SIPRI, ALFRED, Termine-Seiten ...)
     for name, info in ds.FALLBACKS.items():
         stale[f"quelle:{name}"] = info
+    if ds.BIS_BULK_GENUTZT:
+        print(f"BIS-Schnittstelle nicht erreichbar: {len(ds.BIS_BULK_GENUTZT)} Reihen aus der BIS-Gesamtdatei "
+              f"(data.bis.org) geladen")
     (OUT / "status.json").write_text(ds.to_json({"generated": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%MZ"),
                                                  "stale": stale}), encoding="utf-8")
     print("Vergleich FRED vs. ALFRED (Ø DA aller Kandidaten | bestanden | Ø DA Schlusstest):")
