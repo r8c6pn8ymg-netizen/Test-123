@@ -2641,6 +2641,9 @@ def finra_short(ticker: str, max_age_days: float = 3) -> list[dict]:
     return out
 
 
+COVER_AB = "2017-10-01"   # Deckblaetter ab diesem Meldedatum (alle_us.py: nur die letzten 3 Jahre, Abrufzeit)
+
+
 def cover_history(f: dict, ctx: dict) -> list[tuple[pd.Timestamp, float]]:
     """Ausstehende Aktien der gehandelten Gattung ueber die Zeit: (Deckblatt-Stichtag, Stueck). Eine Gattung und aktuelle
     dei-Werte: dei-Werte der SEC-Daten. Sonst (mehrere Gattungen auf dem Deckblatt oder dei-Werte > 200 Tage vor dem
@@ -2656,7 +2659,7 @@ def cover_history(f: dict, ctx: dict) -> list[tuple[pd.Timestamp, float]]:
     import berichte
     out = []
     for rep in berichte.all_reports(ctx["cik"]):
-        if rep["filed"] < "2017-10-01":
+        if rep["filed"] < COVER_AB:
             continue
         cv = berichte.filing_tables(rep.get("cik", ctx["cik"]), rep["acc"]).get("cover") or {}
         x = traded_class(cv, ctx["ticker"])
@@ -2859,8 +2862,188 @@ def markt_gewinn() -> bool:
     return True
 
 
-def main(refresh: bool = True) -> int:
+def firma_rechnen(r, G: dict) -> tuple[dict, dict, tuple[str, str] | None]:
+    """Eine Firma (Zeile des Universums) rechnen: Datensatz fuer die Firmendatei, Eintrag fuer den Index und ggf.
+    (Art, Meldung) bei fehlenden Daten. G: close, splits, last, last_d, cpi, aaa, fwd, hist, today, KINDS und optional
+    gruppe (Ticker -> Dateigruppe; ohne: erster Buchstabe). Von main() und alle_us.py genutzt."""
     import berichte
+    close, splits, last, last_d, cpi, aaa = G["close"], G["splits"], G["last"], G["last_d"], G["cpi"], G["aaa"]
+    fwd, hist, today, KINDS = G["fwd"], G["hist"], G["today"], G["KINDS"]
+    try:
+        if r.form not in ("10-K", "20-F", "40-F", "YAHOO"):   # noch kein Jahresbericht bei der SEC
+            raise _NoUSReport(r.form)
+        f = fundamentals(r.cik, refresh=False)  # Zwischenspeicher bis 6 Tage, danach neu (s. fundamentals)
+        if f is None:
+            raise ValueError("keine SEC-Daten")
+        cs = close[r.ticker] if r.ticker in close else pd.Series(dtype=float)
+        sps = splits[r.ticker].fillna(0) if r.ticker in splits else pd.Series(dtype=float)
+        sps = sps[sps > 0]
+        # Juengster Bericht: Bilanzzeilen (Schulden, Finanzierungssparte) und Deckblatt (Aktien je Gattung)
+        reps = [] if r.form == "YAHOO" else berichte.all_reports(r.cik)
+        ysh = ydate = None
+        if r.form == "YAHOO":   # Aktien im Umlauf am juengsten Bilanzstichtag (Yahoo, aus dem Bericht)
+            dsh = _s(f, "dei_shares")
+            if not dsh.empty:
+                ysh, ydate = float(dsh["val"].iloc[-1]), str(dsh.index[-1].date())
+        lastrep = reps[-1] if reps else None
+        tb = berichte.filing_tables(lastrep.get("cik", r.cik), lastrep["acc"]) if lastrep else {}
+        bsi = berichte.bs_items(tb.get("bs", {}))
+        cover = tb.get("cover") or {}
+        cls = economic_classes(cover)
+        rdef = CLASS_RATIO.get(r.ticker)
+        multi = len(cls) >= 2
+        arm = bool(bsi.get("dup")) and any(FIN_ARM.search(g) for g in bsi.get("groups", []))
+        debt_free = all(_s(f, "b_" + t).empty for t in BAL_TAGS) and bool(bsi.get("date")) and bsi.get("sum") is None \
+            and not bsi.get("debt_hint")
+        cands, ratio, eps_src = {}, (rdef["ratio"] if rdef else 1.0), "SEC"
+        if multi:
+            tc = traded_class(cover, r.ticker)
+            cands = {"gehandelte Gattung": tc, "alle Gattungen 1:1": float(sum(c["shares"] for c in cls))}
+            if rdef:
+                oth = next((c["shares"] for c in cls if (c["symbol"] or "").upper() == rdef["eps_per"]), None)
+                if oth is not None and tc:
+                    cands["Verhältnis laut Quelle"] = oth * rdef["ratio"] + tc
+            ceps, wts, _ = report_class_eps(r.cik, cover, r.ticker)
+            keys = [class_key(c.get("member")) or class_key(c.get("title")) for c in cls]
+            if wts and all(k in wts for k in keys):
+                cands["Gewinnanteil je Gattung"] = float(sum(c["shares"] * wts[k] for c, k in zip(cls, keys)))
+            if _s(f, "eps").empty and _s(f, "t_eps").empty and ceps:
+                # EPS nur je Gattung gemeldet (fehlt in den SEC-Daten ohne Gattung): EPS der gehandelten Gattung
+                # laut GuV des Jahresberichts, je gehandelter Aktie (kein Umrechnungsverhaeltnis mehr noetig)
+                ks = sorted(ceps)
+                f["eps"] = {"end": [str(k.date()) for k in ks], "val": [ceps[k][0] for k in ks],
+                            "filed": [str(ceps[k][1].date()) for k in ks], "val0": [ceps[k][0] for k in ks],
+                            "filed0": [str(ceps[k][1].date()) for k in ks]}
+                ratio, eps_src = 1.0, "Jahresbericht (GuV, je Gattung)"
+        ctx = dict(ticker=r.ticker, cik=r.cik, splits=sps, bs=bsi, multi=multi, ratio=ratio, eps_src=eps_src,
+                   cover_raw_n=len((cover or {}).get("classes", [])),
+                   finance_arm=arm, arm_groups=bsi.get("groups", []), debt_free=debt_free, class_cands=cands,
+                   cover_date=cover.get("date") or ydate, cover_shares=ysh if r.form == "YAHOO" else (None if multi else traded_class(cover, r.ticker)),
+                   yahoo_shares=SHARES_YAHOO.get(r.ticker), aaa=aaa)
+        m = compute(f, cs, sps, cpi=cpi, ctx=ctx)
+        if not m:
+            raise ValueError("keine Jahreszahlen")
+        base, eps10, fy = m.pop("_base"), m.pop("_eps_now"), m.pop("_fy")
+        fv = m.pop("_fv", None)
+        fs = m.pop("_fs", None)
+        if fs and pd.Timestamp(fs["d"]) < pd.Timestamp(today) - pd.Timedelta(days=FS_MAX_AGE):
+            fs = None   # juengstes rechenbares Quartal zu alt: kein heutiger F-Score (Verlauf bleibt im Diagramm)
+        az = m.pop("_az", None)
+        if az and pd.Timestamp(az["d"]) < pd.Timestamp(today) - pd.Timedelta(days=FS_MAX_AGE):
+            az = None   # juengstes Quartal zu alt: kein heutiger Z-Score (Verlauf bleibt im Diagramm)
+        ms = m.pop("_ms", None)
+        if ms and pd.Timestamp(ms["d"]) < pd.Timestamp(today) - pd.Timedelta(days=FS_MAX_AGE):
+            ms = None   # juengstes Quartal zu alt: kein heutiger M-Score (Verlauf bleibt im Diagramm)
+        px = float(last.get(r.ticker)) if pd.notna(last.get(r.ticker)) else None
+        now, meta, mcap = now_values(base, ctx, px, pd.Timestamp(today))
+        if az:   # heute: Bilanz des juengsten Quartals, Boersenwert von heute (wie GuruFocus)
+            ai = az["in"]
+            azt = altman_z(ai["ta"], ai["ca"], ai["cl"], ai["re"], ai["pretax"], None if az["int0"] else ai["int"], ai["rev"],
+                           ai["liab"], mcap) if mcap else None
+            az = {"d": az["d"], "mcd": today if azt else az["d"], "intn": az.get("intn", False), **(azt or az)}
+            az["fin"] = r.sector == "Financials"
+            az["intn"] = bool(az.get("intn")) and not az["int0"]
+            if az["z"] is None:
+                az = None   # weder heutiger Boersenwert noch Boersenwert zum Quartalsende
+        if px and cpi is not None and eps10 is not None and len(eps10) == 10 and eps10.index[-1] == pd.Timestamp(fy):
+            c_now = float(cpi.iloc[-1])
+            avg = float(np.mean([e_ * c_now / cpi.asof(d_.to_period("M").to_timestamp()) for d_, e_ in eps10.items()]))
+            if avg > 0:
+                now["cape"] = px / avg
+                meta["cape"] = {"st": "ok", "d": fy, "g": "10 Geschäftsjahre bis " + fy}
+        fe = fwd.get(r.ticker)
+        if FWD_SRC.get(r.ticker) == "forwardEps" and FWD_CCY.get(r.ticker) not in (None, "USD"):
+            fe = None   # Yahoo-Feld forwardEps: Waehrung bei Auslandsfirmen uneinheitlich -> kein Wert
+        fe = fwd_in_usd(fe, FWD_CCY.get(r.ticker), r.form in ("20-F", "40-F", "YAHOO"), today)
+        if px and fe and fe > 0:   # Yahoo-Schaetzung gilt je gehandelter Aktie
+            now["fpe"] = px / fe
+            meta["fpe"] = {"st": "ok", "d": today, "g": "Analystenschätzung (Yahoo) für das nächste Geschäftsjahr" +
+                           (" (Ersatz: Feld forwardEps, Schätzungstabelle fehlt)" if FWD_SRC.get(r.ticker) == "forwardEps" else "")}
+            hist.setdefault(r.ticker, {})[today] = round(now["fpe"], 3)
+        if r.ticker in hist:   # aufgezeichneter Verlauf des erwarteten KGV
+            h = sorted(hist[r.ticker].items())
+            m["fpe"] = {"d": [d for d, _ in h], "v": [x for _, x in h]}
+        # Leerverkaeufe (FINRA): Nenner = ausstehende Aktien der gehandelten Gattung zum passenden Stichtag
+        try:
+            sr = None if r.form == "YAHOO" else short_series(finra_short(r.ticker), cover_history(f, ctx), sps, base)
+            if sr:
+                m["short"], m["dtc"], smeta = sr
+                now["short"] = sr[0]["v"][-1]
+                meta["short"] = smeta
+                if sr[1]["v"]:
+                    now["dtc"] = sr[1]["v"][-1]
+                    meta["dtc"] = {"st": "ok", "d": sr[1]["d"][-1], "g": "FINRA"}
+        except Exception as e:
+            print(f"  ! Leerverkäufe {r.ticker}: {type(e).__name__}", flush=True)
+        fvn, fvi, fvm = {}, {}, {}
+        if fv:
+            now_ok = {k: now[k] for k in ("pe", "pb") if now.get(k) is not None and (k not in meta or meta[k].get("st") == "ok")}
+            now_ok["d"] = (meta.get("pe") or {}).get("d") or (str(base.index.max().date()) if not base.empty else None)
+            fvn, fvi = fair_now(fv, px, fe, now_ok)
+            for x in fvn.values():   # Abstand aus den gespeicherten (gerundeten) Werten: Tabelle, Karten und Nachrechnen stimmen ueberein
+                x["abst"] = round((_sig(px, 6) / _sig(x["v"]) - 1) * 100, 1) if px else None
+            fvm = pack({k: {"d": [str(d.date())[:7] for d in fv[k]], "v": list(fv[k].values())}
+                        for k in ("px", "kgv", "gf", "gz") if fv[k]}, {k: "monat" for k in ("px", "kgv", "gf", "gz")})
+        hint = None
+        if multi:
+            hint = ("mehrere Aktiengattungen (" + ", ".join((c["symbol"] or "nicht gehandelt") + f" {c['shares'] / 1e6:,.1f} Mio." for c in cls) +
+                    f", Stand {cover.get('date')}): Bewertung je gehandelter Aktie über Gewinn der Muttergesellschaft ÷ EPS")
+            if rdef:
+                hint += "; " + rdef["quelle"]
+        if arm:
+            hint = ((hint + "; ") if hint else "") + "Konzern mit Finanzierungssparte (" + ", ".join(bsi.get("groups", [])) + ")"
+        sig_meta = {k: {kk: ({t: _sig(x) for t, x in vv.items()} if isinstance(vv, dict) else vv) for kk, vv in mv.items()}
+                    for k, mv in meta.items()}
+        rec = {"t": r.ticker, "n": r.name, "s": r.sector, "i": r.industry, "px": _sig(px, 6) if px else None,
+               "pxd": str(last_d.get(r.ticker).date()) if pd.notna(last_d.get(r.ticker)) else None,
+               "mcap": _sig(mcap / 1e9) if mcap else None, "fy": fy, "now": {k: _sig(v) for k, v in now.items()},
+               "meta": sig_meta, "hint": hint, "ttm": str(base.index.max().date()) if not base.empty else None,
+               "m": pack(m, KINDS),
+               "fv": fvm, "fvn": {k: {"v": _sig(x["v"]), "abst": x["abst"], "how": x["how"], "stand": x["stand"]}
+                                  for k, x in fvn.items()},
+               "fvi": {k: (_sig(x) if isinstance(x, float) else x) for k, x in fvi.items()},
+               "fs": {**fs, "x": {k: (_sig(v, 9) if isinstance(v, float) else v) for k, v in fs["x"].items()}} if fs else None,
+               "az": {"d": az["d"], "mcd": az["mcd"], "z": _sig(az["z"], 9), "x": [_sig(v, 9) for v in az["x"]],
+                      "in": {k: _sig(v, 9) for k, v in az["in"].items()}, "int0": az["int0"], "intn": az["intn"], "fin": az["fin"]} if az else None,
+               "ms": {"d": ms["d"], "d_v": ms["d_v"], "m": _sig(ms["m"], 9), "x": {k: _sig(v, 9) for k, v in ms["x"].items()},
+                      "neutral": ms["neutral"], "fin": r.sector == "Financials",
+                      "in": {k: [None if v is None else _sig(v, 9) for v in vv] for k, vv in ms["in"].items()}} if ms else None}
+        ch = G["gruppe"](r.ticker) if G.get("gruppe") else r.ticker[0].upper()
+        rec["x"] = r.idx
+        if r.form in ("20-F", "40-F"):
+            rec["note"] = (f"Ausländische Firma (SEC-Formular {r.form}): nur Jahreszahlen, keine Quartale – Kennzahlen auf dem Stand "
+                           "des letzten Jahresberichts. Beträge in Dollar umgerechnet (Stichtagskurs für Bilanzposten, "
+                           "Jahresdurchschnitt für Umsatz und Gewinn; Kurse der US-Notenbank)"
+                           + (f", je ADS = {ADS_RATIO[int(r.cik)]:g} Aktien" if int(r.cik) in ADS_RATIO else ""))
+        if r.form == "YAHOO":
+            rec["note"] = ("Deutsche/europäische Firma ohne SEC-Bericht: Zahlen von Yahoo Finance (übernommen aus den "
+                           "Geschäftsberichten; Stichprobe gegen die SEC-Berichte von SAP und Fresenius Medical Care: "
+                           "identisch), nur rund 5 Jahre und 5 Quartale. Als Veröffentlichungstag gilt die gesetzliche "
+                           "Frist (Jahresbericht 4 Monate, Zwischenbericht 3 Monate nach Stichtag). Beträge und Kurs in "
+                           "Dollar umgerechnet (Zahlen: Kurse der US-Notenbank; Aktienkurs: Wechselkurs von Yahoo am "
+                           "selben Tag). Keine Leerverkaufsdaten (FINRA nur für US-Börsen)")
+        return rec, {"t": r.ticker, "n": r.name, "s": r.sector, "c": ch, "x": r.idx, "fy": fy, "mcap": rec["mcap"], "px": rec["px"],
+                      "fv": {k: [_sig(x["v"]), x["abst"]] for k, x in fvn.items()}, "zk": _sig(fvi.get("zk")),
+                      "fs": [fs["s"], fs["n"], fs["d"]] if fs else None,
+                      "az": [_sig(az["z"], 4), az["d"]] if az else None,
+                      "ms": [_sig(ms["m"], 4), ms["d"]] if ms else None}, None
+    except Exception as e:
+        ifrs = isinstance(e, _NoUSReport) and r.form in ("20-F", "40-F")
+        fehler = ("pending" if ifrs else "failed", f"{r.ticker} ({r.form})" if ifrs else f"{r.ticker} ({type(e).__name__})")
+        # trotzdem in die Liste (Kurschart ist da); Kennzahlen folgen mit dem ersten Jahresbericht
+        px = float(last.get(r.ticker)) if pd.notna(last.get(r.ticker)) else None
+        rec = {"t": r.ticker, "n": r.name, "s": r.sector, "i": r.industry, "x": r.idx, "px": _sig(px, 6) if px else None,
+               "pxd": str(last_d.get(r.ticker).date()) if pd.notna(last_d.get(r.ticker)) else None,
+               "mcap": None, "fy": None, "now": {}, "m": {},
+               "hint": (f"Jahresbericht nach internationalen Regeln (IFRS, SEC-Formular {r.form}) – diese Auswertung ist "
+                        "noch nicht eingebaut, deshalb nur der Kurschart" if ifrs else
+                        "noch kein Jahresbericht (10-K) bei der SEC, z. B. weil neu abgespalten oder neu gelistet – "
+                        "Kennzahlen erscheinen automatisch mit dem ersten Jahresbericht")}
+        ch = G["gruppe"](r.ticker) if G.get("gruppe") else r.ticker[0].upper()
+        return rec, {"t": r.ticker, "n": r.name, "s": r.sector, "c": ch, "x": r.idx, "fy": None, "mcap": None}, fehler
+
+
+def main(refresh: bool = True) -> int:
     t0 = time.time()
     sp, list_missing = universe(refresh)
     FOREIGN_CIKS.update(int(c) for c, fm in zip(sp["cik"], sp["form"]) if fm in ("20-F", "40-F"))
@@ -2892,181 +3075,13 @@ def main(refresh: bool = True) -> int:
         print(f"  ! Nachtrag erwartetes KGV: {type(e).__name__}: {e}")
     index, chunks, failed, pending = [], {}, [], []
     KINDS = {k: kind for k, _t, _u, kind, _e in METRICS}
+    G = dict(close=close, splits=splits, last=last, last_d=last_d, cpi=cpi, aaa=aaa, fwd=fwd, hist=hist, today=today, KINDS=KINDS)
     for i, r in enumerate(sp.itertuples()):
-        try:
-            if r.form not in ("10-K", "20-F", "40-F", "YAHOO"):   # noch kein Jahresbericht bei der SEC
-                raise _NoUSReport(r.form)
-            f = fundamentals(r.cik, refresh=False)  # Zwischenspeicher bis 6 Tage, danach neu (s. fundamentals)
-            if f is None:
-                raise ValueError("keine SEC-Daten")
-            cs = close[r.ticker] if r.ticker in close else pd.Series(dtype=float)
-            sps = splits[r.ticker].fillna(0) if r.ticker in splits else pd.Series(dtype=float)
-            sps = sps[sps > 0]
-            # Juengster Bericht: Bilanzzeilen (Schulden, Finanzierungssparte) und Deckblatt (Aktien je Gattung)
-            reps = [] if r.form == "YAHOO" else berichte.all_reports(r.cik)
-            ysh = ydate = None
-            if r.form == "YAHOO":   # Aktien im Umlauf am juengsten Bilanzstichtag (Yahoo, aus dem Bericht)
-                dsh = _s(f, "dei_shares")
-                if not dsh.empty:
-                    ysh, ydate = float(dsh["val"].iloc[-1]), str(dsh.index[-1].date())
-            lastrep = reps[-1] if reps else None
-            tb = berichte.filing_tables(lastrep.get("cik", r.cik), lastrep["acc"]) if lastrep else {}
-            bsi = berichte.bs_items(tb.get("bs", {}))
-            cover = tb.get("cover") or {}
-            cls = economic_classes(cover)
-            rdef = CLASS_RATIO.get(r.ticker)
-            multi = len(cls) >= 2
-            arm = bool(bsi.get("dup")) and any(FIN_ARM.search(g) for g in bsi.get("groups", []))
-            debt_free = all(_s(f, "b_" + t).empty for t in BAL_TAGS) and bool(bsi.get("date")) and bsi.get("sum") is None \
-                and not bsi.get("debt_hint")
-            cands, ratio, eps_src = {}, (rdef["ratio"] if rdef else 1.0), "SEC"
-            if multi:
-                tc = traded_class(cover, r.ticker)
-                cands = {"gehandelte Gattung": tc, "alle Gattungen 1:1": float(sum(c["shares"] for c in cls))}
-                if rdef:
-                    oth = next((c["shares"] for c in cls if (c["symbol"] or "").upper() == rdef["eps_per"]), None)
-                    if oth is not None and tc:
-                        cands["Verhältnis laut Quelle"] = oth * rdef["ratio"] + tc
-                ceps, wts, _ = report_class_eps(r.cik, cover, r.ticker)
-                keys = [class_key(c.get("member")) or class_key(c.get("title")) for c in cls]
-                if wts and all(k in wts for k in keys):
-                    cands["Gewinnanteil je Gattung"] = float(sum(c["shares"] * wts[k] for c, k in zip(cls, keys)))
-                if _s(f, "eps").empty and _s(f, "t_eps").empty and ceps:
-                    # EPS nur je Gattung gemeldet (fehlt in den SEC-Daten ohne Gattung): EPS der gehandelten Gattung
-                    # laut GuV des Jahresberichts, je gehandelter Aktie (kein Umrechnungsverhaeltnis mehr noetig)
-                    ks = sorted(ceps)
-                    f["eps"] = {"end": [str(k.date()) for k in ks], "val": [ceps[k][0] for k in ks],
-                                "filed": [str(ceps[k][1].date()) for k in ks], "val0": [ceps[k][0] for k in ks],
-                                "filed0": [str(ceps[k][1].date()) for k in ks]}
-                    ratio, eps_src = 1.0, "Jahresbericht (GuV, je Gattung)"
-            ctx = dict(ticker=r.ticker, cik=r.cik, splits=sps, bs=bsi, multi=multi, ratio=ratio, eps_src=eps_src,
-                       cover_raw_n=len((cover or {}).get("classes", [])),
-                       finance_arm=arm, arm_groups=bsi.get("groups", []), debt_free=debt_free, class_cands=cands,
-                       cover_date=cover.get("date") or ydate, cover_shares=ysh if r.form == "YAHOO" else (None if multi else traded_class(cover, r.ticker)),
-                       yahoo_shares=SHARES_YAHOO.get(r.ticker), aaa=aaa)
-            m = compute(f, cs, sps, cpi=cpi, ctx=ctx)
-            if not m:
-                raise ValueError("keine Jahreszahlen")
-            base, eps10, fy = m.pop("_base"), m.pop("_eps_now"), m.pop("_fy")
-            fv = m.pop("_fv", None)
-            fs = m.pop("_fs", None)
-            if fs and pd.Timestamp(fs["d"]) < pd.Timestamp(today) - pd.Timedelta(days=FS_MAX_AGE):
-                fs = None   # juengstes rechenbares Quartal zu alt: kein heutiger F-Score (Verlauf bleibt im Diagramm)
-            az = m.pop("_az", None)
-            if az and pd.Timestamp(az["d"]) < pd.Timestamp(today) - pd.Timedelta(days=FS_MAX_AGE):
-                az = None   # juengstes Quartal zu alt: kein heutiger Z-Score (Verlauf bleibt im Diagramm)
-            ms = m.pop("_ms", None)
-            if ms and pd.Timestamp(ms["d"]) < pd.Timestamp(today) - pd.Timedelta(days=FS_MAX_AGE):
-                ms = None   # juengstes Quartal zu alt: kein heutiger M-Score (Verlauf bleibt im Diagramm)
-            px = float(last.get(r.ticker)) if pd.notna(last.get(r.ticker)) else None
-            now, meta, mcap = now_values(base, ctx, px, pd.Timestamp(today))
-            if az:   # heute: Bilanz des juengsten Quartals, Boersenwert von heute (wie GuruFocus)
-                ai = az["in"]
-                azt = altman_z(ai["ta"], ai["ca"], ai["cl"], ai["re"], ai["pretax"], None if az["int0"] else ai["int"], ai["rev"],
-                               ai["liab"], mcap) if mcap else None
-                az = {"d": az["d"], "mcd": today if azt else az["d"], "intn": az.get("intn", False), **(azt or az)}
-                az["fin"] = r.sector == "Financials"
-                az["intn"] = bool(az.get("intn")) and not az["int0"]
-                if az["z"] is None:
-                    az = None   # weder heutiger Boersenwert noch Boersenwert zum Quartalsende
-            if px and cpi is not None and eps10 is not None and len(eps10) == 10 and eps10.index[-1] == pd.Timestamp(fy):
-                c_now = float(cpi.iloc[-1])
-                avg = float(np.mean([e_ * c_now / cpi.asof(d_.to_period("M").to_timestamp()) for d_, e_ in eps10.items()]))
-                if avg > 0:
-                    now["cape"] = px / avg
-                    meta["cape"] = {"st": "ok", "d": fy, "g": "10 Geschäftsjahre bis " + fy}
-            fe = fwd.get(r.ticker)
-            if FWD_SRC.get(r.ticker) == "forwardEps" and FWD_CCY.get(r.ticker) not in (None, "USD"):
-                fe = None   # Yahoo-Feld forwardEps: Waehrung bei Auslandsfirmen uneinheitlich -> kein Wert
-            fe = fwd_in_usd(fe, FWD_CCY.get(r.ticker), r.form in ("20-F", "40-F", "YAHOO"), today)
-            if px and fe and fe > 0:   # Yahoo-Schaetzung gilt je gehandelter Aktie
-                now["fpe"] = px / fe
-                meta["fpe"] = {"st": "ok", "d": today, "g": "Analystenschätzung (Yahoo) für das nächste Geschäftsjahr" +
-                               (" (Ersatz: Feld forwardEps, Schätzungstabelle fehlt)" if FWD_SRC.get(r.ticker) == "forwardEps" else "")}
-                hist.setdefault(r.ticker, {})[today] = round(now["fpe"], 3)
-            if r.ticker in hist:   # aufgezeichneter Verlauf des erwarteten KGV
-                h = sorted(hist[r.ticker].items())
-                m["fpe"] = {"d": [d for d, _ in h], "v": [x for _, x in h]}
-            # Leerverkaeufe (FINRA): Nenner = ausstehende Aktien der gehandelten Gattung zum passenden Stichtag
-            try:
-                sr = None if r.form == "YAHOO" else short_series(finra_short(r.ticker), cover_history(f, ctx), sps, base)
-                if sr:
-                    m["short"], m["dtc"], smeta = sr
-                    now["short"] = sr[0]["v"][-1]
-                    meta["short"] = smeta
-                    if sr[1]["v"]:
-                        now["dtc"] = sr[1]["v"][-1]
-                        meta["dtc"] = {"st": "ok", "d": sr[1]["d"][-1], "g": "FINRA"}
-            except Exception as e:
-                print(f"  ! Leerverkäufe {r.ticker}: {type(e).__name__}", flush=True)
-            fvn, fvi, fvm = {}, {}, {}
-            if fv:
-                now_ok = {k: now[k] for k in ("pe", "pb") if now.get(k) is not None and (k not in meta or meta[k].get("st") == "ok")}
-                now_ok["d"] = (meta.get("pe") or {}).get("d") or (str(base.index.max().date()) if not base.empty else None)
-                fvn, fvi = fair_now(fv, px, fe, now_ok)
-                for x in fvn.values():   # Abstand aus den gespeicherten (gerundeten) Werten: Tabelle, Karten und Nachrechnen stimmen ueberein
-                    x["abst"] = round((_sig(px, 6) / _sig(x["v"]) - 1) * 100, 1) if px else None
-                fvm = pack({k: {"d": [str(d.date())[:7] for d in fv[k]], "v": list(fv[k].values())}
-                            for k in ("px", "kgv", "gf", "gz") if fv[k]}, {k: "monat" for k in ("px", "kgv", "gf", "gz")})
-            hint = None
-            if multi:
-                hint = ("mehrere Aktiengattungen (" + ", ".join((c["symbol"] or "nicht gehandelt") + f" {c['shares'] / 1e6:,.1f} Mio." for c in cls) +
-                        f", Stand {cover.get('date')}): Bewertung je gehandelter Aktie über Gewinn der Muttergesellschaft ÷ EPS")
-                if rdef:
-                    hint += "; " + rdef["quelle"]
-            if arm:
-                hint = ((hint + "; ") if hint else "") + "Konzern mit Finanzierungssparte (" + ", ".join(bsi.get("groups", [])) + ")"
-            sig_meta = {k: {kk: ({t: _sig(x) for t, x in vv.items()} if isinstance(vv, dict) else vv) for kk, vv in mv.items()}
-                        for k, mv in meta.items()}
-            rec = {"t": r.ticker, "n": r.name, "s": r.sector, "i": r.industry, "px": _sig(px, 6) if px else None,
-                   "pxd": str(last_d.get(r.ticker).date()) if pd.notna(last_d.get(r.ticker)) else None,
-                   "mcap": _sig(mcap / 1e9) if mcap else None, "fy": fy, "now": {k: _sig(v) for k, v in now.items()},
-                   "meta": sig_meta, "hint": hint, "ttm": str(base.index.max().date()) if not base.empty else None,
-                   "m": pack(m, KINDS),
-                   "fv": fvm, "fvn": {k: {"v": _sig(x["v"]), "abst": x["abst"], "how": x["how"], "stand": x["stand"]}
-                                      for k, x in fvn.items()},
-                   "fvi": {k: (_sig(x) if isinstance(x, float) else x) for k, x in fvi.items()},
-                   "fs": {**fs, "x": {k: (_sig(v, 9) if isinstance(v, float) else v) for k, v in fs["x"].items()}} if fs else None,
-                   "az": {"d": az["d"], "mcd": az["mcd"], "z": _sig(az["z"], 9), "x": [_sig(v, 9) for v in az["x"]],
-                          "in": {k: _sig(v, 9) for k, v in az["in"].items()}, "int0": az["int0"], "intn": az["intn"], "fin": az["fin"]} if az else None,
-                   "ms": {"d": ms["d"], "d_v": ms["d_v"], "m": _sig(ms["m"], 9), "x": {k: _sig(v, 9) for k, v in ms["x"].items()},
-                          "neutral": ms["neutral"], "fin": r.sector == "Financials",
-                          "in": {k: [None if v is None else _sig(v, 9) for v in vv] for k, vv in ms["in"].items()}} if ms else None}
-            ch = r.ticker[0].upper()
-            chunks.setdefault(ch, []).append(rec)
-            rec["x"] = r.idx
-            if r.form in ("20-F", "40-F"):
-                rec["note"] = (f"Ausländische Firma (SEC-Formular {r.form}): nur Jahreszahlen, keine Quartale – Kennzahlen auf dem Stand "
-                               "des letzten Jahresberichts. Beträge in Dollar umgerechnet (Stichtagskurs für Bilanzposten, "
-                               "Jahresdurchschnitt für Umsatz und Gewinn; Kurse der US-Notenbank)"
-                               + (f", je ADS = {ADS_RATIO[int(r.cik)]:g} Aktien" if int(r.cik) in ADS_RATIO else ""))
-            if r.form == "YAHOO":
-                rec["note"] = ("Deutsche/europäische Firma ohne SEC-Bericht: Zahlen von Yahoo Finance (übernommen aus den "
-                               "Geschäftsberichten; Stichprobe gegen die SEC-Berichte von SAP und Fresenius Medical Care: "
-                               "identisch), nur rund 5 Jahre und 5 Quartale. Als Veröffentlichungstag gilt die gesetzliche "
-                               "Frist (Jahresbericht 4 Monate, Zwischenbericht 3 Monate nach Stichtag). Beträge und Kurs in "
-                               "Dollar umgerechnet (Zahlen: Kurse der US-Notenbank; Aktienkurs: Wechselkurs von Yahoo am "
-                               "selben Tag). Keine Leerverkaufsdaten (FINRA nur für US-Börsen)")
-            index.append({"t": r.ticker, "n": r.name, "s": r.sector, "c": ch, "x": r.idx, "fy": fy, "mcap": rec["mcap"], "px": rec["px"],
-                          "fv": {k: [_sig(x["v"]), x["abst"]] for k, x in fvn.items()}, "zk": _sig(fvi.get("zk")),
-                          "fs": [fs["s"], fs["n"], fs["d"]] if fs else None,
-                          "az": [_sig(az["z"], 4), az["d"]] if az else None,
-                          "ms": [_sig(ms["m"], 4), ms["d"]] if ms else None})
-        except Exception as e:
-            ifrs = isinstance(e, _NoUSReport) and r.form in ("20-F", "40-F")
-            (pending if ifrs else failed).append(f"{r.ticker} ({r.form})" if ifrs else f"{r.ticker} ({type(e).__name__})")
-            # trotzdem in die Liste (Kurschart ist da); Kennzahlen folgen mit dem ersten Jahresbericht
-            px = float(last.get(r.ticker)) if pd.notna(last.get(r.ticker)) else None
-            rec = {"t": r.ticker, "n": r.name, "s": r.sector, "i": r.industry, "x": r.idx, "px": _sig(px, 6) if px else None,
-                   "pxd": str(last_d.get(r.ticker).date()) if pd.notna(last_d.get(r.ticker)) else None,
-                   "mcap": None, "fy": None, "now": {}, "m": {},
-                   "hint": (f"Jahresbericht nach internationalen Regeln (IFRS, SEC-Formular {r.form}) – diese Auswertung ist "
-                            "noch nicht eingebaut, deshalb nur der Kurschart" if ifrs else
-                            "noch kein Jahresbericht (10-K) bei der SEC, z. B. weil neu abgespalten oder neu gelistet – "
-                            "Kennzahlen erscheinen automatisch mit dem ersten Jahresbericht")}
-            ch = r.ticker[0].upper()
-            chunks.setdefault(ch, []).append(rec)
-            index.append({"t": r.ticker, "n": r.name, "s": r.sector, "c": ch, "x": r.idx, "fy": None, "mcap": None})
+        rec, ent, fehler = firma_rechnen(r, G)
+        chunks.setdefault(ent["c"], []).append(rec)
+        index.append(ent)
+        if fehler:
+            (pending if fehler[0] == "pending" else failed).append(fehler[1])
         if i % 50 == 0:
             print(f"  {i}/{len(sp)} … {time.time() - t0:.0f} s", flush=True)
     if len(index) - len(failed) - len(pending) < 450:   # zu wenige Firmen: alten Stand NICHT ueberschreiben

@@ -129,7 +129,7 @@ def plausibel(firms: list[dict]) -> tuple[list[dict], list[dict]]:
                                                   for r in err if ok(r)]
 
 
-def sec_abgleich(sec_dir=None, namen: dict | None = None) -> tuple[list[dict], list[dict]]:
+def sec_abgleich(sec_dir=None, namen: dict | None = None, nur_namen: bool = False) -> tuple[list[dict], list[dict]]:
     """Gegenprobe im SEC-Zwischenspeicher (cache/sec) je Firma und Geschaeftsjahr:
     - 12-Monats-Wert zum Geschaeftsjahresende = Jahreswert (Erstmeldung) fuer Umsatz, Gewinn, operativen Cashflow und
       operatives Ergebnis (sonst rechnet die Bewertung je Monat mit anderen Zahlen als die Jahresgrafik);
@@ -145,6 +145,8 @@ def sec_abgleich(sec_dir=None, namen: dict | None = None) -> tuple[list[dict], l
         except Exception:
             continue
         cik = int(path.stem) if path.stem.isdigit() else 0
+        if nur_namen and cik not in namen:   # Zwischenspeicher teilt sich der Bestand mit alle_us.py: nur eigene Firmen
+            continue
         t = namen.get(cik, path.stem)
         # umgekehrte Fusion: 12-Monats-Werte bis zum Vollzug gehoeren zur damals boersennotierten Firma (wie der Kurs),
         # die Jahreswerte zum buchhalterischen Vorgaenger -> dort kein Abgleich
@@ -192,7 +194,8 @@ def _namen() -> dict:
 def plausi_main() -> int:
     firms = [r for p in sorted((firmen.OUT / "firmen").glob("*.json")) for r in json.loads(p.read_text())["firms"]]
     err, warn = plausibel(firms)
-    e2, w2 = sec_abgleich(namen=_namen())
+    nm = _namen()
+    e2, w2 = sec_abgleich(namen=nm, nur_namen=bool(nm))
     err, warn = err + e2, warn + w2
     print(f"PLAUSIBILITÄT: {len(firms)} Firmen, Fehler {len(err)}, auffällig {len(warn)}")
     for r in err:
@@ -310,7 +313,55 @@ def main(tickers: list[str] | None = None) -> int:
     return rc
 
 
+def us_main(stichprobe: int = 150) -> int:
+    """Gegenprobe fuer die zusaetzlichen US-Firmen (output/firmen_us, alle_us.py), nur Bericht: Plausibilitaet aller
+    Datensaetze und Abgleich einer Stichprobe (die groessten Firmen mit US-Jahresbericht) gegen die Tabellen des
+    Jahresberichts. Rueckgabe 1 nur bei Fehlern der Plausibilitaet oder mehr als 2 % abweichenden Werten."""
+    d = firmen.OUT / "firmen_us"
+    firms = [r for p in sorted(d.glob("u*.json")) for r in json.loads(p.read_text())["firms"]]
+    err, warn = plausibel([f for f in firms if f.get("now")])
+    print(f"PLAUSIBILITÄT (zusätzliche US-Firmen): {len(firms)} Firmen, Fehler {len(err)}, auffällig {len(warn)}")
+    for r in err[:60]:
+        print(f"  FEHLER {r['t']:8} {r['gj']}  {r['regel']}: {r['text']}")
+    meta = None
+    fremd = set()
+    for f in firms:
+        if f.get("note", "").startswith(("Bericht in", "Kanadische")):
+            fremd.add(f["t"])
+    del meta
+    uni = firmen.OUT.parent / "cache" / "alle_us" / "universum.json"
+    u = pd.read_json(uni) if uni.exists() else pd.DataFrame(columns=["ticker", "cik"])
+    ciks = dict(zip(u["ticker"], u["cik"]))
+    top = sorted((f for f in firms if f.get("now") and f["t"] not in fremd and ciks.get(f["t"])),
+                 key=lambda f: -(f.get("mcap") or 0))[:stichprobe]
+    _IDX.update({f["t"]: f for f in firms})
+    res = []
+    for f in top:
+        try:
+            res += check(f["t"], int(ciks[f["t"]]))
+            res += check_bilanz(f["t"], int(ciks[f["t"]]))
+        except Exception as e:
+            res.append(dict(t=f["t"], kz="-", gj="", wert=None, ergebnis=f"Fehler {type(e).__name__}"))
+    df = pd.DataFrame(res)
+    g = df[df.ergebnis.isin(["gleich", "abweichend"])] if len(df) else df
+    n_ab = int((g.ergebnis == "abweichend").sum()) if len(g) else 0
+    print(f"ABGLEICH MIT DEM JAHRESBERICHT (Stichprobe {len(top)} größte): {len(g)} Werte, gleich {len(g) - n_ab}, "
+          f"abweichend {n_ab} ({n_ab / max(1, len(g)) * 100:.1f} %)")
+    for row in (g[g.ergebnis == "abweichend"].itertuples() if len(g) else []):
+        print(f"  {row.t:6} {row.kz:22} {row.gj}  Cockpit {row.wert:,.0f}  Bericht: "
+              f"{json.dumps(row.kandidaten, ensure_ascii=False)[:180]}")
+    # Fehler der Plausibilitaet sind fuer die zusaetzlichen Firmen erlaubt, wenn die Seite sie sichtbar kennzeichnet
+    ohne = sorted({r["t"] for r in err} - {f["t"] for f in firms if "Plausibilitätsprüfung" in (f.get("hint") or "")})
+    if ohne:
+        print(f"  NICHT GEKENNZEICHNET: {', '.join(ohne[:30])}")
+    print(f"  {len({r['t'] for r in err})} Firmen mit unplausiblen Werten, davon auf der Seite gekennzeichnet: "
+          f"{len({r['t'] for r in err}) - len(ohne)}")
+    return 1 if ohne or n_ab > 0.02 * max(1, len(g)) else 0
+
+
 if __name__ == "__main__":
     if sys.argv[1:] == ["--plausi"]:
         sys.exit(plausi_main())
+    if sys.argv[1:2] == ["--us"]:
+        sys.exit(us_main(int(sys.argv[2]) if len(sys.argv) > 2 else 150))
     sys.exit(main(sys.argv[1:] or None))

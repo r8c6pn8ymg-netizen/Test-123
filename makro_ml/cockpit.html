@@ -1878,6 +1878,17 @@ window.renderFirmen = async function () {
   const nf = (v, d = 2) => (v == null || !isFinite(v) ? '–' : Number(v).toLocaleString('de-DE', { minimumFractionDigits: d, maximumFractionDigits: d }));
   const store = { get(k, d) { try { const v = localStorage.getItem('mlc_fi_' + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
                   set(k, v) { try { localStorage.setItem('mlc_fi_' + k, JSON.stringify(v)); } catch (e) {} } };
+  // Alle US-Aktien (alle_us.py): weitere Firmen an NYSE/Nasdaq und Indizes Russell 2000, MidCap 400, SmallCap 600, alle US
+  let USX = null;
+  try { const r = await fetch('firmen_us_index.json', { cache: 'no-store' }); if (r.ok) USX = await r.json(); } catch (e) { USX = null; }
+  if (USX && USX.firms && USX.firms.length) {
+    const mem = {}; for (const [k, ts] of Object.entries(USX.mitglieder || {})) for (const t of ts) (mem[t] = mem[t] || []).push(k);
+    for (const f of IDX.firms) if (mem[f.t]) f.x = [...(f.x || ['SPX']), ...mem[f.t].filter(k => !(f.x || []).includes(k))];
+    const alt = new Set(IDX.firms.map(f => f.t));
+    for (const f of USX.firms) if (!alt.has(f.t)) IDX.firms.push({ ...f, us: 1 });
+    IDX.indices = [...(IDX.indices || []), ...(USX.indices || [])];
+  }
+  const ALT_IDX = new Set(['SPX', 'NDX', 'DJI', 'DAX', 'SX5E', 'N225', 'HSI']);   // Indizes der Kauf-/Verkaufs-Einordnung
   const MET = IDX.metrics, byT = Object.fromEntries(IDX.firms.map(f => [f.t, f]));
   const dec = u => u === '%' ? 1 : u === '$' ? 2 : u === 'x' ? 1 : 2;
   const fmtU = (v, u) => v == null || !isFinite(v) ? '–' : nf(v, u === 'Mrd. $' && Math.abs(v) >= 100 ? 0 : dec(u)) + (u === '%' ? ' %' : u === 'x' ? 'x' : u === '$' ? ' $' : ' ' + u);
@@ -1895,10 +1906,12 @@ window.renderFirmen = async function () {
   sorted = [...FIRMS].sort((a, b) => a.t.localeCompare(b.t));
   const IN = INDS.find(i => i.id === SELI);
   $('#fiTitle').textContent = `Firmen des ${IN.n}`;
-  $('#fiStamp').textContent = `${FIRMS.length} Firmen · Stand ${IDX.generated.slice(0, 10).split('-').reverse().join('.')}`;
+  const GEN = !ALT_IDX.has(SELI) && USX && USX.generated ? USX.generated : IDX.generated;
+  $('#fiStamp').textContent = `${FIRMS.length} Firmen · Stand ${GEN.slice(0, 10).split('-').reverse().join('.')}`;
   $('#fiList').innerHTML = sorted.map(f => `<option value="${esc(f.t)}">${esc(f.n)}</option>`).join('');
-  $('#fiTable').innerHTML = `<table class="rc" style="min-width:0"><thead><tr><th>Ticker</th><th style="text-align:left">Name</th><th style="text-align:left">Branche</th><th>Börsenwert</th></tr></thead><tbody>
-    ${sorted.map(f => `<tr class="fi-row" data-t="${esc(f.t)}"><td><b>${esc(f.t)}</b></td><td style="text-align:left">${esc(f.n)}</td><td style="text-align:left" class="dim">${esc(f.s)}</td><td>${f.mcap ? nf(f.mcap, 0) + ' Mrd. $' : '–'}</td></tr>`).join('')}</tbody></table>`;
+  const VIEL = 600, zeig = sorted.length > VIEL ? [...sorted].sort((a, b) => (b.mcap || 0) - (a.mcap || 0)).slice(0, 500).sort((a, b) => a.t.localeCompare(b.t)) : sorted;
+  $('#fiTable').innerHTML = `${zeig.length < sorted.length ? `<div class="note" style="margin:0 0 6px">Liste zeigt die 500 größten von ${nf(sorted.length, 0)} Firmen (nach Börsenwert). Jede andere Firma über die Suche oben (Ticker oder Name).</div>` : ''}<table class="rc" style="min-width:0"><thead><tr><th>Ticker</th><th style="text-align:left">Name</th><th style="text-align:left">Branche</th><th>Börsenwert</th></tr></thead><tbody>
+    ${zeig.map(f => `<tr class="fi-row" data-t="${esc(f.t)}"><td><b>${esc(f.t)}</b></td><td style="text-align:left">${esc(f.n)}</td><td style="text-align:left" class="dim">${esc(f.s)}</td><td>${f.mcap ? nf(f.mcap, 0) + ' Mrd. $' : '–'}</td></tr>`).join('')}</tbody></table>`;
   }
   fillIdx();
   // Kauf-/Verkaufs-Einordnung je Aktie (aktien_signal.py): Rangfolge nach allen Kennzahlgruppen und Rueckblick seit 2010
@@ -1918,6 +1931,7 @@ window.renderFirmen = async function () {
   function renderSig() {
     const box = $('#fiSig'); if (!box) return;
     if (!SIG || !SIG.jetzt) { box.innerHTML = ''; return; }
+    if (!ALT_IDX.has(SELI)) { box.innerHTML = `<div class="note">Kaufen / Verkaufen mit Rückblick gibt es bisher nur für S&amp;P 500, Nasdaq 100, Dow Jones, DAX, Euro Stoxx 50, Nikkei 225 und Hang Seng (der Rückblick seit 2010 wurde nur mit diesen Firmen gerechnet). Kennzahlen, fairer Wert und Bilanz-Scores der Firmen hier stehen unten.</div>`; return; }
     const J = SIG.jetzt.firmen, RB = SIG.rueckblick, IN = INDS.find(i => i.id === SELI), P = SIG.parameter;
     const L = Object.entries(J).filter(([t]) => byT[t] && inIdx(byT[t], SELI)).map(([t, v]) => ({ t, ...v }));
     const top = [...L].sort((a, b) => b.s - a.s).slice(0, 10), flop = [...L].sort((a, b) => a.s - b.s).slice(0, 10);
@@ -2000,7 +2014,7 @@ window.renderFirmen = async function () {
   renderSig();
   $('#fiIdx').addEventListener('change', e => { SELI = e.target.value; store.set('idx', SELI); fillIdx(); renderSig(); renderFairAll(); if (CUR && CUR.t) document.querySelectorAll('#fiFairAll tr.fi-row').forEach(tr => tr.classList.toggle('sel', tr.dataset.t === CUR.t)); });
   const cache = new Map();
-  const chunk = c => { if (!cache.has(c)) cache.set(c, fetch(`firmen/${c}.json`, { cache: 'no-store' }).then(r => { if (!r.ok) throw new Error(c); return r.json(); })); return cache.get(c); };
+  const chunk = c => { if (!cache.has(c)) cache.set(c, fetch(`${/^u\d/.test(c) ? 'firmen_us' : 'firmen'}/${c}.json`, { cache: 'no-store' }).then(r => { if (!r.ok) throw new Error(c); return r.json(); })); return cache.get(c); };
   const ST = store.get('state', { t: byT.AAPL ? 'AAPL' : sorted[0].t, per: {} });
   const pick = q => {
     const s = String(q || '').trim().toUpperCase(); if (!s) return null;
@@ -2111,7 +2125,7 @@ window.renderFirmen = async function () {
   function noDataWhy(id) {
     const mt = CUR.meta && CUR.meta[id];
     if (mt && mt.g && mt.st !== 'ok') return (mt.st === 'nicht vergleichbar' ? 'Nicht vergleichbar: ' : 'Nicht verfügbar: ') + mt.g + '.';
-    if (!CUR.fy) return 'Noch kein Jahresbericht bei der SEC – die Kennzahl erscheint automatisch mit dem ersten Jahresbericht.';
+    if (!CUR.fy) return CUR.hint ? CUR.hint + '.' : 'Noch kein Jahresbericht bei der SEC – die Kennzahl erscheint automatisch mit dem ersten Jahresbericht.';
     if (id === 'fpe') return 'Für diese Aktie gibt es bei Yahoo Finance keine Analystenschätzung des Gewinns je Aktie.';
     if (id === 'cape') return 'Das Shiller-KGV braucht 10 Geschäftsjahre mit Gewinn je Aktie (SEC-Daten ab 2009) und einen positiven Durchschnitt; das liegt hier nicht vor.';
     if (id === 'ev_ebitda' || id === 'ebit') return 'Die Firma weist kein operatives Ergebnis (EBIT) bzw. keine Abschreibungen in der auswertbaren Form aus – bei Banken und Versicherungen üblich.';
@@ -2155,7 +2169,10 @@ window.renderFirmen = async function () {
   const pxCur = t => { const m = /\.([A-Z]{1,2})$/.exec(t), x = m ? m[1] : ''; return ['DE', 'PA', 'AS', 'MI', 'MC', 'BR', 'HE'].includes(x) ? ['€', 'Euro'] : x === 'T' ? ['¥', 'Yen'] : x === 'HK' ? ['HK$', 'Hongkong-Dollar'] : ['$', 'US-Dollar']; };
   const TZN = { 'America/New_York': 'New-Yorker', 'Europe/Berlin': 'mitteleuropäischer', 'Asia/Tokyo': 'Tokioter', 'Asia/Hong_Kong': 'Hongkonger' };
   const pxIvs = rec => (rec && rec.g && KIDX.groups && KIDX.groups[rec.g]) ? KIDX.groups[rec.g].intervals : KIDX.intervals;   // Zeitachse der Boersengruppe
-  const kChunk = c => { if (!kChunks.has(c)) kChunks.set(c, fetch(`kurse/${c}.json`, { cache: 'no-store' }).then(r => r.ok ? r.json() : {}).catch(() => ({}))); return kChunks.get(c); };
+  let KUS = null;   // Zeitachse der weiteren US-Aktien (alle_us.py, nur Tages- und Monatskurse)
+  const kChunk = c => { if (!kChunks.has(c)) kChunks.set(c, (/^u\d/.test(c)
+    ? (KUS = KUS || fetch('kurse_us_index.json', { cache: 'no-store' }).then(r => r.ok ? r.json() : null).catch(() => null)).then(k => { if (k && KIDX) KIDX.groups = { ...(KIDX.groups || {}), ...k.groups }; return fetch(`kurse_us/${c}.json`, { cache: 'no-store' }); })
+    : fetch(`kurse/${c}.json`, { cache: 'no-store' })).then(r => r && r.ok ? r.json() : {}).catch(() => ({}))); return kChunks.get(c); };
   async function renderPrice(t, c) {
     const box = $('#fiPrice');
     try { KIDX = KIDX || await (await fetch('kurse_index.json', { cache: 'no-store' })).json(); }
@@ -2301,7 +2318,7 @@ window.renderFirmen = async function () {
       <div class="seg" id="fvMeth">${FVM.map(m => `<button type="button" data-v="${m.id}" aria-pressed="${m.id === meth}">${esc(m.lab)}</button>`).join('')}</div>
       <div class="fv-sum">${[['deutlich darunter (≤ −30 %)'], ['darunter (−30 bis −10 %)'], ['fair (±10 %)'], ['darüber (+10 bis +30 %)'], ['deutlich darüber (≥ +30 %)']].map(([l], i) => `<span><span class="fv-chip ${cls[i]}">${cnt[i]}</span> <span class="dim">${l}</span></span>`).join('')}</div>
       <div class="fv-list"><table class="rc" style="min-width:0"><thead><tr>${th('t', 'Ticker')}${th('n', 'Name', 1)}${th('px', 'Kurs')}${th('v', 'Fairer Wert<br><span class="fv-sub">' + esc(M.lab) + '</span>')}${th('a', 'Abstand<br><span class="fv-sub">Kurs zu fairem Wert</span>')}${th('p', 'Kurspotenzial<br><span class="fv-sub">bis fairer Wert</span>')}<th style="text-align:left">Einordnung</th></tr></thead><tbody>
-      ${rows.map(r => `<tr class="fi-row" data-t="${esc(r.f.t)}"><td><b>${esc(r.f.t)}</b></td><td style="text-align:left">${esc(r.f.n)}</td><td>${r.f.px != null ? nf(r.f.px, 2) + ' $' : '–'}</td><td>${r.v != null ? nf(r.v, 2) + ' $' : '–'}</td><td>${fvChip(r.a)}</td><td>${potTxt(r.p)}</td><td style="text-align:left" class="dim">${r.a != null ? fvTxt(r.a) + ((meth === 'kgv' || meth === 'kgv12') && r.f.zk > 60 ? ` · <span title="Ziel-KGV ${nf(r.f.zk, 0)}: früher oft Gewinn nahe null">⚠ Ziel-KGV ${nf(r.f.zk, 0)}</span>` : '') : 'kein Wert'}</td></tr>`).join('')}</tbody></table></div>
+      ${rows.slice(0, rows.length > 600 ? 500 : rows.length).map(r => `<tr class="fi-row" data-t="${esc(r.f.t)}"><td><b>${esc(r.f.t)}</b></td><td style="text-align:left">${esc(r.f.n)}</td><td>${r.f.px != null ? nf(r.f.px, 2) + ' $' : '–'}</td><td>${r.v != null ? nf(r.v, 2) + ' $' : '–'}</td><td>${fvChip(r.a)}</td><td>${potTxt(r.p)}</td><td style="text-align:left" class="dim">${r.a != null ? fvTxt(r.a) + ((meth === 'kgv' || meth === 'kgv12') && r.f.zk > 60 ? ` · <span title="Ziel-KGV ${nf(r.f.zk, 0)}: früher oft Gewinn nahe null">⚠ Ziel-KGV ${nf(r.f.zk, 0)}</span>` : '') : 'kein Wert'}</td></tr>`).join('')}</tbody></table>${rows.length > 600 ? `<div class="note">Gezeigt: die ersten 500 von ${nf(rows.length, 0)} Firmen in dieser Sortierung (Spaltenkopf antippen = anders sortieren).</div>` : ''}</div>
       <div class="md-explain"><b>${esc(M.lab)}:</b> ${esc(M.ex)} <b>Abstand</b> = Kurs ÷ fairer Wert − 1 (+ = Kurs liegt darüber, − = darunter; danach richten sich die Farben und Bänder wie bei GuruFocus). <b>Kurspotenzial</b> = fairer Wert ÷ Kurs − 1 = so viel müsste der Kurs steigen (+) oder fallen (−), um den fairen Wert zu erreichen. Beispiel: Kurs 100 $, fairer Wert 300 $ → Abstand −67 %, Kurspotenzial +200 %. Kein Wert z. B. bei Verlust in den letzten 12 Monaten, negativem Eigenkapital oder zu kurzer Historie. Spaltenkopf antippen = sortieren, Zeile antippen = Firma unten öffnen.</div>
       <div class="note">Nur eine Einordnung, keine Kaufempfehlung: Jede Methode beruht auf Annahmen (Ziel-KGV, Wachstum, Zins). Ob der Abstand zum fairen Wert die künftige Rendite vorhersagt, ist hier nicht getestet.</div>
     </div></section>`;
@@ -2756,6 +2773,7 @@ window.renderFirmen = async function () {
     box.innerHTML = '';
     if (!INS) INS = Promise.all([window.ladeInsider(), fetch('superinvestoren.json', { cache: 'no-store' }).then(r => r.ok ? r.json() : null).catch(() => null)]);
     const [I, S] = await INS; if (my !== insReq || !I || !S) return;
+    if (byT[t] && byT[t].us) { box.innerHTML = `<section class="panel" style="margin-top:12px"><div class="ph"><span>Insider &amp; Superinvestoren</span></div><div class="pb"><p class="note" style="margin:0">Insider-Meldungen (SEC Form 4) und die Zuordnung der 13F-Depots gibt es bisher nur für die Firmen aus S&amp;P 500, Nasdaq 100 und Dow Jones, noch nicht für diese Firma.</p></div></section>`; return; }
     const k0 = /[A-Z]/.test(t[0]) ? t[0] : '0';
     let F = null;
     if ((I.dateien || []).includes(k0)) { try { const r = await fetch(`insider/${k0}.json`, { cache: 'no-store' }); if (r.ok) F = ((await r.json()).firmen || {})[t] || null; } catch (e) {} }
