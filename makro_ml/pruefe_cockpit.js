@@ -11,7 +11,7 @@ const ROOT = __dirname + path.sep;
   const ANDERE_DA = fs.existsSync(ROOT + 'output/data_andere.json');
   const PROF = fs.existsSync(ROOT + 'output/profile.json') ? JSON.parse(fs.readFileSync(ROOT + 'output/profile.json', 'utf8')) : null;   // Kurzinfos   // Reiter "Andere Modelle" (Familie 2)
   for (const tab0 of ['alfred', 'fred', 'alfred-top50', 'fred-top50', 'alfred-alle', 'fred-alle',
-    ...(ANDERE_DA ? ['alfred-andere', 'fred-andere'] : []), 'faktoren', 'termine', 'statistik', 'makrodaten', 'rohstoffe', 'firmen', 'portfolio', 'sentiment', ...(fs.existsSync(ROOT + 'output/krypto/bitcoin.json') ? ['krypto'] : []), ...(fs.existsSync(ROOT + 'output/anleihen/index.json') ? ['anleihen'] : [])]) {
+    ...(ANDERE_DA ? ['alfred-andere', 'fred-andere'] : []), 'faktoren', 'termine', 'statistik', 'makrodaten', 'rohstoffe', 'firmen', 'portfolio', 'sentiment', ...(fs.existsSync(ROOT + 'output/krypto/bitcoin.json') ? ['krypto'] : []), ...(fs.existsSync(ROOT + 'output/anleihen/index.json') ? ['anleihen'] : []), ...(fs.existsSync(ROOT + 'output/insider.json') && fs.existsSync(ROOT + 'output/superinvestoren.json') ? ['insider'] : [])]) {
     // FX: ohne Zusatz = offizielle Auswahl (Standard beim Laden), -top50 = Top 50 je Waehrung (fruehere Regel), -alle = alle Kandidaten
     if (process.env.NUR && !process.env.NUR.split(',').includes(tab0)) continue;   // Entwicklung: nur einzelne Reiter (NUR=portfolio,firmen)
     const tab = tab0.split('-')[0], VIEW = tab0.split('-')[1] || 'offiziell', ALLE = VIEW !== 'offiziell', FX = tab === 'alfred' || tab === 'fred';
@@ -315,6 +315,31 @@ const ROOT = __dirname + path.sep;
           }
           await p.click('#fiIv button[data-v="1D"]').catch(() => {});
         }
+      }
+      if (tab === 'insider') {
+        // Insider & Superinvestoren: Ranglisten, Depot, Monatslisten, neueste Meldungen; Zahlen wie in den Dateien
+        const IN = JSON.parse(fs.readFileSync(ROOT + 'output/insider.json', 'utf8')), SI = JSON.parse(fs.readFileSync(ROOT + 'output/superinvestoren.json', 'utf8'));
+        const c = await p.evaluate(() => ({ grids: [...document.querySelectorAll('#inView .sig-grid')].map(g => g.querySelectorAll('tbody tr').length),
+          pos: document.querySelectorAll('#siPos tbody tr').length, list: document.querySelectorAll('#inList tbody tr').length,
+          art: !document.querySelector('#fiArtBar') || document.querySelector('#fiArtBar').offsetParent === null }));
+        if (c.grids.length !== 2) errs.push(`Insider: ${c.grids.length} Ranglisten-Blöcke statt 2`);
+        else if (c.grids[0] < 3 * Math.min(20, SI.kaeufe.length, SI.verkaeufe.length, SI.meist.length)) errs.push(`Insider: 13F-Ranglisten unvollständig (${c.grids[0]} Zeilen)`);
+        const m0 = SI.manager.find(m => m.id === 'berkshire') || SI.manager[0];
+        if (c.pos !== m0.pos.length) errs.push(`Insider: Depot ${m0.person} zeigt ${c.pos} statt ${m0.pos.length} Positionen`);
+        if (c.list !== Math.min(100, IN.neueste.length) + 1) errs.push(`Insider: Liste zeigt ${c.list - 1} Meldungen`);
+        if (!c.art) errs.push('Insider: Umschalter Unternehmen/Anleihen sichtbar');
+        if (SI.manager.length < 40) errs.push(`Insider: nur ${SI.manager.length} Superinvestoren`);
+        await p.click('#inF button[data-v="P"]'); await p.waitForTimeout(150);
+        const nP = await p.evaluate(() => [...document.querySelectorAll('#inList tbody tr')].filter(r => r.textContent.includes('Verkauf')).length);
+        if (nP) errs.push('Insider: Filter "Käufe" zeigt Verkäufe');
+        await p.fill('#inQ', 'AAPL'); await p.waitForTimeout(800);
+        if (!(await p.evaluate(() => /Letzte 12 Monate/.test(document.querySelector('#inFirma').textContent)))) errs.push('Insider: Firmenansicht (AAPL) fehlt');
+        const last = IN.monate[IN.monate.length - 1].monat;
+        await p.click(`#inMon button[data-v="${last}"]`); await p.waitForTimeout(150);
+        const t1 = await p.evaluate(() => (document.querySelector('#inTop tbody tr td:nth-child(2)') || {}).textContent);
+        const soll = (IN.monate[IN.monate.length - 1].kauf[0] || [])[0];
+        if (soll && t1 !== soll) errs.push(`Insider: Monat ${last} größter Kauf ${t1} statt ${soll}`);
+        if (await p.evaluate(() => document.documentElement.scrollWidth) > vp.width + 1) errs.push('Insider: Seite breiter als der Bildschirm nach Bedienung');
       }
       if (tab === 'sentiment') {
         // Sentiment Overall: Ring, je Quelle ein Balken, Gesamtchart, Einzelcharts, Backtest-Tabelle; Werte wie in der Datei

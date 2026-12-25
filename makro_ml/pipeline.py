@@ -685,6 +685,10 @@ def main(refresh: bool = True):
     run_soft("Kurscharts", "kurse", "kurse_index.json", kurse.main, stale, failed)
     import aktien_signal   # Kauf-/Verkaufs-Einordnung je Aktie + Rueckblick: nutzt nur output/firmen (nach "Unternehmen")
     run_soft("Kauf-/Verkaufs-Einordnung", "aktien_signal", "aktien_signal.json", aktien_signal.main, stale, failed)
+    import insider   # Reiter "Insider & Superinvestoren": Form-4-Kaeufe/-Verkaeufe (SEC), Firmenliste aus der Unternehmensbewertung
+    run_soft("Insider-Meldungen", "insider", "insider.json", lambda: insider.main(OUT, refresh), stale, failed)
+    import superinvestoren   # 13F-Depots von 48 Investoren (SEC), Zuordnung zu Tickern ueber output/firmen
+    run_soft("Superinvestoren (13F)", "superinvestoren", "superinvestoren.json", lambda: superinvestoren.main(OUT, refresh), stale, failed)
     import rohstoffe   # Reiter "Rohstoffe" (Gold, Silber): nur Anzeige, haengt an Yahoo/FRED/CFTC/SEC
     run_soft("Rohstoffe", "rohstoffe", "rohstoffe.json", lambda: rohstoffe.main(refresh), stale, failed)
     import stimmung    # Makrodaten-Block "Marktstimmung USA": nach "Unternehmen" (nutzt output/firmen fuer Short Interest)

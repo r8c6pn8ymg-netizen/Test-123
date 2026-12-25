@@ -1794,6 +1794,14 @@ def ttm_base(f: dict, splits: pd.Series, ctx: dict) -> pd.DataFrame:
         # mehrere Gattungen (Plan 4.2): Aktien der gehandelten Gattung, die wirtschaftlich am Gewinn der Muttergesellschaft
         # beteiligt sind = Gewinn der Muttergesellschaft / gemeldete EPS (je Gattung "eps_per"), in gehandelten Aktien
         shares = (ni / eps.where(eps.abs() >= 0.5)).where(lambda x: x > 0) * ratio * fac
+        # EPS nur im Jahresbericht (z. B. Airbnb: je Gattung in der GuV): Quartale ohne jede EPS-Angabe uebernehmen die
+        # Aktienzahl des letzten Stichtags mit EPS (heutige Split-Basis), hoechstens MULTI_FFILL_TAGE lang - beide Zahlen
+        # waren zum Einreichungstag des Quartals schon veroeffentlicht.
+        if shares.notna().any():
+            letzte = pd.Series(shares.index.where(shares.notna()), index=shares.index).ffill()
+            alter = pd.Series((shares.index - pd.DatetimeIndex(letzte)).days, index=shares.index)
+            luecke = eps.isna() & shares.isna() & (alter <= MULTI_FFILL_TAGE)
+            shares = shares.where(~luecke, shares.ffill())
     else:
         shares = checked_shares(q_sh, ni, eps, single_class=True) * fac
     base = pd.DataFrame({"ni": ni, "rev": pick("rev"), "fcf": pick("ocf") - capex, "eq": eq, "div": pick("div").abs(),
@@ -2769,6 +2777,7 @@ def report_class_eps(cik: int, cover: dict, ticker: str) -> tuple[dict, dict | N
     return eps, weights, ""
 
 
+MULTI_FFILL_TAGE = 400   # mehrere Gattungen, EPS nur jaehrlich: Aktienzahl hoechstens so lange fortschreiben
 FPE_HIST = ds.CACHE / "forward_pe.json"
 SHARES_YAHOO: dict = {}   # aktuelle Aktienzahl laut Yahoo je Ticker (nur Pruefausloeser)
 

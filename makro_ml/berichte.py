@@ -73,7 +73,11 @@ def _date(txt: str) -> str | None:
 
 
 _EINHEIT = {"millions": 1e6, "thousands": 1e3, "billions": 1e9}
-_PER_SHARE = re.compile(r"PerShare|PerUnit|NumberOfShares|SharesOutstanding|SharesIssued")
+_PER_SHARE = re.compile(r"PerShare|Per(?:Basic|Diluted|BasicAndDiluted)Share|PerUnit|NumberOfShares|SharesOutstanding|SharesIssued")
+# Seit 25.12.2026 auch ...PerBasicShare / ...PerDilutedShare (z. B. Airbnb: IncomeLossFromContinuingOperationsPerBasicShare)
+# als je-Aktie-Zeile: frueher mit der Tabelleneinheit multipliziert (4,10 $ -> 4.100.000); _PS_STAND merkt die Korrektur.
+_PS_NEU = re.compile(r"Per(?:Basic|Diluted|BasicAndDiluted)Share")
+_PS_STAND = 1
 
 
 def _einheit(title: str) -> float:
@@ -88,8 +92,20 @@ def _einheit(title: str) -> float:
 
 def _einheit_korrigieren(out: dict) -> bool:
     """Zwischengespeicherte Tabellen, die frueher mit der Aktien-Einheit ('shares in Millions') multipliziert wurden,
-    auf die Dollar-Einheit zuruecksetzen. True, wenn etwas geaendert wurde."""
+    auf die Dollar-Einheit zuruecksetzen; je-Aktie-Zeilen ...PerBasicShare/...PerDilutedShare, die frueher mit der
+    Tabelleneinheit multipliziert wurden, zurueckrechnen (_PS_STAND). True, wenn etwas geaendert wurde."""
     neu = False
+    if out.get("_ps") != _PS_STAND:
+        for t in out.values():
+            if not isinstance(t, dict) or "rows" not in t:
+                continue
+            sc = t.get("scale", 1.0) or 1.0
+            if sc != 1.0:
+                for r in t["rows"]:
+                    if _PS_NEU.search(r["el"]) and not re.search(r"PerShare|PerUnit", r["el"]):
+                        r["vals"] = {d: v / sc for d, v in r["vals"].items()}
+        out["_ps"] = _PS_STAND
+        neu = True
     for t in out.values():
         if not isinstance(t, dict) or "title" not in t or "rows" not in t:
             continue
@@ -176,7 +192,7 @@ def statements(cik: int, acc: str) -> dict:
         path.write_text(json.dumps(out))
         return out
     reps = [(r.findtext("ShortName") or "", r.findtext("HtmlFileName") or "", r.findtext("MenuCategory") or "") for r in fs.iter("Report")]
-    out = {"_kv": _KV}
+    out = {"_kv": _KV, "_ps": _PS_STAND}
     for kind, test in _KIND.items():
         cand = [x for x in reps if x[2] == "Statements" and test(_titel(x[0])) and not re.search(r"parenthetical", x[0], re.I)]
         if kind == "is" and not cand:
@@ -516,8 +532,13 @@ def class_eps(tab: dict, d: str) -> dict:
         if el.endswith("Axis"):
             member = r["label"] if el.endswith("ClassOfStockAxis") else None
             continue
-        kind = 2 if el.endswith("EarningsPerShareDiluted") or el.endswith("EarningsPerShareBasicAndDiluted") else \
-            1 if el.endswith("EarningsPerShareBasic") else 0
+        # Rangfolge: EPS verwaessert > unverwaessert > EPS aus fortgefuehrtem Geschaeft (nur wenn die GuV kein
+        # Gesamt-EPS zeigt, z. B. Airbnb: "IncomeLossFromContinuingOperationsPerDilutedShare")
+        kind = 4 if el.endswith("EarningsPerShareDiluted") or el.endswith("EarningsPerShareBasicAndDiluted") else \
+            3 if el.endswith("EarningsPerShareBasic") else \
+            2 if el.endswith("IncomeLossFromContinuingOperationsPerDilutedShare") or \
+            el.endswith("IncomeLossFromContinuingOperationsPerBasicAndDilutedShare") else \
+            1 if el.endswith("IncomeLossFromContinuingOperationsPerBasicShare") else 0
         if not kind or dd not in r["vals"] or r["vals"][dd] is None:
             continue
         key = member or ""
