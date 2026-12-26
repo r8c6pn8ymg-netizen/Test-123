@@ -368,7 +368,10 @@ def schreiben(d: pd.DataFrame, stand: str, out: Path, name: str, t0: float, min_
     for t, v in firmen_teil.items():
         teile.setdefault(t[0].upper() if t[0].isalpha() else "0", {})[t] = v
     for k, v in teile.items():
-        (out / name / f"{k}.json").write_text(ds.to_json({"firmen": v}), encoding="utf-8")
+        if name == "insider":   # Bestand: wie bisher nur JSON
+            (out / name / f"{k}.json").write_text(ds.to_json({"firmen": v}), encoding="utf-8")
+        else:                   # alle US-Aktien: zusaetzlich gepackt (veroeffentlicht wird die .gz-Fassung)
+            firmen.schreibe_mit_gz(out / name / f"{k}.json", ds.to_json({"firmen": v}))
     (out / f"{name}.json").write_text(ds.to_json({
         "generated": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%MZ"), "stand": stand, "n_firmen": int(d.t.nunique()),
         "erste": str(d.filed.min()), "n": int(len(d)),

@@ -2047,7 +2047,23 @@ window.renderFirmen = async function () {
   renderSig();
   $('#fiIdx').addEventListener('change', e => { SELI = e.target.value; store.set('idx', SELI); fillIdx(); renderSig(); renderFairAll(); if (CUR && CUR.t) document.querySelectorAll('#fiFairAll tr.fi-row').forEach(tr => tr.classList.toggle('sel', tr.dataset.t === CUR.t)); });
   const cache = new Map();
-  const chunk = c => { if (!cache.has(c)) cache.set(c, fetch(`${/^u\d/.test(c) ? 'firmen_us' : /^e\d/.test(c) ? 'firmen_eu' : 'firmen'}/${c}.json`, { cache: 'no-store' }).then(r => { if (!r.ok) throw new Error(c); return r.json(); })); return cache.get(c); };
+  // Grosse Dateien (weitere US-Aktien, Europa, Insider aller US-Aktien) liegen gzip-gepackt als <datei>.json.gz vor
+  // (Groessengrenze der Seite); entpackt im Browser. Ohne .gz-Datei: die ungepackte .json (z. B. lokale Pruefung).
+  window.ladeGz = window.ladeGz || (async pfad => {
+    try {
+      const r = await fetch(pfad + '.gz', { cache: 'no-store' });
+      if (r.ok) {
+        const b = new Uint8Array(await r.arrayBuffer());
+        if (b[0] === 0x1f && b[1] === 0x8b) {   // noch gepackt (sonst hat der Browser schon entpackt)
+          const s = new Blob([b]).stream().pipeThrough(new DecompressionStream('gzip'));
+          return JSON.parse(await new Response(s).text());
+        }
+        return JSON.parse(new TextDecoder().decode(b));
+      }
+    } catch (e) {}
+    try { const r = await fetch(pfad, { cache: 'no-store' }); return r.ok ? await r.json() : null; } catch (e) { return null; }
+  });
+  const chunk = c => { if (!cache.has(c)) cache.set(c, (/^[ue]\d/.test(c) ? window.ladeGz(`${/^u/.test(c) ? 'firmen_us' : 'firmen_eu'}/${c}.json`) : fetch(`firmen/${c}.json`, { cache: 'no-store' }).then(r => r.ok ? r.json() : null)).then(j => { if (!j) throw new Error(c); return j; })); return cache.get(c); };
   const ST = store.get('state', { t: byT.AAPL ? 'AAPL' : sorted[0].t, per: {} });
   const pick = q => {
     const s = String(q || '').trim().toUpperCase(); if (!s) return null;
@@ -2208,9 +2224,9 @@ window.renderFirmen = async function () {
   const pxIvs = rec => (rec && rec.g && KIDX.groups && KIDX.groups[rec.g]) ? KIDX.groups[rec.g].intervals : KIDX.intervals;   // Zeitachse der Boersengruppe
   let KUS = null, KEU = null;   // Zeitachsen der weiteren US-Aktien (alle_us.py) und europaeischen Aktien (alle_eu.py): Tages- und Monatskurse
   const kChunk = c => { if (!kChunks.has(c)) kChunks.set(c, (/^u\d/.test(c)
-    ? (KUS = KUS || fetch('kurse_us_index.json', { cache: 'no-store' }).then(r => r.ok ? r.json() : null).catch(() => null)).then(k => { if (k && KIDX) KIDX.groups = { ...(KIDX.groups || {}), ...k.groups }; return fetch(`kurse_us/${c}.json`, { cache: 'no-store' }); })
-    : /^e\d/.test(c) ? (KEU = KEU || fetch('kurse_eu_index.json', { cache: 'no-store' }).then(r => r.ok ? r.json() : null).catch(() => null)).then(k => { if (k && KIDX) KIDX.groups = { ...(KIDX.groups || {}), ...k.groups }; return fetch(`kurse_eu/${c}.json`, { cache: 'no-store' }); })
-    : fetch(`kurse/${c}.json`, { cache: 'no-store' })).then(r => r && r.ok ? r.json() : {}).catch(() => ({}))); return kChunks.get(c); };
+    ? (KUS = KUS || fetch('kurse_us_index.json', { cache: 'no-store' }).then(r => r.ok ? r.json() : null).catch(() => null)).then(k => { if (k && KIDX) KIDX.groups = { ...(KIDX.groups || {}), ...k.groups }; return window.ladeGz(`kurse_us/${c}.json`); })
+    : /^e\d/.test(c) ? (KEU = KEU || fetch('kurse_eu_index.json', { cache: 'no-store' }).then(r => r.ok ? r.json() : null).catch(() => null)).then(k => { if (k && KIDX) KIDX.groups = { ...(KIDX.groups || {}), ...k.groups }; return window.ladeGz(`kurse_eu/${c}.json`); })
+    : fetch(`kurse/${c}.json`, { cache: 'no-store' }).then(r => r && r.ok ? r.json() : null)).then(j => j || {}).catch(() => ({}))); return kChunks.get(c); };
   async function renderPrice(t, c) {
     const box = $('#fiPrice');
     try { KIDX = KIDX || await (await fetch('kurse_index.json', { cache: 'no-store' })).json(); }
@@ -2817,7 +2833,7 @@ window.renderFirmen = async function () {
     if (neu && !IU) { box.innerHTML = `<section class="panel" style="margin-top:12px"><div class="ph"><span>Insider &amp; Superinvestoren</span></div><div class="pb"><p class="note" style="margin:0">Insider-Meldungen (SEC Form 4) für die weiteren US-Aktien sind heute nicht verfügbar (Datei insider_us.json fehlt).</p></div></section>`; return; }
     const k0 = /[A-Z]/.test(t[0]) ? t[0] : '0', II = neu ? IU : I, dir = neu ? 'insider_us' : 'insider';
     let F = null;
-    if ((II.dateien || []).includes(k0)) { try { const r = await fetch(`${dir}/${k0}.json`, { cache: 'no-store' }); if (r.ok) F = ((await r.json()).firmen || {})[t] || null; } catch (e) {} }
+    if ((II.dateien || []).includes(k0)) { try { const j = neu ? await window.ladeGz(`${dir}/${k0}.json`) : await fetch(`${dir}/${k0}.json`, { cache: 'no-store' }).then(r => r.ok ? r.json() : null); if (j) F = (j.firmen || {})[t] || null; } catch (e) {} }
     if (my !== insReq) return;
     const usd = v => !v ? '0 $' : v >= 1e9 ? nf(v / 1e9, 2) + ' Mrd. $' : v >= 1e6 ? nf(v / 1e6, 1) + ' Mio. $' : nf(v / 1e3, 0) + ' Tsd. $';
     const j = (F || {}).j || {}, z = ((F || {}).z || []).slice(0, 5);

@@ -133,3 +133,14 @@ def test_20f_gegenprobe_mit_yahoo(monkeypatch, tmp_path):
     rec, ent, fehler = alle_us._eine(row)
     assert fehler == ("ads", "ADR (20-F)") and "passt nicht" in rec["hint"]
     assert neu_geladen == [(2, True)]                                      # Verhaeltnis unveraendert: kein neuer Abruf
+
+
+def test_gepackte_fassung_gleich_und_reproduzierbar(tmp_path):
+    """<datei>.json.gz entpackt = <datei>.json, ohne Zeitstempel (gleicher Inhalt = gleiche Bytes)."""
+    import gzip
+    p = tmp_path / "u00.json"
+    firmen.schreibe_mit_gz(p, '{"firms":[{"t":"ÄÖ"}]}')
+    a = (tmp_path / "u00.json.gz").read_bytes()
+    assert gzip.decompress(a) == p.read_bytes() == '{"firms":[{"t":"ÄÖ"}]}'.encode("utf-8")
+    firmen.schreibe_mit_gz(p, '{"firms":[{"t":"ÄÖ"}]}')
+    assert (tmp_path / "u00.json.gz").read_bytes() == a

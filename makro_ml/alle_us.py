@@ -771,7 +771,7 @@ def main(fuellen_nur: bool = False, probe: int = 0) -> int:
     d = OUT / "firmen_us"
     d.mkdir(parents=True, exist_ok=True)
     for ch, recs in chunks.items():
-        (d / f"{ch}.json").write_text(ds.to_json({"firms": recs}), encoding="utf-8")
+        firmen.schreibe_mit_gz(d / f"{ch}.json", ds.to_json({"firms": recs}))
     for alt in d.glob("u*.json"):
         if alt.stem not in chunks:
             alt.unlink()
@@ -800,7 +800,7 @@ def main(fuellen_nur: bool = False, probe: int = 0) -> int:
             if x:
                 ks.setdefault(gruppe(t), {})[t] = x
         for ch, recs in ks.items():
-            (kd / f"{ch}.json").write_text(json.dumps(recs, separators=(",", ":")), encoding="utf-8")
+            firmen.schreibe_mit_gz(kd / f"{ch}.json", json.dumps(recs, separators=(",", ":")))
         ohne = [t for t, x in per_t.items() if not x]
         (OUT / "kurse_us_index.json").write_text(ds.to_json({
             "generated": pd.Timestamp.now(tz="UTC").strftime("%Y-%m-%dT%H:%MZ"), "groups": gruppen, "missing": ohne,

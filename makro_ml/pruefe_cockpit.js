@@ -5,6 +5,16 @@ const { chromium } = require('playwright');
 const fs = require('fs');
 const path = require('path');
 const ROOT = __dirname + path.sep;
+const GZ_FEHLER = [];   // gepackte Fassungen (<datei>.json.gz) muessen genau der .json entsprechen (veroeffentlicht wird .gz)
+for (const d of ['firmen_us', 'kurse_us', 'firmen_eu', 'kurse_eu', 'insider_us']) {
+  const dir = ROOT + 'output/' + d;
+  if (!fs.existsSync(dir)) continue;
+  for (const f of fs.readdirSync(dir).filter(x => x.endsWith('.json'))) {
+    const g = dir + '/' + f + '.gz';
+    if (!fs.existsSync(g)) GZ_FEHLER.push(`${d}/${f}: gepackte Fassung fehlt`);
+    else if (!require('zlib').gunzipSync(fs.readFileSync(g)).equals(fs.readFileSync(dir + '/' + f))) GZ_FEHLER.push(`${d}/${f}: gepackte Fassung weicht ab`);
+  }
+}
 (async () => {
   const b = await chromium.launch();
   let bad = 0;
@@ -23,7 +33,8 @@ const ROOT = __dirname + path.sep;
         const f = new URL(r.request().url()).pathname.slice(1);
         const file = f === 'index.html' ? ROOT + 'cockpit.html' : f === 'strategie.js' || f === 'portfolio.js' ? ROOT + f : ROOT + 'output/' + f;
         if (!fs.existsSync(file)) return r.fulfill({ status: 404, body: '' });
-        r.fulfill({ body: fs.readFileSync(file), contentType: f.endsWith('.json') ? 'application/json' : f.endsWith('.js') ? 'text/javascript' : 'text/html; charset=utf-8' });
+        if (/^(firmen_us|kurse_us|firmen_eu|kurse_eu|insider_us)\/.*\.json$/.test(f) && fs.existsSync(file + '.gz')) errs.push(`Seite lädt ${f} ungepackt statt ${f}.gz (Entpacken gescheitert?)`);
+        r.fulfill({ body: fs.readFileSync(file), contentType: f.endsWith('.json') ? 'application/json' : f.endsWith('.gz') ? 'application/gzip' : f.endsWith('.js') ? 'text/javascript' : 'text/html; charset=utf-8' });
       });
       if (tab === 'anleihen') await p.addInitScript(() => { try { if (!sessionStorage.getItem('pc_an')) { sessionStorage.setItem('pc_an', '1'); localStorage.setItem('mlc_fi_art', 'anleihen'); } } catch (e) {} });   // Unternehmensbewertung -> Umschalter "Anleihen"
       await p.goto('http://cockpit.test/index.html' + (FX && VIEW !== 'offiziell' ? '?ansicht=' + VIEW : '') + '#' + (tab === 'anleihen' ? 'firmen' : tab));  // offiziell = ohne Parameter (Standard)
@@ -664,6 +675,7 @@ const ROOT = __dirname + path.sep;
     await p.close();
   }
   await b.close();
+  if (GZ_FEHLER.length) { bad++; console.log(`FEHLER gepackte Dateien: ${GZ_FEHLER.length} (${GZ_FEHLER.slice(0, 5).join(' | ')})`); }
   console.log(bad ? `GESAMT: ${bad} FEHLER` : 'GESAMT: ALLES OK');
   process.exit(bad ? 1 : 0);
 })();

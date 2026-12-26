@@ -705,6 +705,16 @@ _FX_CACHE: dict[str, pd.Series] = {}
 FX_EZB = ("PLN", "CZK", "HUF", "ISK", "RON", "BGN", "TRY", "ILS", "IDR", "PHP")   # nur EZB-Referenzkurse (keine FRED-Tagesreihe)
 
 
+def schreibe_mit_gz(p, text: str) -> None:
+    """JSON-Datei schreiben und daneben dieselbe Datei gzip-gepackt (<name>.json.gz, ohne Zeitstempel, also bei gleichem
+    Inhalt byte-gleich). Veroeffentlicht wird die gepackte Fassung (Groessengrenze des Artifacts); die Seite entpackt."""
+    import gzip
+    from pathlib import Path
+    p = Path(p)
+    p.write_text(text, encoding="utf-8")
+    p.with_name(p.name + ".gz").write_bytes(gzip.compress(text.encode("utf-8"), 9, mtime=0))
+
+
 def usd_per(cur: str) -> pd.Series | None:
     """Dollar je Einheit der Waehrung, taeglich (FRED); None ohne Reihe."""
     if cur == "USD":
