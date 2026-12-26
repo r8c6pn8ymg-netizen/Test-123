@@ -279,7 +279,16 @@ const ROOT = __dirname + path.sep;
             if (ind.id === 'R2K' && (n < 1700 || n > 2050)) errs.push(`Russell 2000: ${n} Firmen zugeordnet`);
             if (ind.id === 'MID' && (n < 380 || n > 410)) errs.push(`S&P MidCap 400: ${n} Firmen zugeordnet`);
             if (ind.id === 'SML' && (n < 570 || n > 610)) errs.push(`S&P SmallCap 600: ${n} Firmen zugeordnet`);
-            if (!got[3].includes('bisher nur für')) errs.push(`Index ${ind.n}: Hinweis zur Kauf-/Verkaufs-Einordnung fehlt`);
+            if (fs.existsSync(ROOT + 'output/aktien_signal_us.json')) {   // Top 10 Kaufen/Verkaufen aus der Einordnung aller US-Aktien
+              await p.waitForFunction(() => document.querySelectorAll('#fiSig .sig-grid table').length >= 2, null, { timeout: 15000 }).catch(() => {});
+              const SU = JSON.parse(fs.readFileSync(ROOT + 'output/aktien_signal_us.json', 'utf8')), mem = new Set(US.mitglieder[ind.id] || []);
+              const mit = Object.entries(SU.jetzt.firmen).filter(([t]) => mem.has(t)).map(([, v]) => v.s).sort((a, b) => b - a);
+              const sg = await p.evaluate(() => [...document.querySelectorAll('#fiSig .sig-grid > div:not([id^="sigIns"]) table')].map(t => [...t.querySelectorAll('tbody tr')].map(r => +r.cells[3].textContent.replace(/\./g, '').replace(',', '.'))));
+              const soll = Math.min(10, mit.length);
+              if (sg.length !== 2 || sg[0].length !== soll || sg[1].length !== soll) errs.push(`Kaufen/Verkaufen ${ind.n}: ${sg.map(x => x.length).join('/')} Zeilen statt ${soll}`);
+              else if (soll && Math.round(mit[0]) !== sg[0][0]) errs.push(`Kaufen/Verkaufen ${ind.n}: bester Wert ${sg[0][0]} statt ${Math.round(mit[0])}`);
+              if (!got[3].includes('allen heute gelisteten US-Aktien') && !(await p.evaluate(() => document.querySelector('#fiSig').textContent)).includes('allen heute gelisteten US-Aktien')) errs.push(`Index ${ind.n}: Hinweis zum Rückblick aller US-Aktien fehlt`);
+            } else if (!got[3].includes('nicht verfügbar')) errs.push(`Index ${ind.n}: Hinweis zur fehlenden Kauf-/Verkaufs-Einordnung fehlt`);
           }
           // Stichprobe: groesste neue Firma mit Kennzahlen und eine kleine (Penny Stock unter 5 $), Kennzahlen + Kurschart
           const mit = neuF.filter(f => f.fy && f.mcap).sort((a, b) => b.mcap - a.mcap);
@@ -292,9 +301,40 @@ const ROOT = __dirname + path.sep;
             if (!r.head.includes(f0.t)) errs.push(`Neue Firma ${f0.t}: Kopf fehlt`);
             if (!r.px || r.ivs < 4) errs.push(`Neue Firma ${f0.t}: Kurschart fehlt (${r.ivs} Zeiteinheiten)`);
             if (r.charts < 3) errs.push(`Neue Firma ${f0.t}: nur ${r.charts} Kennzahl-Grafiken mit Linien`);
-            if (!r.ins.includes('bisher nur')) errs.push(`Neue Firma ${f0.t}: Insider-Hinweis fehlt`);
+            if (fs.existsSync(ROOT + 'output/insider_us.json') ? !r.ins.includes('Insider, letzte 12 Monate') : !r.ins.includes('nicht verfügbar')) errs.push(`Neue Firma ${f0.t}: Insider-Block fehlt (${r.ins.slice(0, 60)})`);
+            const sig1 = await p.evaluate(() => ((document.querySelector('#fiSigOne') || {}).textContent || ''));
+            if (fs.existsSync(ROOT + 'output/aktien_signal_us.json') && JSON.parse(fs.readFileSync(ROOT + 'output/aktien_signal_us.json', 'utf8')).jetzt.firmen[f0.t] && !/Kaufen|Halten|Verkaufen/.test(sig1)) errs.push(`Neue Firma ${f0.t}: Kauf-/Verkaufs-Einordnung fehlt`);
           }
           if (probe.length < 2) errs.push('Alle US-Aktien: keine Stichprobe (groß und unter 5 $) gefunden');
+        }
+        if (fs.existsSync(ROOT + 'output/firmen_eu_index.json')) {   // Europa (alle_eu.py): Indizes je Land, Stichprobe London und Zürich
+          const EU = JSON.parse(fs.readFileSync(ROOT + 'output/firmen_eu_index.json', 'utf8'));
+          if (EU.firms.length < 2000) errs.push(`Europa: nur ${EU.firms.length} Firmen`);
+          const SE = fs.existsSync(ROOT + 'output/aktien_signal_eu.json') ? JSON.parse(fs.readFileSync(ROOT + 'output/aktien_signal_eu.json', 'utf8')) : null;
+          for (const ind of EU.indices) {
+            await p.selectOption('#fiIdx', ind.id); await p.waitForTimeout(400);
+            if (SE) await p.waitForFunction(() => document.querySelectorAll('#fiSig .sig-grid table').length >= 2, null, { timeout: 15000 }).catch(() => {});
+            const n = (EU.mitglieder[ind.id] || []).length;
+            const got = await p.evaluate(() => [document.querySelectorAll('#fiFairAll tr.fi-row').length, document.querySelectorAll('#fiTable tr.fi-row').length,
+              document.querySelector('#fiTitle').textContent, document.querySelector('#fiStamp').textContent, document.querySelectorAll('#fiSig .sig-grid table').length]);
+            if (n !== ind.count || got[0] !== (n > 600 ? 500 : n) || got[1] !== (n > 600 ? 500 : n) || !got[2].includes(ind.n) || !got[3].startsWith(n + ' Firmen'))
+              errs.push(`Index ${ind.n}: ${got[0]}/${got[1]} Zeilen, ${got[3].slice(0, 20)} (Datei ${ind.count}, Mitglieder ${n})`);
+            if (SE && got[4] < 2) errs.push(`Index ${ind.n}: Top 10 Kaufen/Verkaufen fehlt`);
+          }
+          const mitK = EU.firms.filter(f => f.fy && f.mcap);
+          const probe = [mitK.filter(f => /\.L$/.test(f.t)).sort((a, b) => b.mcap - a.mcap)[0], mitK.filter(f => /\.SW$/.test(f.t)).sort((a, b) => b.mcap - a.mcap)[0]].filter(Boolean);
+          for (const f0 of probe) {
+            await p.fill('#fiSearch', f0.t); await p.dispatchEvent('#fiSearch', 'change'); await p.waitForTimeout(1500);
+            const r = await p.evaluate(() => ({ head: (document.querySelector('#fiHead') || {}).textContent || '', px: !!document.querySelector('#fi_px svg path[d^="M"]'),
+              cur: (document.querySelector('#fiPrice') || {}).textContent || '', charts: document.querySelectorAll('#fiCharts .chartbox[data-fi] svg path[d^="M"]').length,
+              ins: (document.querySelector('#fiIns') || {}).textContent || '' }));
+            if (!r.head.includes(f0.t)) errs.push(`Europa ${f0.t}: Kopf fehlt`);
+            if (!r.px) errs.push(`Europa ${f0.t}: Kurschart fehlt`);
+            if (/\.L$/.test(f0.t) && !r.cur.includes('Pence')) errs.push(`Europa ${f0.t}: Kurswährung Pence fehlt`);
+            if (r.charts < 3) errs.push(`Europa ${f0.t}: nur ${r.charts} Kennzahl-Grafiken mit Linien`);
+            if (!r.ins.includes('nur für US-Börsen')) errs.push(`Europa ${f0.t}: Insider-Hinweis fehlt`);
+          }
+          if (probe.length < 2) errs.push('Europa: keine Stichprobe (London und Zürich) gefunden');
         }
         if ((FI.indices || []).length) { await p.selectOption('#fiIdx', 'SPX'); await p.waitForTimeout(300); }
         if (fvc[1] < nFirms / 2) errs.push(`Fairer Wert: nur ${fvc[1]} Einordnungen`);
@@ -577,8 +617,8 @@ const ROOT = __dirname + path.sep;
         if (tk && name === 'Desktop') {
           await p.selectOption('#anSel', 'etf_lqd'); await p.waitForTimeout(500);
           await p.click(`#anTop button[data-fi="${tk.ticker}"]`); await p.waitForTimeout(3000);
-          const fz = await ev(() => [!document.querySelector('#fiView').hidden, document.querySelector('#fiView').textContent.slice(0, 4000)]);
-          if (!fz[0] || !fz[1].includes(tk.ticker)) errs.push(`Anleihen: Sprung zu ${tk.ticker} in die Unternehmensbewertung wirkt nicht`);
+          const fz = await ev(() => [!document.querySelector('#fiView').hidden, (document.querySelector('#fiHead') || {}).textContent || '']);
+          if (!fz[0] || !fz[1].includes(`(${tk.ticker})`)) errs.push(`Anleihen: Sprung zu ${tk.ticker} in die Unternehmensbewertung wirkt nicht`);
           await p.click('#fiArt button[data-v="anleihen"]'); await p.waitForTimeout(2500);
         }
         await p.click('#anGrp button[data-v="staat"]'); await p.waitForTimeout(400);

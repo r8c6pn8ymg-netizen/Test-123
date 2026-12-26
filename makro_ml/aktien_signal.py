@@ -486,5 +486,87 @@ def main(out: Path = OUT, ziel: Path | None = None) -> int:
     return 0
 
 
+# ------------------------------------------------------------------ Alle US-Aktien (alle_us.py)
+# Eigene Rechnung, getrennt von der obigen (deren Rueckblick und Rangfolge bleiben unveraendert): alle US-Firmen der
+# Unternehmensbewertung plus alle zusaetzlichen US-Aktien aus output/firmen_us. Kleine Werte sind teurer zu handeln und
+# schwerer zu leihen -> hoehere Kosten; Rueckblick mit den 3.000 groessten des jeweiligen Monats (wie Russell 3000).
+US_KOSTEN_SEITE = 0.005        # 0,50 % je gehandeltem Anteil und Seite (Spread + Markteinfluss kleiner Werte)
+US_LEIHE_JAHR = 0.03           # 3 % p. a. Leihgebuehr (kleine Werte oft knapp)
+US_GROESSTE_JE_MONAT = 3000
+
+
+def main_us(out: Path = OUT, ziel: Path | None = None) -> int:
+    firmen = []
+    for f in sorted((out / "firmen").glob("*.json")):
+        firmen += [x for x in json.loads(f.read_text())["firms"] if us_firma(x)]
+    alt = {x["t"] for x in firmen}
+    n_alt = len(firmen)
+    ip = out / "firmen_us_index.json"
+    auff = set(json.loads(ip.read_text()).get("auffaellig") or []) if ip.exists() else set()   # unplausible Werte: nicht einordnen
+    for f in sorted((out / "firmen_us").glob("u*.json")):
+        firmen += [x for x in json.loads(f.read_text())["firms"] if x["t"] not in alt and x["t"] not in auff]
+    if len(firmen) - n_alt < 1000:
+        print(f"Aktien-Einordnung alle US-Aktien: nur {len(firmen) - n_alt} zusaetzliche Firmen in output/firmen_us - nicht gerechnet")
+        return 1
+    g = globals()
+    vorher = {k: g[k] for k in ("KOSTEN_SEITE", "LEIHE_JAHR", "GROESSTE_JE_MONAT")}
+    g.update(KOSTEN_SEITE=US_KOSTEN_SEITE, LEIHE_JAHR=US_LEIHE_JAHR, GROESSTE_JE_MONAT=US_GROESSTE_JE_MONAT)
+    try:
+        panel = lade_panel(firmen)
+        panel["us"] = True
+        rb = rueckblick(panel)
+        gruppen = list(GRUPPEN)
+        jetzt = einordnung(panel, gruppen, firmen)
+        data = {"generated": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%MZ"), "gruppen": gruppen,
+                "faktoren": {k: {"g": v[0], "dir": v[1], "lab": v[2], "unit": v[3]} for k, v in FAKTOREN.items()},
+                "regeln_text": {k: v[0] for k, v in REGELN.items()},
+                "parameter": {"verzug_monate": VERZOEGERT_MONATE, "kosten_seite": KOSTEN_SEITE, "leihe_jahr": LEIHE_JAHR,
+                              "anteil": ANTEIL, "min_firmen": MIN_FIRMEN},
+                "universum": "alle US-Aktien", "rueckblick": rb, "jetzt": jetzt, "hist": historie(panel, gruppen)}
+    finally:
+        g.update(vorher)
+    import data_sources as ds
+    (ziel or out / "aktien_signal_us.json").write_text(ds.to_json(data), encoding="utf-8")
+    gs = rb["kombis"][rb["gesamt"]]
+    print(f"Aktien-Einordnung alle US-Aktien: {jetzt['n']} Firmen im Monat {jetzt['monat']} (Rueckblick mit den "
+          f"{US_GROESSTE_JE_MONAT} groessten je Monat, im Mittel {rb['firmen_je_monat']}; Pruefphase Sharpe "
+          f"{gs['pruef']['ls'].get('sharpe')}, t {gs['pruef']['ls'].get('t')}); {rb['varianten']} Varianten, "
+          f"belastbar: {', '.join(rb['belastbar']) or 'keine'}")
+    return 0
+
+
+def main_eu(out: Path = OUT, ziel: Path | None = None) -> int:
+    """Europaeische Aktien (alle_eu.py, output/firmen_eu): Rangfolge im juengsten Monat gegenueber allen europaeischen
+    Firmen der Auswahl, ohne Rueckblick - die Yahoo-Zahlen reichen nur rund 5 Jahre zurueck (Lern- und Pruefphase
+    waeren leer). Schreibt output/aktien_signal_eu.json."""
+    ip = out / "firmen_eu_index.json"
+    if not ip.exists():
+        print("Aktien-Einordnung Europa: output/firmen_eu_index.json fehlt - nicht gerechnet")
+        return 1
+    auff = set(json.loads(ip.read_text()).get("auffaellig") or [])
+    firmen = []
+    for f in sorted((out / "firmen_eu").glob("e*.json")):
+        firmen += [x for x in json.loads(f.read_text())["firms"] if x["t"] not in auff and x.get("fy")]
+    if len(firmen) < 500:
+        print(f"Aktien-Einordnung Europa: nur {len(firmen)} Firmen mit Kennzahlen - nicht gerechnet")
+        return 1
+    panel = lade_panel(firmen)
+    gruppen = list(GRUPPEN)
+    jetzt = einordnung(panel, gruppen, firmen)
+    data = {"generated": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%MZ"), "gruppen": gruppen,
+            "faktoren": {k: {"g": v[0], "dir": v[1], "lab": v[2], "unit": v[3]} for k, v in FAKTOREN.items()},
+            "regeln_text": {k: v[0] for k, v in REGELN.items()},
+            "parameter": {"verzug_monate": VERZOEGERT_MONATE, "anteil": ANTEIL, "min_firmen": MIN_FIRMEN},
+            "universum": "Europa", "rueckblick": None, "jetzt": jetzt, "hist": historie(panel, gruppen)}
+    import data_sources as ds
+    (ziel or out / "aktien_signal_eu.json").write_text(ds.to_json(data), encoding="utf-8")
+    print(f"Aktien-Einordnung Europa: {jetzt['n']} Firmen im Monat {jetzt['monat']} (ohne Rueckblick: Yahoo-Zahlen nur ca. 5 Jahre)")
+    return 0
+
+
 if __name__ == "__main__":
+    if "--eu" in sys.argv:
+        sys.exit(main_eu())
+    if "--us" in sys.argv:
+        sys.exit(main_us())
     sys.exit(main(Path(sys.argv[1]) if len(sys.argv) > 1 else OUT, Path(sys.argv[2]) if len(sys.argv) > 2 else None))

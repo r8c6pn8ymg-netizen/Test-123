@@ -62,7 +62,7 @@ def test_gemeinsame_meldungen_zaehlen_einmal(monkeypatch, tmp_path):
             dict(base, acc="A3", filed="2026-11-25", ocik=12, owner="Andere", shares=200.0, after=800.0)]
     df = pd.DataFrame(rows)[insider.SPALTEN]
     monkeypatch.setattr(insider, "quartale_laden", lambda refresh=True: [])
-    monkeypatch.setattr(insider, "tage_laden", lambda ab, ciks: df)
+    monkeypatch.setattr(insider, "tage_laden", lambda ab, ciks, **k: df)
     uni = pd.DataFrame({"ticker": ["ABC"], "cik": [1]})
     d, stand = insider.alle(uni, False)
     assert len(d) == 2 and stand == "2026-11-25"

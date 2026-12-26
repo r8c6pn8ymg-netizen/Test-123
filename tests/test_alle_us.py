@@ -87,3 +87,49 @@ def test_etp_namen():
         assert alle_us.FONDS_NAME.search(n)
     for n in ("Antalpha Platform Holding Co", "AIB Data Centers Inc.", "AI Financial Corp"):
         assert not alle_us.FONDS_NAME.search(n)
+
+
+def test_ads_verhaeltnis_aus_deckblatt_und_text():
+    """Deckblatt hat Vorrang (auch Fussnote unter der Tabelle), sonst Mehrheit im Text, direkt gelistet = 1."""
+    deck = ("Securities registered or to be registered pursuant to Section 12(b) of the Act: Title of Each Class Trading Symbol(s) "
+            "American Depositary Shares, each representing five ordinary shares NTES Nasdaq "
+            "Securities registered or to be registered pursuant to Section 12(g) of the Act: None")
+    d = alle_us._deckblatt("REGISTRATION STATEMENT PURSUANT TO SECTION 12(b) OR 12(g) OF THE ACT " + deck)
+    assert alle_us.ads_aus_text(d, [], 3, False)["r"] == 5.0
+    # Fussnote nach der 12(g)-Angabe (wie TSMC): Deckblatt ohne Zahl -> Mehrheit im Text
+    tsm = ("Title of Each Class Common Shares* TSM NYSE Securities registered or to be registered pursuant to Section 12(g) "
+           "of the Act: None * Not for trading, but only in connection with American Depositary Shares representing such "
+           "Common Shares. TABLE OF CONTENTS")
+    assert alle_us.ads_aus_text(alle_us._deckblatt(tsm), [5.0, 5.0, 1.0], 9, False)["r"] == 5.0
+    direkt = "Title of each class Ordinary shares UBS NYSE Securities registered or to be registered pursuant to Section 12(g) of the Act: None"
+    assert alle_us.ads_aus_text(alle_us._deckblatt(direkt), [], 0, False) == {"r": 1.0, "art": "Deckblatt ohne ADS (Aktien direkt gelistet)"}
+    assert alle_us.ads_aus_text("", [2.0, 1.0], 4, False)["r"] is None                     # widerspruechlich
+    assert alle_us.ads_aus_text("", [], 0, True)["r"] == 1.0                                # ADR-Programm beendet
+    assert alle_us._ads_werte("each ADS represents 3/5 of one share of common stock") == [0.6]
+    assert alle_us._ads_werte("ADSs, each representing ten (10) ordinary shares") == [10.0]
+
+
+def test_20f_gegenprobe_mit_yahoo(monkeypatch, tmp_path):
+    """Boersenwert aus SEC-Aktien / Verhaeltnis muss zur Yahoo-Aktienzahl passen, sonst nur Kurs."""
+    from collections import namedtuple
+    Row = namedtuple("Row", "ticker name sector industry cik idx form boerse")
+    row = Row("ADR", "Adr Plc", "Industrials", "", 2, ["USA"], "20-F", "NYSE")
+    monkeypatch.setattr(alle_us, "_G", dict(ads={2: {"r": 5.0, "art": "Deckblatt des 20-F", "datum": "2026-04-01"}},
+                                            close=pd.DataFrame(), splits=pd.DataFrame(), last=pd.Series({"ADR": 10.0}),
+                                            last_d=pd.Series({"ADR": pd.Timestamp("2026-12-24")}), cpi=None, aaa=None,
+                                            fwd={}, hist={}, today="2026-12-25", KINDS={}, gruppe=alle_us.gruppe))
+    monkeypatch.setattr(firmen, "ADS_RATIO", {})
+    monkeypatch.setattr(alle_us, "CACHE", tmp_path)
+    neu_geladen = []
+    monkeypatch.setattr(firmen, "fundamentals", lambda cik, refresh: neu_geladen.append((cik, refresh)))
+    ok = ({"t": "ADR", "px": 10.0, "mcap": 50.0, "note": "Auslaendische Firma"}, {"t": "ADR", "c": "u01"}, None)
+    monkeypatch.setattr(firmen, "firma_rechnen", lambda r, G: ok if r.form == "20-F" else ({"t": "ADR", "px": 10.0}, {"t": "ADR"}, ("failed", "x")))
+    monkeypatch.setattr(firmen, "SHARES_YAHOO", {"ADR": 5e9})              # 5 Mrd. ADS x 10 $ = 50 Mrd. $ -> passt
+    rec, ent, fehler = alle_us._eine(row)
+    assert fehler is None and "1 ADS = 5 Aktien" in rec["note"] and "gegengeprüft" in rec["note"]
+    assert firmen.ADS_RATIO[2] == 5.0
+    assert neu_geladen == [(2, True)]                                      # SEC-Zahlen einmal mit dem Verhaeltnis neu
+    monkeypatch.setattr(firmen, "SHARES_YAHOO", {"ADR": 1e9})              # 10 Mrd. $ laut Yahoo -> Faktor 5 -> nur Kurs
+    rec, ent, fehler = alle_us._eine(row)
+    assert fehler == ("ads", "ADR (20-F)") and "passt nicht" in rec["hint"]
+    assert neu_geladen == [(2, True)]                                      # Verhaeltnis unveraendert: kein neuer Abruf

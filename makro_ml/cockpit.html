@@ -1888,6 +1888,14 @@ window.renderFirmen = async function () {
     for (const f of USX.firms) if (!alt.has(f.t)) IDX.firms.push({ ...f, us: 1 });
     IDX.indices = [...(IDX.indices || []), ...(USX.indices || [])];
   }
+  // Alle Aktien europaeischer Heimatboersen (alle_eu.py, Zahlen von Yahoo): eigene Indizes je Land und Europa gesamt
+  let EUX = null;
+  try { const r = await fetch('firmen_eu_index.json', { cache: 'no-store' }); if (r.ok) EUX = await r.json(); } catch (e) { EUX = null; }
+  if (EUX && EUX.firms && EUX.firms.length) {
+    const alt = new Set(IDX.firms.map(f => f.t));
+    for (const f of EUX.firms) if (!alt.has(f.t)) IDX.firms.push({ ...f, eu: 1 });
+    IDX.indices = [...(IDX.indices || []), ...(EUX.indices || [])];
+  }
   const ALT_IDX = new Set(['SPX', 'NDX', 'DJI', 'DAX', 'SX5E', 'N225', 'HSI']);   // Indizes der Kauf-/Verkaufs-Einordnung
   const MET = IDX.metrics, byT = Object.fromEntries(IDX.firms.map(f => [f.t, f]));
   const dec = u => u === '%' ? 1 : u === '$' ? 2 : u === 'x' ? 1 : 2;
@@ -1906,7 +1914,7 @@ window.renderFirmen = async function () {
   sorted = [...FIRMS].sort((a, b) => a.t.localeCompare(b.t));
   const IN = INDS.find(i => i.id === SELI);
   $('#fiTitle').textContent = `Firmen des ${IN.n}`;
-  const GEN = !ALT_IDX.has(SELI) && USX && USX.generated ? USX.generated : IDX.generated;
+  const GEN = /^EU/.test(SELI) && EUX && EUX.generated ? EUX.generated : !ALT_IDX.has(SELI) && USX && USX.generated ? USX.generated : IDX.generated;
   $('#fiStamp').textContent = `${FIRMS.length} Firmen · Stand ${GEN.slice(0, 10).split('-').reverse().join('.')}`;
   $('#fiList').innerHTML = sorted.map(f => `<option value="${esc(f.t)}">${esc(f.n)}</option>`).join('');
   const VIEL = 600, zeig = sorted.length > VIEL ? [...sorted].sort((a, b) => (b.mcap || 0) - (a.mcap || 0)).slice(0, 500).sort((a, b) => a.t.localeCompare(b.t)) : sorted;
@@ -1917,6 +1925,7 @@ window.renderFirmen = async function () {
   // Kauf-/Verkaufs-Einordnung je Aktie (aktien_signal.py): Rangfolge nach allen Kennzahlgruppen und Rueckblick seit 2010
   let SIG = null, SIGSEL = null;
   try { const r = await fetch('aktien_signal.json', { cache: 'no-store' }); if (r.ok) SIG = await r.json(); } catch (e) { SIG = null; }
+  const SIG_ALT = SIG;
   const SIGSEK = { 'Communication Services': 'Kommunikation', 'Consumer Discretionary': 'Zyklischer Konsum', 'Consumer Staples': 'Basiskonsum',
     'Energy': 'Energie', 'Financials': 'Finanzen', 'Health Care': 'Gesundheit', 'Industrials': 'Industrie', 'Information Technology': 'IT',
     'Materials': 'Grundstoffe (Chemie, Metalle)', 'Real Estate': 'Immobilien', 'Utilities': 'Versorger' };
@@ -1928,15 +1937,34 @@ window.renderFirmen = async function () {
   const tt = o => o && o.t != null ? nf(o.t, 1) : '–';
   const jahr = m => m ? String(m).slice(0, 4) : '–';
   const sigLab = k => (SIG.faktoren[k] || {}).lab || k;
+  // Alle US-Aktien: eigene Einordnung und eigener Rueckblick (aktien_signal.py --us -> aktien_signal_us.json), erst bei Bedarf geladen
+  let SIGU, SIGUP = null;
+  const ladeSigU = () => SIGUP || (SIGUP = (USX ? fetch('aktien_signal_us.json', { cache: 'no-store' }).then(r => r.ok ? r.json() : null).catch(() => null) : Promise.resolve(null)).then(d => (SIGU = d)));
+  let SIGE, SIGEP = null;   // europaeische Aktien (aktien_signal.py --eu): nur Rangfolge, kein Rueckblick
+  const ladeSigE = () => SIGEP || (SIGEP = (EUX ? fetch('aktien_signal_eu.json', { cache: 'no-store' }).then(r => r.ok ? r.json() : null).catch(() => null) : Promise.resolve(null)).then(d => (SIGE = d)));
+  const AUFF = new Set([...((USX && USX.auffaellig) || []), ...((EUX && EUX.auffaellig) || [])]);
+  // Einordnung fuer Firma t im gewaehlten Index: neue Indizes -> alle US-Aktien, sonst die bisherige (901 Firmen)
+  const sigFuer = t => { if (byT[t] && byT[t].eu) return SIGE; const u = SIGU && SIGU.jetzt && SIGU.jetzt.firmen[t], a = SIG && SIG.jetzt && SIG.jetzt.firmen[t];
+    return !ALT_IDX.has(SELI) ? (u ? SIGU : a ? SIG : SIGU) : (a ? SIG : u ? SIGU : SIG); };
   function renderSig() {
     const box = $('#fiSig'); if (!box) return;
-    if (!SIG || !SIG.jetzt) { box.innerHTML = ''; return; }
-    if (!ALT_IDX.has(SELI)) { box.innerHTML = `<div class="note">Kaufen / Verkaufen mit Rückblick gibt es bisher nur für S&amp;P 500, Nasdaq 100, Dow Jones, DAX, Euro Stoxx 50, Nikkei 225 und Hang Seng (der Rückblick seit 2010 wurde nur mit diesen Firmen gerechnet). Kennzahlen, fairer Wert und Bilanz-Scores der Firmen hier stehen unten.</div>`; return; }
+    const EU = /^EU/.test(SELI);
+    if (EU && SIGE === undefined) { box.innerHTML = '<div class="note">Kaufen / Verkaufen für europäische Aktien wird geladen …</div>'; ladeSigE().then(() => { renderSig(); if (CUR && CUR.t) renderSigOne(CUR.t); }); return; }
+    if (!EU && !ALT_IDX.has(SELI) && SIGU === undefined) { box.innerHTML = '<div class="note">Kaufen / Verkaufen für alle US-Aktien wird geladen …</div>'; ladeSigU().then(() => { renderSig(); if (CUR && CUR.t) renderSigOne(CUR.t); }); return; }
+    const SIG = EU ? SIGE : ALT_IDX.has(SELI) ? SIG_ALT : SIGU;
+    if (!SIG || !SIG.jetzt) { box.innerHTML = ALT_IDX.has(SELI) ? '' : `<div class="note">Kaufen / Verkaufen für ${EU ? 'europäische Aktien' : 'alle US-Aktien'} ist heute nicht verfügbar (Datei ${EU ? 'aktien_signal_eu.json' : 'aktien_signal_us.json'} fehlt). Kennzahlen, fairer Wert und Bilanz-Scores der Firmen stehen unten.</div>`; return; }
     const J = SIG.jetzt.firmen, RB = SIG.rueckblick, IN = INDS.find(i => i.id === SELI), P = SIG.parameter;
     const L = Object.entries(J).filter(([t]) => byT[t] && inIdx(byT[t], SELI)).map(([t, v]) => ({ t, ...v }));
     const top = [...L].sort((a, b) => b.s - a.s).slice(0, 10), flop = [...L].sort((a, b) => a.s - b.s).slice(0, 10);
     const row = (x, i) => `<tr class="fi-row${SIGSEL === x.t ? ' sel' : ''}" data-t="${esc(x.t)}"><td>${i + 1}</td><td><b>${esc(x.t)}</b></td><td style="text-align:left">${esc(byT[x.t].n)}<br><span class="dim" style="font-size:11.5px">Aktie · ${esc(SIGSEK[byT[x.t].s] || byT[x.t].s || '')}</span></td><td>${nf(x.s, 0)}</td></tr>`;   // Branche dazu: z. B. "Dow Inc." ist der Chemiekonzern, nicht der Dow-Jones-Index
     const tab = (titel, arr, col) => `<div><div class="info-t" style="color:${col};font-weight:600">${titel}</div><table class="rc" style="min-width:0"><thead><tr><th>#</th><th>Ticker</th><th style="text-align:left">Name</th><th title="Gesamtwert 0–100: Mittel der Ränge aller Kennzahlgruppen">Wert</th></tr></thead><tbody>${arr.map(row).join('')}</tbody></table></div>`;
+    if (!RB) {   // Europa: nur Rangfolge (Yahoo-Zahlen rund 5 Jahre - kein Rueckblick moeglich)
+      box.innerHTML = `<div class="sig-grid">${tab('Top 10 Kaufen', top, 'var(--bull)')}${tab('Top 10 Verkaufen (Leerverkauf)', flop, 'var(--bear)')}</div>
+        <p class="note" style="margin:8px 0 0">${esc(IN.n)}: Rangfolge nach allen Kennzahlgruppen gleich gewichtet (${SIG.gruppen.map(esc).join(', ')}) gegenüber allen ${nf(SIG.jetzt.n, 0)} bewerteten europäischen Firmen dieser Auswahl. Stand ${esc(SIG.jetzt.monat.split('-').reverse().join('.'))}. Antippen zeigt die Gründe.
+        <b>Kein Rückblick:</b> Die Zahlen von Yahoo reichen nur rund 5 Jahre zurück – zu kurz, um zu prüfen, ob die Rangfolge früher funktioniert hätte (für die US-Firmen ergab der Rückblick seit 2010 keine verlässliche Variante). Leerverkaufsquote und Insider-Daten gibt es für Europa nicht. Die Liste ist eine Einordnung, keine Vorhersage.</p>`;
+      box.querySelectorAll('tr.fi-row').forEach(tr => tr.addEventListener('click', () => { select(tr.dataset.t); window.scrollTo({ top: $('#fiHead').offsetTop - 10, behavior: 'smooth' }); }));
+      return;
+    }
     const G = RB.kombis[RB.gesamt] || {}, GP = G.pruef || {}, GL = G.lern || {};
     const btRow = (name, v, text, fett) => { const l = v.lern || {}, q = v.pruef || {}; const ok = RB.belastbar.includes(name);
       return `<tr${fett ? ' style="font-weight:600"' : ''}><td style="text-align:left">${esc(text)}</td><td>${pa(l.ls)} <span class="dim">(${sr(l.ls)})</span></td><td>${pa(q.ls)} <span class="dim">(${sr(q.ls)}, t ${tt(q.ls)})</span></td><td>${pa(q.long_minus_markt)}</td><td>${pa(q.markt_minus_short)}</td><td>${ok ? '✓ ja' : 'nein'}</td></tr>`; };
@@ -1948,8 +1976,8 @@ window.renderFirmen = async function () {
       <p class="note" style="margin:8px 0 0">${esc(IN.n)}: Rangfolge nach allen Kennzahlgruppen gleich gewichtet (${SIG.gruppen.map(esc).join(', ')}) – Bewertung, fairer Wert (grün/rot im Chart), Margen und Renditen, Piotroski, Altman, Beneish, Verschuldung, Wachstum, Checklisten-Punkte, Kursverlauf, Leerverkaufsquote. Stand ${esc(SIG.jetzt.monat.split('-').reverse().join('.'))}. Antippen zeigt die Gründe.
       <b>Rückblick:</b> Die Kaufliste dieser Rangfolge lag in der Prüfphase ${jahr(GP.von)}–${jahr(GP.bis)} ${pa(GP.long_minus_markt)} pro Jahr gegenüber dem Durchschnitt (t ${tt(GP.long_minus_markt)}), Kauf minus Leerverkauf ${pa(GP.ls)}; ${urteil}. Die Liste ist eine Einordnung, keine Vorhersage.</p>
       <details style="margin-top:8px"><summary>Rückblick: welche Kennzahl, Kombination oder Standardschwelle hätte funktioniert?</summary>
-      <p class="note">Jeden Monat seit ${jahr(RB.start)}: die ${RB.groesste} größten US-Firmen nach damaligem Börsenwert nach der Kennzahl ordnen, bestes Zehntel kaufen, schlechtestes leerverkaufen, einen Monat halten. Nur Zahlen, die damals schon veröffentlicht waren: Bewertung und fairer Wert je Monat aus den damals eingereichten Berichten, Jahres- und Quartalszahlen erst ${P.verzug_monate} Monate nach Periodenende. Kosten ${nf(P.kosten_seite * 100, 2)} % je Kauf und Verkauf, Leihgebühr ${nf(P.leihe_jahr * 100, 0)} % pro Jahr, Dividenden eingerechnet. Die Lernphase ${jahr(GL.von)}–${jahr(GL.bis)} wählt, die Prüfphase zeigt, ob es danach weiter funktioniert hat. Verlässlich heißt: t-Wert in der Prüfphase über ${nf(RB.schwelle_t, 1)} (Mehrfachtest-Schwelle für ${RB.varianten} Varianten). Beste Kombination der Lernphase: ${esc(RB.auswahl)}.
-      <b>Grenzen:</b> Die Firmenliste ist die heutige Indexzusammensetzung – pleitegegangene oder abgestiegene Firmen fehlen (Survivorship Bias); das schönt vor allem die Verkaufsseite. Nur ${jahr(RB.start)} bis heute, da die SEC-Zahlen erst ab 2009 maschinenlesbar sind.</p>
+      <p class="note">Jeden Monat seit ${jahr(RB.start)}: die ${nf(RB.groesste, 0)} größten US-Firmen nach damaligem Börsenwert nach der Kennzahl ordnen, bestes Zehntel kaufen, schlechtestes leerverkaufen, einen Monat halten. Nur Zahlen, die damals schon veröffentlicht waren: Bewertung und fairer Wert je Monat aus den damals eingereichten Berichten, Jahres- und Quartalszahlen erst ${P.verzug_monate} Monate nach Periodenende. Kosten ${nf(P.kosten_seite * 100, 2)} % je Kauf und Verkauf, Leihgebühr ${nf(P.leihe_jahr * 100, 0)} % pro Jahr, Dividenden eingerechnet. Die Lernphase ${jahr(GL.von)}–${jahr(GL.bis)} wählt, die Prüfphase zeigt, ob es danach weiter funktioniert hat. Verlässlich heißt: t-Wert in der Prüfphase über ${nf(RB.schwelle_t, 1)} (Mehrfachtest-Schwelle für ${RB.varianten} Varianten). Beste Kombination der Lernphase: ${esc(RB.auswahl)}.
+      <b>Grenzen:</b> ${SIG.universum ? 'Rechnung mit allen heute gelisteten US-Aktien (NYSE, Nasdaq, Cboe, Texas; die bisherigen US-Firmen eingeschlossen), Rangfolge gegenüber all diesen Firmen. Die Firmenliste ist der heutige Kurszettel – pleitegegangene, übernommene und von der Börse genommene Firmen fehlen (Survivorship Bias); bei kleinen Werten ist das besonders stark und schönt vor allem die Verkaufsseite. Firmen mit unplausiblen Werten (automatische Prüfung) sind nicht eingeordnet.' : 'Die Firmenliste ist die heutige Indexzusammensetzung – pleitegegangene oder abgestiegene Firmen fehlen (Survivorship Bias); das schönt vor allem die Verkaufsseite.'} Nur ${jahr(RB.start)} bis heute, da die SEC-Zahlen erst ab 2009 maschinenlesbar sind.</p>
       <div class="sig-bt"><table class="rc" style="min-width:0">${head}<tbody>
         ${btRow(RB.gesamt, G, 'Alle Gruppen gleich gewichtet (diese Liste)', true)}
         <tr><td colspan="6" style="text-align:left" class="dim">Standardschwellen aus der Fachliteratur</td></tr>
@@ -1966,12 +1994,13 @@ window.renderFirmen = async function () {
   }
   // Insider-Kaeufe und -Verkaeufe der letzten 92 Tage je Index - getrennt von der Rangfolge, nur Anzeige
   window.ladeInsider = window.ladeInsider || (() => window._insP || (window._insP = fetch('insider.json', { cache: 'no-store' }).then(r => r.ok ? r.json() : null).catch(() => null)));
+  window.ladeInsiderUS = window.ladeInsiderUS || (() => window._insUP || (window._insUP = (USX ? fetch('insider_us.json', { cache: 'no-store' }).then(r => r.ok ? r.json() : null).catch(() => null) : Promise.resolve(null))));
   async function renderSigIns() {
     const kb = $('#sigInsK'), vb = $('#sigInsV'); if (!kb || !vb) return;
-    const sel = SELI, I = await window.ladeInsider(); if (sel !== SELI || !$('#sigInsK')) return;
+    const sel = SELI, I = await window.ladeInsider(), IU = ALT_IDX.has(sel) ? null : await window.ladeInsiderUS(); if (sel !== SELI || !$('#sigInsK')) return;
     if (!I) { kb.innerHTML = ''; vb.innerHTML = ''; return; }
     const agg = {};
-    for (const r of I.neueste) { const f = byT[r[2]]; if (!f || !inIdx(f, SELI)) continue;
+    for (const r of [...I.neueste, ...((IU && IU.neueste) || [])]) { const f = byT[r[2]]; if (!f || !inIdx(f, SELI)) continue;
       const a = agg[r[2]] || (agg[r[2]] = { P: 0, S: 0, nP: new Set(), nS: new Set() }); a[r[5]] += r[8]; a['n' + r[5]].add(r[3]); }
     const usd = v => v >= 1e9 ? nf(v / 1e9, 1) + ' Mrd.' : v >= 1e6 ? nf(v / 1e6, 0) + ' Mio.' : nf(v / 1e3, 0) + ' Tsd.';
     const L = c => Object.entries(agg).filter(([, a]) => a[c] > 0).sort((x, y) => y[1][c] - x[1][c]).slice(0, 10);
@@ -1987,8 +2016,12 @@ window.renderFirmen = async function () {
     SIGSEL = t;
     const box = $('#fiSigOne'); if (!box) return;
     document.querySelectorAll('#fiSig tr.fi-row').forEach(tr => tr.classList.toggle('sel', tr.dataset.t === t));
+    if (byT[t] && byT[t].us && SIGU === undefined) { box.innerHTML = ''; ladeSigU().then(() => { if (SIGSEL === t) renderSigOne(t); }); return; }
+    if (byT[t] && byT[t].eu && SIGE === undefined) { box.innerHTML = ''; ladeSigE().then(() => { if (SIGSEL === t) renderSigOne(t); }); return; }
+    const SIG = sigFuer(t);
     if (!SIG || !SIG.jetzt) { box.innerHTML = ''; return; }
     const x = SIG.jetzt.firmen[t];
+    if (!x && AUFF.has(t)) { box.innerHTML = `<section class="panel"><div class="pb note">Kauf-/Verkaufs-Einordnung: ${esc(t)} ist nicht eingeordnet, weil die automatische Plausibilitätsprüfung unplausible Werte gefunden hat (siehe Hinweis oben).</div></section>`; return; }
     if (!x) { box.innerHTML = `<section class="panel"><div class="pb note">Kauf-/Verkaufs-Einordnung: Für ${esc(t)} liegen zu wenige Kennzahlen vor (nötig: Werte in mindestens ${Math.ceil(SIG.gruppen.length * 0.6)} von ${SIG.gruppen.length} Gruppen).</div></section>`; return; }
     const why = x.why.map(([k, v, p]) => ({ k, v, p, ...SIG.faktoren[k] }));
     const plus = why.filter(w => w.p >= 70).sort((a, b) => b.p - a.p).slice(0, 6), minus = why.filter(w => w.p <= 30).sort((a, b) => a.p - b.p).slice(0, 6);
@@ -1997,7 +2030,7 @@ window.renderFirmen = async function () {
       return `<div class="sig-bar"><span>${esc(g)}</span><span class="tr"><i style="width:${v ?? 0}%;background:${c}"></i></span><b style="text-align:right">${v ?? '–'}</b></div>`; };
     const RT = { 1: ['spricht für Kauf', 'var(--bull)'], '-1': ['spricht für Verkauf', 'var(--bear)'], 0: ['neutral', 'var(--muted)'] };
     const regeln = Object.entries(x.regel || {}).map(([k, v]) => `<li>${esc(SIG.regeln_text[k])}: <b style="color:${RT[v][1]}">${RT[v][0]}</b></li>`).join('');
-    const RB = SIG.rueckblick, GP = (RB.kombis[RB.gesamt] || {}).pruef || {};
+    const RB = SIG.rueckblick, GP = RB ? (RB.kombis[RB.gesamt] || {}).pruef || {} : {};
     box.innerHTML = `<section class="panel"><div class="ph"><span>Kaufen oder Verkaufen? Einordnung nach Kennzahlen</span><span class="eyebrow">Stand ${esc(SIG.jetzt.monat.split('-').reverse().join('.'))}</span></div><div class="pb">
       <div class="fi-head"><span class="sig-badge" style="color:${sigCol(x.sig)}">${SIGL[x.sig]}</span><span>Gesamtwert <b>${nf(x.s, 0)}</b> von 100 · Platz ${x.r} von ${SIG.jetzt.n} bewerteten Firmen</span></div>
       <p class="note" style="margin:6px 0">Kaufen = bestes Zehntel, Verkaufen = schlechtestes Zehntel aller Firmen, dazwischen Halten. Der Gesamtwert ist das Mittel der Gruppen unten (je Gruppe Rang 0–100 gegenüber allen Firmen, 100 = am besten).${SIG.gruppen.some(g => x.gr[g] == null) ? ` „–“ = keine Daten (${esc(SIG.gruppen.filter(g => x.gr[g] == null).join(', '))}), zählt nicht mit – z. B. fehlt bei mehreren Aktiengattungen die geprüfte Aktienzahl und damit Bewertung und fairer Wert.` : ''}</p>
@@ -2008,13 +2041,13 @@ window.renderFirmen = async function () {
       </div>
       ${regeln ? `<div class="info-t" style="margin-top:10px">Standardschwellen</div><ul class="sig-why">${regeln}</ul>` : ''}
       <details style="margin-top:8px"><summary>Alle ${why.length} Kennzahlen mit Rang</summary><ul class="sig-why">${[...why].sort((a, b) => b.p - a.p).map(li).join('')}</ul></details>
-      <p class="note" style="margin-top:8px">Rückblick (Prüfphase ${jahr(GP.von)}–${jahr(GP.bis)}): Die Kaufliste dieser Rangfolge lag ${pa(GP.long_minus_markt)} pro Jahr gegenüber dem Durchschnitt${RB.belastbar.includes(RB.gesamt) ? '.' : ' – nicht verlässlich vom Zufall zu unterscheiden.'} Einordnung, keine Vorhersage und keine Anlageberatung.</p>
+      <p class="note" style="margin-top:8px">${RB ? `Rückblick (Prüfphase ${jahr(GP.von)}–${jahr(GP.bis)}): Die Kaufliste dieser Rangfolge lag ${pa(GP.long_minus_markt)} pro Jahr gegenüber dem Durchschnitt${RB.belastbar.includes(RB.gesamt) ? '.' : ' – nicht verlässlich vom Zufall zu unterscheiden.'}` : 'Rangfolge gegenüber allen europäischen Firmen der Auswahl; kein Rückblick möglich (Yahoo-Zahlen nur rund 5 Jahre).'} Einordnung, keine Vorhersage und keine Anlageberatung.</p>
     </div></section>`;
   }
   renderSig();
   $('#fiIdx').addEventListener('change', e => { SELI = e.target.value; store.set('idx', SELI); fillIdx(); renderSig(); renderFairAll(); if (CUR && CUR.t) document.querySelectorAll('#fiFairAll tr.fi-row').forEach(tr => tr.classList.toggle('sel', tr.dataset.t === CUR.t)); });
   const cache = new Map();
-  const chunk = c => { if (!cache.has(c)) cache.set(c, fetch(`${/^u\d/.test(c) ? 'firmen_us' : 'firmen'}/${c}.json`, { cache: 'no-store' }).then(r => { if (!r.ok) throw new Error(c); return r.json(); })); return cache.get(c); };
+  const chunk = c => { if (!cache.has(c)) cache.set(c, fetch(`${/^u\d/.test(c) ? 'firmen_us' : /^e\d/.test(c) ? 'firmen_eu' : 'firmen'}/${c}.json`, { cache: 'no-store' }).then(r => { if (!r.ok) throw new Error(c); return r.json(); })); return cache.get(c); };
   const ST = store.get('state', { t: byT.AAPL ? 'AAPL' : sorted[0].t, per: {} });
   const pick = q => {
     const s = String(q || '').trim().toUpperCase(); if (!s) return null;
@@ -2166,12 +2199,17 @@ window.renderFirmen = async function () {
   let KIDX = null, PX = null;
   const kChunks = new Map();
   let PXCUR = '$', PXTZ = 'America/New_York';   // Waehrung und Zeitzone des Kurscharts (Heimatboerse)
-  const pxCur = t => { const m = /\.([A-Z]{1,2})$/.exec(t), x = m ? m[1] : ''; return ['DE', 'PA', 'AS', 'MI', 'MC', 'BR', 'HE'].includes(x) ? ['€', 'Euro'] : x === 'T' ? ['¥', 'Yen'] : x === 'HK' ? ['HK$', 'Hongkong-Dollar'] : ['$', 'US-Dollar']; };
+  const WNAME = { EUR: ['€', 'Euro'], GBp: ['p', 'Pence'], GBP: ['£', 'Pfund'], CHF: ['CHF', 'Franken'], SEK: ['SEK', 'schwedische Kronen'], DKK: ['DKK', 'dänische Kronen'],
+    NOK: ['NOK', 'norwegische Kronen'], PLN: ['zł', 'Złoty'], USD: ['$', 'US-Dollar'] };
+  const pxCur = t => { const w = EUX && EUX.waehrung && EUX.waehrung[t]; if (w && WNAME[w]) return WNAME[w];
+    const m = /\.([A-Z]{1,2})$/.exec(t), x = m ? m[1] : ''; return ['DE', 'PA', 'AS', 'MI', 'MC', 'BR', 'HE', 'VI', 'LS', 'IR', 'AT'].includes(x) ? ['€', 'Euro'] : x === 'T' ? ['¥', 'Yen'] : x === 'HK' ? ['HK$', 'Hongkong-Dollar']
+      : x === 'L' ? WNAME.GBp : x === 'SW' ? WNAME.CHF : x === 'ST' ? WNAME.SEK : x === 'CO' ? WNAME.DKK : x === 'OL' ? WNAME.NOK : x === 'WA' ? WNAME.PLN : ['$', 'US-Dollar']; };
   const TZN = { 'America/New_York': 'New-Yorker', 'Europe/Berlin': 'mitteleuropäischer', 'Asia/Tokyo': 'Tokioter', 'Asia/Hong_Kong': 'Hongkonger' };
   const pxIvs = rec => (rec && rec.g && KIDX.groups && KIDX.groups[rec.g]) ? KIDX.groups[rec.g].intervals : KIDX.intervals;   // Zeitachse der Boersengruppe
-  let KUS = null;   // Zeitachse der weiteren US-Aktien (alle_us.py, nur Tages- und Monatskurse)
+  let KUS = null, KEU = null;   // Zeitachsen der weiteren US-Aktien (alle_us.py) und europaeischen Aktien (alle_eu.py): Tages- und Monatskurse
   const kChunk = c => { if (!kChunks.has(c)) kChunks.set(c, (/^u\d/.test(c)
     ? (KUS = KUS || fetch('kurse_us_index.json', { cache: 'no-store' }).then(r => r.ok ? r.json() : null).catch(() => null)).then(k => { if (k && KIDX) KIDX.groups = { ...(KIDX.groups || {}), ...k.groups }; return fetch(`kurse_us/${c}.json`, { cache: 'no-store' }); })
+    : /^e\d/.test(c) ? (KEU = KEU || fetch('kurse_eu_index.json', { cache: 'no-store' }).then(r => r.ok ? r.json() : null).catch(() => null)).then(k => { if (k && KIDX) KIDX.groups = { ...(KIDX.groups || {}), ...k.groups }; return fetch(`kurse_eu/${c}.json`, { cache: 'no-store' }); })
     : fetch(`kurse/${c}.json`, { cache: 'no-store' })).then(r => r && r.ok ? r.json() : {}).catch(() => ({}))); return kChunks.get(c); };
   async function renderPrice(t, c) {
     const box = $('#fiPrice');
@@ -2693,7 +2731,7 @@ window.renderFirmen = async function () {
     let lo = f(Math.min(...allV)), hi = f(Math.max(...allV)); if (hi - lo < 1e-9) { hi += 0.5; lo -= 0.5; }
     const pad = (hi - lo) * 0.07; lo -= pad; hi += pad;
     // Leiste unter dem Chart: damalige Einordnung je Monat (aktien_signal.json "hist": k = Kaufliste, v = Verkaufsliste)
-    const HZ = SIG && SIG.hist ? SIG.hist[F.t] : null, hz = new Map();
+    const SH = sigFuer(F.t), HZ = SH && SH.hist ? SH.hist[F.t] : null, hz = new Map();
     if (HZ) { let y = +HZ.m0.slice(0, 4), mo = +HZ.m0.slice(5, 7); for (const ch of HZ.z) { hz.set(`${y}-${String(mo).padStart(2, '0')}`, ch); if (++mo > 12) { mo = 1; y++; } } }
     const Lp = 8, Rp = 70, Tp = 12, Bp = HZ ? 44 : 26, t0 = tp[0], t1 = Math.max(tEnd, t0 + 864e5);
     const X = t => Lp + (t - t0) / (t1 - t0) * (W - Lp - Rp), Y = y => Tp + (1 - (f(Math.max(y, 1e-9)) - lo) / (hi - lo)) * (H - Tp - Bp);
@@ -2773,10 +2811,13 @@ window.renderFirmen = async function () {
     box.innerHTML = '';
     if (!INS) INS = Promise.all([window.ladeInsider(), fetch('superinvestoren.json', { cache: 'no-store' }).then(r => r.ok ? r.json() : null).catch(() => null)]);
     const [I, S] = await INS; if (my !== insReq || !I || !S) return;
-    if (byT[t] && byT[t].us) { box.innerHTML = `<section class="panel" style="margin-top:12px"><div class="ph"><span>Insider &amp; Superinvestoren</span></div><div class="pb"><p class="note" style="margin:0">Insider-Meldungen (SEC Form 4) und die Zuordnung der 13F-Depots gibt es bisher nur für die Firmen aus S&amp;P 500, Nasdaq 100 und Dow Jones, noch nicht für diese Firma.</p></div></section>`; return; }
-    const k0 = /[A-Z]/.test(t[0]) ? t[0] : '0';
+    if (byT[t] && byT[t].eu) { box.innerHTML = `<section class="panel" style="margin-top:12px"><div class="ph"><span>Insider &amp; Superinvestoren</span></div><div class="pb"><p class="note" style="margin:0">Insider-Meldungen (SEC Form 4) und 13F-Depots gibt es nur für US-Börsen. Für europäische Firmen gibt es keine frei abrufbare Gesamtquelle der Directors' Dealings (Meldungen nach Art. 19 MAR liegen verstreut bei den nationalen Aufsichten).</p></div></section>`; return; }
+    const neu = !!(byT[t] && byT[t].us), IU = neu ? await window.ladeInsiderUS() : null;
+    if (my !== insReq) return;
+    if (neu && !IU) { box.innerHTML = `<section class="panel" style="margin-top:12px"><div class="ph"><span>Insider &amp; Superinvestoren</span></div><div class="pb"><p class="note" style="margin:0">Insider-Meldungen (SEC Form 4) für die weiteren US-Aktien sind heute nicht verfügbar (Datei insider_us.json fehlt).</p></div></section>`; return; }
+    const k0 = /[A-Z]/.test(t[0]) ? t[0] : '0', II = neu ? IU : I, dir = neu ? 'insider_us' : 'insider';
     let F = null;
-    if ((I.dateien || []).includes(k0)) { try { const r = await fetch(`insider/${k0}.json`, { cache: 'no-store' }); if (r.ok) F = ((await r.json()).firmen || {})[t] || null; } catch (e) {} }
+    if ((II.dateien || []).includes(k0)) { try { const r = await fetch(`${dir}/${k0}.json`, { cache: 'no-store' }); if (r.ok) F = ((await r.json()).firmen || {})[t] || null; } catch (e) {} }
     if (my !== insReq) return;
     const usd = v => !v ? '0 $' : v >= 1e9 ? nf(v / 1e9, 2) + ' Mrd. $' : v >= 1e6 ? nf(v / 1e6, 1) + ' Mio. $' : nf(v / 1e3, 0) + ' Tsd. $';
     const j = (F || {}).j || {}, z = ((F || {}).z || []).slice(0, 5);
@@ -2785,8 +2826,9 @@ window.renderFirmen = async function () {
     box.innerHTML = `<section class="panel" style="margin-top:12px"><div class="ph"><span>Insider &amp; Superinvestoren</span><span class="eyebrow">SEC Form 4 · 13F zum ${dmy(S.quartal)}</span></div><div class="pb">
       <p class="note" style="margin:0"><b>Insider, letzte 12 Monate:</b> Käufe ${usd(j.kauf)} (${nf(j.n_kauf || 0, 0)} ${j.n_kauf === 1 ? 'Person' : 'Personen'}), Verkäufe ${usd(j.verkauf)} (${nf(j.n_verkauf || 0, 0)} ${j.n_verkauf === 1 ? 'Person' : 'Personen'}) über die Börse.
       ${z.length ? 'Zuletzt: ' + z.map(r => `${dmy(r[0])} ${esc(r[3])} ${r[5] === 'P' ? '<span class="q hi">Kauf</span>' : '<span class="q neg">Verkauf</span>'} ${usd(r[8])}${r[11] ? ' (Plan)' : ''}`).join(' · ') : ''}</p>
-      <p class="note" style="margin:0"><b>Superinvestoren:</b> ${halt.length ? halt.map(([m, p]) => `${esc(m.person)} ${nf(p[3], 1)} %${ae(p)}`).join(', ') : `keiner der ${S.manager.length} hält ${esc(t)}`}.
-      <button type="button" class="linkbtn" id="fiInsGo">alle Meldungen ansehen</button></p></div></section>`;
+      <p class="note" style="margin:0"><b>Superinvestoren:</b> ${neu ? 'Die 13F-Depots sind bisher nur den Firmen aus S&amp;P 500, Nasdaq 100, Dow Jones und den übrigen Indizes der Unternehmensbewertung zugeordnet, noch nicht den weiteren US-Aktien.' : halt.length ? halt.map(([m, p]) => `${esc(m.person)} ${nf(p[3], 1)} %${ae(p)}`).join(', ') + '.' : `keiner der ${S.manager.length} hält ${esc(t)}.`}
+      ${neu ? '' : '<button type="button" class="linkbtn" id="fiInsGo">alle Meldungen ansehen</button>'}</p></div></section>`;
+    if (neu) return;
     $('#fiInsGo').addEventListener('click', () => { try { localStorage.setItem('mlc_in_q', t); localStorage.setItem('mlc_mode', 'insider'); } catch (e) {} location.hash = 'insider'; location.reload(); });
   }
   async function select(t) {
@@ -2802,6 +2844,9 @@ window.renderFirmen = async function () {
     }
     if (!F) { $('#fiHead').innerHTML = '<div class="panel err">Für diese Firma liegen keine Daten vor.</div>'; $('#fiCharts').innerHTML = ''; $('#fiPrice').innerHTML = ''; $('#fiFair').innerHTML = ''; $('#fiFs').innerHTML = ''; $('#fiAz').innerHTML = ''; $('#fiMs').innerHTML = ''; FV = null; return; }
     CUR = F;
+    if (f0.us && SIGU === undefined) await ladeSigU();   // Signal-Leiste im Chart braucht die Einordnung der weiteren Aktien
+    if (f0.eu && SIGE === undefined) await ladeSigE();
+    if (CUR !== F) return;
     renderSigOne(t);
     renderIns(t);
     renderFair(F);

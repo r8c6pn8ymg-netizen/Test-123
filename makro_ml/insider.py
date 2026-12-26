@@ -190,9 +190,10 @@ def _f(x) -> float | None:
         return None
 
 
-def tag_laden(d: date, ciks: set[int]) -> list[dict] | None:
-    """Alle Form-4-Kaeufe/-Verkaeufe eines Einreichungstags fuer die Firmen ciks. None = Verzeichnis (noch) nicht da."""
-    p = DIR / f"tag_{d.isoformat()}.json"
+def tag_laden(d: date, ciks: set[int], praefix: str = "tag") -> list[dict] | None:
+    """Alle Form-4-Kaeufe/-Verkaeufe eines Einreichungstags fuer die Firmen ciks. None = Verzeichnis (noch) nicht da.
+    praefix: eigener Zwischenspeicher je Firmenkreis (tag = Unternehmensbewertung, tagu = alle weiteren US-Aktien)."""
+    p = DIR / f"{praefix}_{d.isoformat()}.json"
     if p.exists():
         return json.loads(p.read_text())
     q = (d.month - 1) // 3 + 1
@@ -213,7 +214,13 @@ def tag_laden(d: date, ciks: set[int]) -> list[dict] | None:
 
     def eine(pfad):
         acc = pfad.rsplit("/", 1)[1][:-4]
-        return meldung_lesen(_get(ARCHIV + pfad).decode("utf-8", "ignore"), acc, d.isoformat())
+        try:
+            roh = _get(ARCHIV + pfad)
+        except Exception as e:
+            if "404" in str(e):   # Meldung im Verzeichnis, Datei bei der SEC nicht (mehr) vorhanden: ueberspringen
+                return []
+            raise
+        return meldung_lesen(roh.decode("utf-8", "ignore"), acc, d.isoformat())
     with ThreadPoolExecutor(WORKER) as ex:
         rows = [r for rs in ex.map(eine, dateien) for r in rs]
     rows = [r for r in rows if r["icik"] in ciks]
@@ -221,15 +228,15 @@ def tag_laden(d: date, ciks: set[int]) -> list[dict] | None:
     return rows
 
 
-def tage_laden(ab: date, ciks: set[int], bis: date | None = None) -> pd.DataFrame:
+def tage_laden(ab: date, ciks: set[int], bis: date | None = None, praefix: str = "tag") -> pd.DataFrame:
     """Einreichungstage ab 'ab' bis gestern (heute ist das Verzeichnis noch nicht fertig)."""
     bis = bis or (_heute() - timedelta(days=1))
     rows, d = [], ab
     while d <= bis:
         if d.weekday() < 5:
-            r = tag_laden(d, ciks)
+            r = tag_laden(d, ciks, praefix)
             if r is None and (_heute() - d).days > 4:   # Feiertag: kein Verzeichnis
-                (DIR / f"tag_{d.isoformat()}.json").write_text("[]")
+                (DIR / f"{praefix}_{d.isoformat()}.json").write_text("[]")
                 r = []
             rows += r or []
         d += timedelta(days=1)
@@ -244,7 +251,7 @@ def universum() -> pd.DataFrame:
     return sp[["ticker", "cik"]].dropna().astype({"cik": int}).drop_duplicates("ticker")
 
 
-def alle(uni: pd.DataFrame, refresh: bool = True) -> tuple[pd.DataFrame, str]:
+def alle(uni: pd.DataFrame, refresh: bool = True, praefix: str = "tag") -> tuple[pd.DataFrame, str]:
     """Alle Kaeufe/Verkaeufe am Markt der Firmen im Universum, Spalte t = Ticker der Unternehmensbewertung.
     Rueckgabe (Tabelle, Stand = juengster Einreichungstag)."""
     qs = quartale_laden(refresh)
@@ -254,7 +261,7 @@ def alle(uni: pd.DataFrame, refresh: bool = True) -> tuple[pd.DataFrame, str]:
         df = pd.read_csv(DIR / f"q_{q}.csv.gz", dtype={"sym": str, "title": str, "rel": str, "di": str})
         teile.append(df[df.icik.isin(ciks)])
     ab = _q_ende(qs[-1]) + timedelta(days=1) if qs else date(2006, 1, 1)
-    neu = tage_laden(ab, ciks)
+    neu = tage_laden(ab, ciks, praefix=praefix)
     if len(neu):
         teile.append(neu)
     d = pd.concat(teile, ignore_index=True)
@@ -314,11 +321,36 @@ def monatsreihen(d: pd.DataFrame) -> pd.DataFrame:
     return g.reset_index()
 
 
+def universum_us() -> pd.DataFrame:
+    """Alle weiteren US-Aktien (alle_us.py, cache/alle_us/universum.json) ohne die Firmen der Unternehmensbewertung."""
+    p = ds.CACHE / "alle_us" / "universum.json"
+    if not p.exists():
+        return pd.DataFrame(columns=["ticker", "cik"])
+    u = pd.read_json(p)
+    alt = set(int(c) for c in universum().cik)
+    u = u[["ticker", "cik"]].dropna().astype({"cik": int})
+    return u[~u.cik.isin(alt)].drop_duplicates("cik").drop_duplicates("ticker")
+
+
 def main(out: Path = OUT, refresh: bool = True) -> int:
     t0 = time.time()
     uni = universum()
     d, stand = alle(uni, refresh)
-    d = d[d.t.notna()]
+    return schreiben(d[d.t.notna()], stand, out, "insider", t0, 300)
+
+
+def main_us(out: Path = OUT, refresh: bool = True) -> int:
+    """Insider-Geschaefte aller weiteren US-Aktien: output/insider_us.json und output/insider_us/<Buchstabe>.json."""
+    t0 = time.time()
+    uni = universum_us()
+    if len(uni) < 1000:
+        print(f"Insider alle US-Aktien: nur {len(uni)} Firmen im Universum (alle_us.py noch nicht gelaufen) - nicht gerechnet")
+        return 1
+    d, stand = alle(uni, refresh, praefix="tagu")
+    return schreiben(d[d.t.notna()], stand, out, "insider_us", t0, 1000)
+
+
+def schreiben(d: pd.DataFrame, stand: str, out: Path, name: str, t0: float, min_firmen: int) -> int:
     heute = pd.Timestamp(_heute())
     neueste = d[pd.to_datetime(d.filed) >= heute - pd.Timedelta(days=TAGE_LISTE)].sort_values(["filed", "acc"], ascending=False)
     monate = sorted(d.filed.str[:7].unique())[-4:]
@@ -331,13 +363,13 @@ def main(out: Path = OUT, refresh: bool = True) -> int:
                           "j": {"kauf": round(float(g1[g1.code == "P"].wert.sum())), "n_kauf": int(g1[g1.code == "P"].owner.nunique()),
                                 "verkauf": round(float(g1[g1.code == "S"].wert.sum())),
                                 "n_verkauf": int(g1[g1.code == "S"].owner.nunique())}}
-    (out / "insider").mkdir(parents=True, exist_ok=True)
+    (out / name).mkdir(parents=True, exist_ok=True)
     teile: dict[str, dict] = {}
     for t, v in firmen_teil.items():
         teile.setdefault(t[0].upper() if t[0].isalpha() else "0", {})[t] = v
     for k, v in teile.items():
-        (out / "insider" / f"{k}.json").write_text(ds.to_json({"firmen": v}), encoding="utf-8")
-    (out / "insider.json").write_text(ds.to_json({
+        (out / name / f"{k}.json").write_text(ds.to_json({"firmen": v}), encoding="utf-8")
+    (out / f"{name}.json").write_text(ds.to_json({
         "generated": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%MZ"), "stand": stand, "n_firmen": int(d.t.nunique()),
         "erste": str(d.filed.min()), "n": int(len(d)),
         "quelle": "SEC Form 4 (Insider Transactions Data Sets und tägliche EDGAR-Meldungen)",
@@ -346,10 +378,12 @@ def main(out: Path = OUT, refresh: bool = True) -> int:
         "neueste": [_zeile(r) for r in neueste.itertuples()],
         "monate": [monats_top(d, m) for m in reversed(monate)],
         "tage": TAGE_LISTE, "dateien": sorted(teile)}), encoding="utf-8")
-    print(f"Insider: {len(d)} Käufe/Verkäufe am Markt seit {d.filed.min()} für {d.t.nunique()} Firmen, Stand {stand}, "
+    print(f"{'Insider' if name == 'insider' else 'Insider alle US-Aktien'}: {len(d)} Käufe/Verkäufe am Markt seit {d.filed.min()} für {d.t.nunique()} Firmen, Stand {stand}, "
           f"letzte {TAGE_LISTE} Tage {len(neueste)} · {time.time() - t0:.0f} s", flush=True)
-    return 1 if d.t.nunique() < 300 else 0   # zu wenige Firmen: Pipeline behaelt den alten Stand (veraltet markiert)
+    return 1 if d.t.nunique() < min_firmen else 0   # zu wenige Firmen: Pipeline behaelt den alten Stand (veraltet markiert)
 
 
 if __name__ == "__main__":
+    if "--us" in sys.argv:
+        sys.exit(main_us())
     sys.exit(main(Path(sys.argv[1]) if len(sys.argv) > 1 else OUT))

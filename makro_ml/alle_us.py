@@ -25,6 +25,8 @@ import sys
 import time
 import zlib
 
+from pathlib import Path
+
 import pandas as pd
 
 import data_sources as ds
@@ -123,11 +125,14 @@ def stamm_ticker(tickers: list[tuple[str, str]]) -> str | None:
     return None
 
 
-def submission(cik: int) -> dict:
-    """Formular des juengsten Jahresberichts, SIC, Name (SEC submissions; Zwischenspeicher SUB_ALTER_TAGE)."""
+def submission(cik: int, mit_f20: bool = False) -> dict:
+    """Formular des juengsten Jahresberichts, SIC, Name (SEC submissions; Zwischenspeicher SUB_ALTER_TAGE).
+    mit_f20: Eintrag ohne Angabe zum juengsten 20-F (aeltere Zwischenspeicher-Fassung) neu laden."""
     p = CACHE / "sub" / f"{cik}.json"
     if p.exists() and time.time() - p.stat().st_mtime < SUB_ALTER_TAGE * 86400:
-        return json.loads(p.read_text())
+        alt = json.loads(p.read_text())
+        if not mit_f20 or "f20" in alt:
+            return alt
     try:
         s = json.loads(firmen._get(f"https://data.sec.gov/submissions/CIK{cik:010d}.json", firmen.SEC_UA))
         time.sleep(0.12)
@@ -138,11 +143,115 @@ def submission(cik: int) -> dict:
     rec = s.get("filings", {}).get("recent", {})
     forms, dates = rec.get("form", []), rec.get("filingDate", [])
     form = next((f for f in forms if f in ("10-K", "20-F", "40-F")), None)
+    i20 = next((k for k, f in enumerate(forms) if f == "20-F"), None)   # juengster 20-F (ADS-Verhaeltnis)
+    f20 = [rec["accessionNumber"][i20], rec["primaryDocument"][i20], dates[i20]] if i20 is not None else None
     last = next((d for f, d in zip(forms, dates) if f in ("10-K", "20-F", "40-F", "10-Q", "6-K")), None)
     out = {"form": form, "sic": s.get("sic"), "sic_txt": s.get("sicDescription"), "name": s.get("name"),
-           "fye": s.get("fiscalYearEnd"), "letzte": last, "land": (s.get("addresses", {}).get("business") or {}).get("stateOrCountry")}
+           "fye": s.get("fiscalYearEnd"), "letzte": last, "land": (s.get("addresses", {}).get("business") or {}).get("stateOrCountry"),
+           "f20": f20}
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(json.dumps(out))
+    return out
+
+
+_ZAHLWORT = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10,
+             "eleven": 11, "twelve": 12, "fifteen": 15, "twenty": 20, "twenty-five": 25, "thirty": 30, "forty": 40,
+             "fifty": 50, "one hundred": 100, "hundred": 100, "one thousand": 1000, "a": 1, "an": 1,
+             "one-half": 0.5, "one half": 0.5, "half": 0.5, "one-third": 1 / 3, "one third": 1 / 3,
+             "one-fourth": 0.25, "one-quarter": 0.25, "one fourth": 0.25, "one quarter": 0.25, "one-fifth": 0.2,
+             "one fifth": 0.2, "one-tenth": 0.1, "one tenth": 0.1, "two-thirds": 2 / 3, "three-fifths": 0.6}
+_NUM = r"(\d+(?:\.\d+)?(?:/\d+)?|" + "|".join(sorted((re.escape(k) for k in _ZAHLWORT), key=len, reverse=True)) + r")"
+_ADS_RE = re.compile(r"(?:ADSs?|ADRs?|American\s+Depositary\s+(?:Shares?|Receipts?))\W[^.;:]{0,80}?"
+                     r"(?:represents?|representing|equal(?:s|ling|ing)?\s+to|evidenc(?:es|ing))\s+(?:the\s+right\s+to\s+receive\s+)?"
+                     + _NUM + r"\s*(?:\(\s*[\d./]+\s*\)\s*)?(?:of\s+(?:one|a|an)\s+)?(?:[\w-]+\s+){0,5}?shares?\b", re.I)
+
+
+def _zahl(x: str) -> float | None:
+    x = x.lower().strip()
+    if x in _ZAHLWORT:
+        return float(_ZAHLWORT[x])
+    try:
+        if "/" in x:
+            a, b = x.split("/")
+            return float(a) / float(b) if float(b) else None
+        return float(x)
+    except ValueError:
+        return None
+
+
+def _ads_werte(txt: str) -> list[float]:
+    return [v for v in (_zahl(m.group(1)) for m in _ADS_RE.finditer(txt)) if v and 0.001 <= v <= 10000]
+
+
+def _deckblatt(txt: str) -> str:
+    """Deckblatt des 20-F: Text bis zur Angabe der Wertpapiere nach Section 12(g) und danach bis zum Inhaltsverzeichnis
+    (hoechstens 10.000 Zeichen; ohne Inhaltsverzeichnis 4.000)."""
+    m = re.search(r"registered\s+(?:or\s+to\s+be\s+registered\s+)?pursuant\s+to\s+Section\s+12\s*\(\s*g\s*\)", txt[:80000], re.I)
+    if not m:
+        return txt[:30000]
+    toc = re.search(r"TABLE\s+OF\s+CONTENTS", txt[m.end(): m.end() + 10000])   # Fussnoten unter der Tabelle (TSMC: "* ... ADS")
+    return txt[: m.end() + (toc.start() if toc else 4000)]
+
+
+def ads_aus_text(deck: str, werte: list[float], ads_erw: int, beendet: bool) -> dict:
+    """ADS-Verhaeltnis (Aktien je ADS) aus dem 20-F. Vorrang hat das Deckblatt (Stand des Berichts): dort genannte
+    Verhaeltnisse muessen eindeutig sein. Nennt das Deckblatt keine ADS/ADR/Depositary, sind die Aktien direkt gelistet
+    (1:1). Sonst Mehrheit (mindestens 60 %) aller Fundstellen im Bericht. Unklar -> r = None (nur Kurs)."""
+    from collections import Counter
+    if beendet:
+        return {"r": 1.0, "art": "ADR-Programm beendet, Aktien direkt gelistet"}
+    dw = sorted({round(v, 6) for v in _ads_werte(deck)})
+    if len(dw) == 1:
+        return {"r": float(dw[0]), "art": "Deckblatt des 20-F"}
+    if len(dw) > 1:
+        return {"r": None, "art": "Deckblatt nennt mehrere Verhältnisse: " + ", ".join(f"{v:g}" for v in dw)}
+    deck_da = bool(re.search(r"Title\s+of\s+(?:each|the)\s+class", deck, re.I))   # Tabelle der gelisteten Wertpapiere gefunden
+    if deck_da and not re.search(r"\b(?:ADSs?|ADRs?|Depositary)\b", deck, re.I):
+        return {"r": 1.0, "art": "Deckblatt ohne ADS (Aktien direkt gelistet)"}
+    if not werte:
+        return {"r": None, "art": f"ADS erwähnt ({ads_erw}×), Verhältnis nicht gefunden"}
+    c = Counter(round(v, 6) for v in werte)
+    v, n = c.most_common(1)[0]
+    if n / len(werte) < 0.6:
+        return {"r": None, "art": "widersprüchlich: " + ", ".join(f"{k:g} ({m}×)" for k, m in c.most_common(4))}
+    return {"r": float(v), "art": f"Text des 20-F ({n} von {len(werte)} Fundstellen)"}
+
+
+def ads_verhaeltnis(cik: int) -> dict:
+    """ADS-Verhaeltnis aus dem juengsten 20-F (Hauptdokument bei der SEC), je Bericht dauerhaft zwischengespeichert
+    (Deckblatt und Fundstellen, damit die Auswertung ohne neuen Abruf wiederholbar ist)."""
+    import html as _html
+    f20 = submission(cik, mit_f20=True).get("f20")
+    if not f20:
+        return {"r": None, "art": "kein 20-F in den jüngsten Meldungen"}
+    acc, doc, datum = f20
+    p = CACHE / "ads" / f"{cik}_{acc}.json"
+    if p.exists():
+        roh = json.loads(p.read_text())
+    else:
+        raw = firmen._get(f"https://www.sec.gov/Archives/edgar/data/{cik}/{acc.replace('-', '')}/{doc}", firmen.SEC_UA)
+        h = re.sub(r"<ix:header>.*?</ix:header>", " ", raw.decode("utf-8", "ignore"), flags=re.S | re.I)   # verdeckte XBRL-Angaben
+        txt = re.sub(r"\s+", " ", _html.unescape(re.sub(r"<[^>]+>", " ", h)))
+        roh = {"anfang": txt[:80000], "werte": _ads_werte(txt),
+               "ads_erw": len(re.findall(r"\b(?:ADSs?|ADRs?|American\s+Depositary)\b", txt, re.I)),
+               "beendet": bool(re.search(r"terminat\w*\s+(?:its|the|our)\s+(?:ADR|ADS|American\s+Depositary)", txt, re.I)
+                               and re.search(r"direct(?:ly)?\s+list", txt, re.I)),
+               "acc": acc, "datum": datum}
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(json.dumps(roh))
+    return {**ads_aus_text(_deckblatt(roh["anfang"]), roh["werte"], roh["ads_erw"], roh["beendet"]), "acc": roh["acc"], "datum": roh["datum"]}
+
+
+def ads_tabelle(neu: pd.DataFrame) -> dict[int, dict]:
+    """ADS-Verhaeltnis je 20-F-Firma (Zwischenspeicher je Bericht; neu nur bei einem neuen 20-F)."""
+    out, t0 = {}, time.time()
+    for c in neu.loc[neu["form"] == "20-F", "cik"]:
+        try:
+            out[int(c)] = ads_verhaeltnis(int(c))
+        except Exception as e:
+            out[int(c)] = {"r": None, "art": f"20-F nicht lesbar ({type(e).__name__})"}
+    n = sum(1 for v in out.values() if v.get("r"))
+    print(f"  ADS-Verhältnis: {n} von {len(out)} 20-F-Firmen · {time.time() - t0:.0f} s", flush=True)
     return out
 
 
@@ -309,13 +418,18 @@ def fuellen(neu: pd.DataFrame) -> None:
 
     def eine(r):
         try:
+            v = (ads.get(int(r.cik)) or {}).get("r") if r.form == "20-F" else None
+            if v:
+                _ads_anwenden(int(r.cik), v)
             firmen.fundamentals(int(r.cik), refresh=False)
             reps = berichte.all_reports(int(r.cik))
             if reps:
                 berichte.filing_tables(reps[-1].get("cik", int(r.cik)), reps[-1]["acc"])
         except Exception as e:
             print(f"  ! {r.ticker}: {type(e).__name__}: {str(e)[:80]}", flush=True)
-    neu = neu[neu["form"].isin(["10-K", "40-F"])]   # 20-F und Firmen ohne Jahresbericht: nur Kurs, keine SEC-Zahlen
+    ads = _G.get("ads", {})   # 20-F nur mit gefundenem ADS-Verhaeltnis; Firmen ohne Jahresbericht: nur Kurs
+    mit_ads = pd.Series([bool((ads.get(int(c)) or {}).get("r")) for c in neu["cik"]], index=neu.index)
+    neu = neu[neu["form"].isin(["10-K", "40-F"]) | ((neu["form"] == "20-F") & mit_ads)]
     _G["fuell_rows"], _G["fuell_eine"] = list(neu.itertuples()), eine
     import multiprocessing as mp
     with mp.get_context("fork").Pool(WORKERS) as pool:
@@ -328,10 +442,10 @@ def _fuell_eine(i: int) -> None:
     _G["fuell_eine"](_G["fuell_rows"][i])
 
 
-def preise(tickers: list[str], paket: int = 400):
+def preise(tickers: list[str], paket: int = 400, cache: Path | None = None):
     """Kurse wie firmen.prices, in Paketen (Yahoo); fehlgeschlagene Pakete aus dem gespeicherten Vortag."""
     import pickle
-    p = CACHE / "preise.pkl"
+    p = (cache or CACHE) / "preise.pkl"
     alt = pickle.loads(p.read_bytes()) if p.exists() else None
     teile, fehl = [], []
     for i in range(0, len(tickers), paket):
@@ -366,10 +480,10 @@ def preise(tickers: list[str], paket: int = 400):
     return close, splits, last, last_d, fehl
 
 
-def schaetzungen(tickers: list[str], heute: str, hoechstens: int = 1500) -> dict[str, float]:
+def schaetzungen(tickers: list[str], heute: str, hoechstens: int = 1500, cache: Path | None = None) -> dict[str, float]:
     """Analystenschaetzung (Yahoo, wie firmen.forward_eps) je Firma hoechstens alle FWD_ALTER_TAGE neu, je Lauf
     hoechstens `hoechstens` Firmen (Drosselung durch Yahoo); Rest aus dem Zwischenspeicher."""
-    p = CACHE / "schaetzungen.json"
+    p = (cache or CACHE) / "schaetzungen.json"
     st = json.loads(p.read_text()) if p.exists() else {}
     grenze = (pd.Timestamp(heute) - pd.Timedelta(days=FWD_ALTER_TAGE)).strftime("%Y-%m-%d")
     faellig = sorted((t for t in tickers if st.get(t, {}).get("d", "") <= grenze), key=lambda t: st.get(t, {}).get("d", ""))
@@ -394,14 +508,15 @@ def schaetzungen(tickers: list[str], heute: str, hoechstens: int = 1500) -> dict
     return out
 
 
-def kurse_us(tickers: list[str], close_m: pd.DataFrame, t0: float) -> tuple[dict, dict, list[str]]:
+def kurse_us(tickers: list[str], close_m: pd.DataFrame, t0: float, cache: Path | None = None, achse: str = "USX",
+             tz: str = "America/New_York") -> tuple[dict, dict, list[str]]:
     """Kurscharts der neuen Firmen ohne Minutenkurse: 1 Tag und 1 Woche aus Tageskursen (Zwischenspeicher, je Lauf nur
     der letzte Monat neu), 1 bis 12 Monate aus den Monatsschlusskursen (Yahoo, schon fuer die Kennzahlen geladen).
     Eigene Zeitachse "USX" (Seite: kurse_us_index.json). Format wie kurse.py (encode)."""
     import pickle
 
     import kurse
-    p = CACHE / "tageskurse.pkl"
+    p = (cache or CACHE) / "tageskurse.pkl"
     tag = pickle.loads(p.read_bytes()) if p.exists() else pd.DataFrame()
     hinweise = []
     neu_t = [t for t in tickers if t not in tag.columns]
@@ -444,17 +559,17 @@ def kurse_us(tickers: list[str], close_m: pd.DataFrame, t0: float) -> tuple[dict
                 per_t[t][iv] = e
     for t in per_t:
         if per_t[t]:
-            per_t[t]["g"] = "USX"
-    return per_t, {"USX": {"tz": "America/New_York", "intervals": achsen}}, hinweise
+            per_t[t]["g"] = achse
+    return per_t, {achse: {"tz": tz, "intervals": achsen}}, hinweise
 
 
 _G: dict = {}
 
 
 ADS_HINWEIS = ("Ausländische Firma (SEC-Formular 20-F), in den USA meist als ADS gehandelt: Wie viele Aktien ein ADS "
-               "verbrieft, steht bei der SEC nicht einheitlich maschinenlesbar (z. B. TSMC 1 ADS = 5 Aktien, Toyota 1 ADS = "
-               "10 Aktien). Ohne geprüftes Verhältnis wären KGV, Börsenwert und alle Werte je Aktie falsch – deshalb hier vorerst "
-               "nur der Kurschart")
+               "verbrieft, ließ sich aus dem Jahresbericht nicht sicher bestimmen bzw. nicht gegenprüfen. Ohne geprüftes "
+               "Verhältnis wären KGV, Börsenwert und alle Werte je Aktie falsch – deshalb hier nur der Kurschart")
+ADS_GEGENPROBE = (0.6, 1.67)
 FREMD_HINWEIS = "Bericht in {w} – Beträge mit den Kursen der US-Notenbank in Dollar umgerechnet"
 
 
@@ -464,11 +579,54 @@ class _Zeile:
         self.__dict__.update(neu)
 
 
+def _ads_anwenden(cik: int, v: float) -> None:
+    """ADS-Verhaeltnis setzen; der SEC-Zwischenspeicher der Firma ist je Verhaeltnis umgerechnet - wurde er mit einem
+    anderen (oder ohne) Verhaeltnis gefuellt, neu laden (Merker cache/alle_us/ads_used/<cik>.json)."""
+    firmen.ADS_RATIO[cik] = v
+    p = CACHE / "ads_used" / f"{cik}.json"
+    if not p.exists() or json.loads(p.read_text()) != v:
+        if not (v == 1.0 and not p.exists() and (firmen.SEC_DIR / f"{cik}.json").exists()):   # 1:1 = wie bisher gefuellt
+            firmen.fundamentals(cik, refresh=True)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(json.dumps(v))
+
+
+def _nur_kurs_20f(r, grund: str) -> tuple:
+    rec, ent, _ = firmen.firma_rechnen(_Zeile(r, form="20-F ohne ADS-Verhältnis"), _G)
+    rec["hint"] = ADS_HINWEIS + (f" ({grund})" if grund else "")
+    return rec, ent, ("ads", f"{r.ticker} (20-F)")
+
+
+def _eine_20f(r) -> tuple:
+    """20-F: Kennzahlen nur mit ADS-Verhaeltnis aus dem Bericht (ads_verhaeltnis) UND Gegenprobe: Boersenwert aus
+    SEC-Aktienzahl / Verhaeltnis x Kurs muss zum Boersenwert aus der Yahoo-Aktienzahl x Kurs passen (Faktor 0,6-1,67).
+    Ohne Yahoo-Aktienzahl nur bei eindeutiger Angabe auf dem Deckblatt bzw. direkt gelisteten Aktien."""
+    a = (_G.get("ads") or {}).get(int(r.cik)) or {}
+    v = a.get("r")
+    if not v:
+        return _nur_kurs_20f(r, a.get("art") or "")
+    _ads_anwenden(int(r.cik), v)
+    rec, ent, fehler = firmen.firma_rechnen(r, _G)
+    if fehler:
+        return _nur_kurs_20f(r, "keine auswertbaren Jahreszahlen bei der SEC")
+    sh, px, mc = firmen.SHARES_YAHOO.get(r.ticker), rec.get("px"), rec.get("mcap")
+    stark = not a.get("art", "").startswith("Text")
+    if sh and px and mc:
+        f = mc / (sh * px / 1e9)
+        if not ADS_GEGENPROBE[0] <= f <= ADS_GEGENPROBE[1]:
+            return _nur_kurs_20f(r, f"ADS-Verhältnis {v:g} laut 20-F passt nicht zur Aktienzahl bei Yahoo (Börsenwert Faktor {f:.2f})")
+        probe = "gegengeprüft mit der Aktienzahl bei Yahoo"
+    elif stark:
+        probe = "ohne Gegenprobe (keine Aktienzahl bei Yahoo)"
+    else:
+        return _nur_kurs_20f(r, "Verhältnis nur im Text gefunden, keine Gegenprobe möglich")
+    rec["note"] = (rec.get("note") or "") + f". ADS-Verhältnis: 1 ADS = {v:g} Aktien ({a.get('art')}, 20-F vom {a.get('datum')}), {probe}"
+    return rec, ent, None
+
+
 def _eine(r) -> tuple:
-    if r.form == "20-F":   # ADS-Verhaeltnis ungeprueft: nur Kurs (firma_rechnen ohne Jahreszahlen), eigener Hinweis
-        rec, ent, _ = firmen.firma_rechnen(_Zeile(r, form="20-F ohne ADS-Verhältnis"), _G)
-        rec["hint"] = ADS_HINWEIS
-        return rec, ent, ("ads", f"{r.ticker} (20-F)")
+    if r.form == "20-F":
+        return _eine_20f(r)
     rec, ent, fehler = firmen.firma_rechnen(r, _G)
     vers = _G.get("versucht", {})
     if (fehler and r.form == "10-K" and int(r.cik) not in firmen.FOREIGN_CIKS
@@ -540,6 +698,7 @@ def main(fuellen_nur: bool = False, probe: int = 0) -> int:
     fw = {"fremd": fw, "versucht": {}} if isinstance(fw, list) else fw
     firmen.FOREIGN_CIKS.update(fw.get("fremd", []))
     vers = fw.get("versucht", {})
+    _G["ads"] = ads_tabelle(neu)
     if fuellen_nur:
         fuellen(neu)
         return 0

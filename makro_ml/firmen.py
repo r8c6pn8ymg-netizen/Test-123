@@ -306,7 +306,11 @@ HSI_URL = "https://en.wikipedia.org/wiki/Hang_Seng_Index"
 # Boersenkuerzel (Yahoo-Endung) -> Handelswaehrung; nur Ticker mit diesen Endungen sind auslaendische Heimatboersen
 # (US-Gattungen wie BRK.B haben ebenfalls einen Punkt)
 EXCH_CUR = {"DE": "EUR", "PA": "EUR", "AS": "EUR", "MI": "EUR", "MC": "EUR", "BR": "EUR", "HE": "EUR",
-            "T": "JPY", "HK": "HKD"}
+            "T": "JPY", "HK": "HKD",
+            # weitere europaeische Heimatboersen (alle_eu.py); London notiert meist in Pence (GBp)
+            "L": "GBp", "SW": "CHF", "ST": "SEK", "CO": "DKK", "OL": "NOK", "VI": "EUR", "LS": "EUR", "IR": "EUR",
+            "WA": "PLN", "AT": "EUR"}
+TICKER_CUR: dict[str, str] = {}   # Handelswaehrung je Ticker, wenn sie von der ueblichen der Boerse abweicht (alle_eu.py)
 # Nikkei 225: Branchen-Abschnitte der Wikipedia-Liste (Nikkei-Branchen) -> GICS-Sektor
 N225_GICS = {"Air transport": "Industrials", "Automotive": "Consumer Discretionary", "Banking": "Financials",
              "Chemicals": "Materials", "Communications": "Communication Services", "Construction": "Industrials",
@@ -649,7 +653,11 @@ FOREIGN_FORMS = {"20-F": "10-K", "20-F/A": "10-K/A", "40-F": "10-K", "40-F/A": "
 # Waehrung -> (FRED-Reihe, Reihe in Waehrung je Dollar?)
 FX_FRED = {"EUR": ("DEXUSEU", False), "GBP": ("DEXUSUK", False), "CNY": ("DEXCHUS", True), "CAD": ("DEXCAUS", True),
            "CHF": ("DEXSZUS", True), "JPY": ("DEXJPUS", True), "AUD": ("DEXUSAL", False), "SEK": ("DEXSDUS", True),
-           "DKK": ("DEXDNUS", True), "HKD": ("DEXHKUS", True), "KRW": ("DEXKOUS", True), "INR": ("DEXINUS", True)}
+           "DKK": ("DEXDNUS", True), "HKD": ("DEXHKUS", True), "KRW": ("DEXKOUS", True), "INR": ("DEXINUS", True),
+           # weitere Berichtswaehrungen von 20-F-Firmen (alle_us.py)
+           "TWD": ("DEXTAUS", True), "BRL": ("DEXBZUS", True), "MXN": ("DEXMXUS", True), "ZAR": ("DEXSFUS", True),
+           "SGD": ("DEXSIUS", True), "THB": ("DEXTHUS", True), "MYR": ("DEXMAUS", True), "NZD": ("DEXUSNZ", False),
+           "NOK": ("DEXNOUS", True), "LKR": ("DEXSLUS", True)}
 # Gehandeltes ADS = so viele Stammaktien (Quelle: Deckblatt bzw. Depotbank-Angaben im 20-F)
 ADS_RATIO = {1737806: 4.0,   # PDD Holdings: 1 ADS = 4 Stammaktien der Klasse A (20-F, Item 12.D)
              1333141: 0.5}   # Fresenius Medical Care: 2 ADS = 1 Aktie (20-F 2025; SAP 1:1, Qiagen ohne ADS)
@@ -694,6 +702,7 @@ IFRS_MAP = {
     "SellingExpense": ["DistributionCosts", "SellingExpense"],
 }
 _FX_CACHE: dict[str, pd.Series] = {}
+FX_EZB = ("PLN", "CZK", "HUF", "ISK", "RON", "BGN", "TRY", "ILS", "IDR", "PHP")   # nur EZB-Referenzkurse (keine FRED-Tagesreihe)
 
 
 def usd_per(cur: str) -> pd.Series | None:
@@ -702,7 +711,15 @@ def usd_per(cur: str) -> pd.Series | None:
         return None
     if cur not in _FX_CACHE:
         sid, inv = FX_FRED.get(cur, (None, False))
-        if sid is None:
+        if sid is None and cur in FX_EZB:   # ohne FRED-Reihe: EZB-Referenzkurse (Dollar je Euro / Waehrung je Euro)
+            try:
+                usd, frd = ds.ecb("EXR", "D.USD.EUR.SP00.A"), ds.ecb("EXR", f"D.{cur}.EUR.SP00.A")
+                r = (usd / frd.reindex(usd.index)).dropna()
+                r.index = pd.DatetimeIndex(r.index)
+                _FX_CACHE[cur] = r[r > 0]
+            except Exception:
+                _FX_CACHE[cur] = pd.Series(dtype=float)
+        elif sid is None:
             _FX_CACHE[cur] = pd.Series(dtype=float)
         else:
             s = ds.fred(sid, False).dropna()
@@ -827,7 +844,9 @@ def _yahoo_tables(ticker: str, refresh: bool = False) -> dict:
     try:
         import yfinance as yf
         tk = yf.Ticker(ticker)
-        out = {"cur": tk.info.get("financialCurrency"), "fetched": pd.Timestamp.now(tz="UTC").strftime("%Y-%m-%d")}
+        info = tk.info
+        out = {"cur": info.get("financialCurrency"), "sector": info.get("sector"), "country": info.get("country"),
+               "fetched": pd.Timestamp.now(tz="UTC").strftime("%Y-%m-%d")}
         for k in ("income_stmt", "balance_sheet", "cashflow", "quarterly_income_stmt", "quarterly_balance_sheet",
                   "quarterly_cashflow"):
             df = getattr(tk, k)
@@ -1610,15 +1629,18 @@ def prices_usd(close: pd.DataFrame, last: pd.Series, last_d: pd.Series) -> list[
     by_cur: dict[str, list[str]] = {}
     for t in close.columns:
         x = exch(t)
-        if x and PX_CUR.get(x, "USD") != "USD":
-            by_cur.setdefault(PX_CUR[x], []).append(t)
+        cur = TICKER_CUR.get(t) or (PX_CUR.get(x, "USD") if x else "USD")
+        if cur != "USD":
+            by_cur.setdefault(cur, []).append(t)
     for cur, ts in by_cur.items():
-        sym = f"{cur}USD=X"
+        faktor = 0.01 if cur == "GBp" else 1.0   # Pence -> Pfund
+        sym = f"{cur.upper()}USD=X"
         fm = yf.download(sym, period="max", interval="1mo", auto_adjust=False, progress=False)["Close"]
         fd = yf.download(sym, period="1mo", interval="1d", auto_adjust=False, progress=False)["Close"]
         fm, fd = (x.iloc[:, 0] if isinstance(x, pd.DataFrame) else x for x in (fm, fd))
         for x in (fm, fd):
             x.index = pd.DatetimeIndex(x.index).tz_localize(None) if getattr(x.index, "tz", None) else pd.DatetimeIndex(x.index)
+        fm, fd = fm * faktor, fd * faktor
         rate_m = fm.reindex(close.index)
         for t in ts:
             close[t] = close[t] * rate_m
