@@ -5,14 +5,14 @@ const { chromium } = require('playwright');
 const fs = require('fs');
 const path = require('path');
 const ROOT = __dirname + path.sep;
-const GZ_FEHLER = [];   // gepackte Fassungen (<datei>.json.gz) muessen genau der .json entsprechen (veroeffentlicht wird .gz)
+const GZ_FEHLER = [];   // gepackte Fassungen (<ordner>_gz/<datei>.json) muessen genau der .json entsprechen (veroeffentlicht wird _gz)
 for (const d of ['firmen_us', 'kurse_us', 'firmen_eu', 'kurse_eu', 'insider_us']) {
   const dir = ROOT + 'output/' + d;
   if (!fs.existsSync(dir)) continue;
   for (const f of fs.readdirSync(dir).filter(x => x.endsWith('.json'))) {
-    const g = dir + '/' + f + '.gz';
+    const g = dir + '_gz/' + f;
     if (!fs.existsSync(g)) GZ_FEHLER.push(`${d}/${f}: gepackte Fassung fehlt`);
-    else if (!require('zlib').gunzipSync(fs.readFileSync(g)).equals(fs.readFileSync(dir + '/' + f))) GZ_FEHLER.push(`${d}/${f}: gepackte Fassung weicht ab`);
+    else if (!require('zlib').gunzipSync(Buffer.from(JSON.parse(fs.readFileSync(g, 'utf8')).gzip_base64, 'base64')).equals(fs.readFileSync(dir + '/' + f))) GZ_FEHLER.push(`${d}/${f}: gepackte Fassung weicht ab`);
   }
 }
 (async () => {
@@ -33,8 +33,9 @@ for (const d of ['firmen_us', 'kurse_us', 'firmen_eu', 'kurse_eu', 'insider_us']
         const f = new URL(r.request().url()).pathname.slice(1);
         const file = f === 'index.html' ? ROOT + 'cockpit.html' : f === 'strategie.js' || f === 'portfolio.js' ? ROOT + f : ROOT + 'output/' + f;
         if (!fs.existsSync(file)) return r.fulfill({ status: 404, body: '' });
-        if (/^(firmen_us|kurse_us|firmen_eu|kurse_eu|insider_us)\/.*\.json$/.test(f) && fs.existsSync(file + '.gz')) errs.push(`Seite lädt ${f} ungepackt statt ${f}.gz (Entpacken gescheitert?)`);
-        r.fulfill({ body: fs.readFileSync(file), contentType: f.endsWith('.json') ? 'application/json' : f.endsWith('.gz') ? 'application/gzip' : f.endsWith('.js') ? 'text/javascript' : 'text/html; charset=utf-8' });
+        const gzf = f.replace(/^(firmen_us|kurse_us|firmen_eu|kurse_eu|insider_us)\//, '$1_gz/');
+        if (gzf !== f && fs.existsSync(ROOT + 'output/' + gzf)) errs.push(`Seite lädt ${f} ungepackt statt ${gzf} (Entpacken gescheitert?)`);
+        r.fulfill({ body: fs.readFileSync(file), contentType: f.endsWith('.json') ? 'application/json' : f.endsWith('.js') ? 'text/javascript' : 'text/html; charset=utf-8' });
       });
       if (tab === 'anleihen') await p.addInitScript(() => { try { if (!sessionStorage.getItem('pc_an')) { sessionStorage.setItem('pc_an', '1'); localStorage.setItem('mlc_fi_art', 'anleihen'); } } catch (e) {} });   // Unternehmensbewertung -> Umschalter "Anleihen"
       await p.goto('http://cockpit.test/index.html' + (FX && VIEW !== 'offiziell' ? '?ansicht=' + VIEW : '') + '#' + (tab === 'anleihen' ? 'firmen' : tab));  // offiziell = ohne Parameter (Standard)

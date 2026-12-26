@@ -2047,18 +2047,16 @@ window.renderFirmen = async function () {
   renderSig();
   $('#fiIdx').addEventListener('change', e => { SELI = e.target.value; store.set('idx', SELI); fillIdx(); renderSig(); renderFairAll(); if (CUR && CUR.t) document.querySelectorAll('#fiFairAll tr.fi-row').forEach(tr => tr.classList.toggle('sel', tr.dataset.t === CUR.t)); });
   const cache = new Map();
-  // Grosse Dateien (weitere US-Aktien, Europa, Insider aller US-Aktien) liegen gzip-gepackt als <datei>.json.gz vor
-  // (Groessengrenze der Seite); entpackt im Browser. Ohne .gz-Datei: die ungepackte .json (z. B. lokale Pruefung).
+  // Grosse Dateien (weitere US-Aktien, Europa, Insider aller US-Aktien) liegen gzip-gepackt (Base64) unter
+  // <ordner>_gz/<datei>.json vor (Groessengrenze der Seite); entpackt im Browser. Ohne sie: die ungepackte Datei.
   window.ladeGz = window.ladeGz || (async pfad => {
     try {
-      const r = await fetch(pfad + '.gz', { cache: 'no-store' });
+      const r = await fetch(pfad.replace(/^([^/]+)\//, '$1_gz/'), { cache: 'no-store' });
       if (r.ok) {
-        const b = new Uint8Array(await r.arrayBuffer());
-        if (b[0] === 0x1f && b[1] === 0x8b) {   // noch gepackt (sonst hat der Browser schon entpackt)
-          const s = new Blob([b]).stream().pipeThrough(new DecompressionStream('gzip'));
-          return JSON.parse(await new Response(s).text());
-        }
-        return JSON.parse(new TextDecoder().decode(b));
+        const j = await r.json(), bin = atob(j.gzip_base64), b = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) b[i] = bin.charCodeAt(i);
+        const s = new Blob([b]).stream().pipeThrough(new DecompressionStream('gzip'));
+        return JSON.parse(await new Response(s).text());
       }
     } catch (e) {}
     try { const r = await fetch(pfad, { cache: 'no-store' }); return r.ok ? await r.json() : null; } catch (e) { return null; }

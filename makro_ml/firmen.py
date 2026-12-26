@@ -705,14 +705,26 @@ _FX_CACHE: dict[str, pd.Series] = {}
 FX_EZB = ("PLN", "CZK", "HUF", "ISK", "RON", "BGN", "TRY", "ILS", "IDR", "PHP")   # nur EZB-Referenzkurse (keine FRED-Tagesreihe)
 
 
+def gz_pfad(p):
+    """Gepackte Fassung von <ordner>/<name>.json: <ordner>_gz/<name>.json."""
+    from pathlib import Path
+    p = Path(p)
+    return p.parent.with_name(p.parent.name + "_gz") / p.name
+
+
 def schreibe_mit_gz(p, text: str) -> None:
-    """JSON-Datei schreiben und daneben dieselbe Datei gzip-gepackt (<name>.json.gz, ohne Zeitstempel, also bei gleichem
-    Inhalt byte-gleich). Veroeffentlicht wird die gepackte Fassung (Groessengrenze des Artifacts); die Seite entpackt."""
+    """JSON-Datei schreiben und dieselbe Datei gzip-gepackt (ohne Zeitstempel, also bei gleichem Inhalt byte-gleich) als
+    Base64-Text in einer JSON-Datei unter gz_pfad(p) ({"gzip_base64": ...}). Veroeffentlicht wird die gepackte Fassung
+    (Groessengrenze des Artifacts; .gz-Dateien liefert es Besuchern nicht aus); die Seite entpackt im Browser."""
+    import base64
     import gzip
     from pathlib import Path
     p = Path(p)
     p.write_text(text, encoding="utf-8")
-    p.with_name(p.name + ".gz").write_bytes(gzip.compress(text.encode("utf-8"), 9, mtime=0))
+    g = gz_pfad(p)
+    g.parent.mkdir(parents=True, exist_ok=True)
+    b = base64.b64encode(gzip.compress(text.encode("utf-8"), 9, mtime=0)).decode("ascii")
+    g.write_text(json.dumps({"gzip_base64": b}), encoding="utf-8")
 
 
 def usd_per(cur: str) -> pd.Series | None:

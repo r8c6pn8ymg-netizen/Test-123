@@ -136,11 +136,16 @@ def test_20f_gegenprobe_mit_yahoo(monkeypatch, tmp_path):
 
 
 def test_gepackte_fassung_gleich_und_reproduzierbar(tmp_path):
-    """<datei>.json.gz entpackt = <datei>.json, ohne Zeitstempel (gleicher Inhalt = gleiche Bytes)."""
+    """<ordner>_gz/<datei>.json (gzip, Base64) entpackt = <ordner>/<datei>.json, ohne Zeitstempel (reproduzierbar)."""
+    import base64
     import gzip
-    p = tmp_path / "u00.json"
+    import json
+    (tmp_path / "firmen_us").mkdir()
+    p = tmp_path / "firmen_us" / "u00.json"
     firmen.schreibe_mit_gz(p, '{"firms":[{"t":"ÄÖ"}]}')
-    a = (tmp_path / "u00.json.gz").read_bytes()
-    assert gzip.decompress(a) == p.read_bytes() == '{"firms":[{"t":"ÄÖ"}]}'.encode("utf-8")
+    g = tmp_path / "firmen_us_gz" / "u00.json"
+    assert firmen.gz_pfad(p) == g
+    a = g.read_bytes()
+    assert gzip.decompress(base64.b64decode(json.loads(a)["gzip_base64"])) == p.read_bytes() == '{"firms":[{"t":"ÄÖ"}]}'.encode("utf-8")
     firmen.schreibe_mit_gz(p, '{"firms":[{"t":"ÄÖ"}]}')
-    assert (tmp_path / "u00.json.gz").read_bytes() == a
+    assert g.read_bytes() == a
