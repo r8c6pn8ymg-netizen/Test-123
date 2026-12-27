@@ -296,3 +296,94 @@ def test_rueckblick_mit_krypto_gegen_python():
     # Start begrenzt durch den Kursbeginn der Krypto (kein Jahresbericht noetig), nicht durch fehlende Berichte
     assert j["start"] == "2016-05" and j["flags"]["lim"] == ["BTC-USD"]
     assert "BTC-USD" not in j["flags"]["mktApprox"] and "BTC-USD" not in j["flags"]["gewZero"]
+
+
+# ---------------------------------------------------------------- Markowitz, Kapitalmarktlinie, Wertpapierlinie
+def _rmat(k=5, t=120, seed=11):
+    rng = np.random.default_rng(seed)
+    f = rng.normal(0.006, 0.04, t)                               # gemeinsamer Marktfaktor
+    R = np.array([0.002 + 0.001 * i + (0.6 + 0.2 * i) * f + rng.normal(0, 0.03 + 0.01 * i, t) for i in range(k)])
+    return R, f
+
+
+def test_simplex_projektion_und_mvp_gegen_scipy():
+    j = js("mv", op2="proj", v=[0.5, 0.8, -0.2])
+    assert j == pytest.approx([0.35, 0.65, 0.0])
+    R, _ = _rmat()
+    j = js("mv", op2="mvp", R=R.tolist())
+    w = np.array(j)
+    assert w.min() >= 0 and w.sum() == pytest.approx(1, abs=1e-12)
+    S = np.cov(R, ddof=1)
+    ref = PR.mvp(R)
+    assert w @ S @ w == pytest.approx(ref @ S @ ref, rel=1e-6)      # gleiche minimale Varianz
+    assert np.abs(w - ref).max() < 2e-3
+
+
+def test_tangentialportfolio_gegen_scipy():
+    R, _ = _rmat(seed=5)
+    rf = 0.002
+    w = np.array(js("mv", op2="tan", R=R.tolist(), rf=rf))
+    ref = PR.tangency(R, rf)
+    mu, S = R.mean(axis=1), np.cov(R, ddof=1)
+    sh = lambda x: (x @ mu - rf) / np.sqrt(x @ S @ x)          # noqa: E731
+    assert w.min() >= 0 and w.sum() == pytest.approx(1, abs=1e-12)
+    assert sh(w) >= sh(ref) - 1e-6                              # mindestens so gut wie scipy
+    assert sh(w) >= sh(np.full(len(mu), 1 / len(mu)))          # besser als 1/N in der Stichprobe
+    # alle Werte unter dem Zins: Minimum-Varianz
+    w2 = np.array(js("mv", op2="tan", R=(R - 0.05).tolist(), rf=rf))
+    assert np.abs(w2 - PR.mvp(R)).max() < 2e-3
+
+
+def test_effizienzlinie_monoton_und_mit_mvp_tangente():
+    R, _ = _rmat(k=6, seed=8)
+    j = js("mv", op2="frontier", R=R.tolist(), rf=0.002)
+    vol = [p["vol"] for p in j["pts"]]
+    assert vol == sorted(vol) and len(j["pts"]) >= 10
+    assert j["mvp"]["vol"] == pytest.approx(min(vol), rel=1e-6)
+    # kein Punkt der Linie hat eine hoehere Sharpe Ratio (Monatsmittel, rf 0,2 %) als die Tangente
+    sh = lambda p: (p["mean"] - 0.002) / p["sd"]                # noqa: E731
+    assert sh(j["tan"]) >= max(sh(p) for p in j["pts"]) - 1e-6
+
+
+def test_wertpapierlinie_gegen_numpy():
+    R, f = _rmat(k=4, seed=3)
+    rf = np.full(R.shape[1], 0.0025)
+    rf[::7] = 0.002
+    j = js("mv", op2="sml", R=R.tolist(), mkt=f.tolist(), rf=rf.tolist())
+    ref = PR.sml(R, f, rf)
+    assert j["n"] == R.shape[1] and j["mktEx"] == pytest.approx(ref["mktEx"]) and j["rf"] == pytest.approx(ref["rf"])
+    for a, b in zip(j["items"], ref["items"]):
+        for k in ("beta", "betaSe", "alpha", "alphaT", "ex"):
+            assert a[k] == pytest.approx(b[k], rel=1e-9, abs=1e-12)
+    # Zerlegung: Ueberrendite = Alpha + Beta x Marktueberrendite
+    for a in j["items"]:
+        assert a["ex"] == pytest.approx(a["alpha"] + a["beta"] * j["mktEx"], abs=1e-12)
+    m = js("mv", op2="sml", R=[f.tolist()], mkt=f.tolist(), rf=rf.tolist())["items"][0]
+    assert m["beta"] == pytest.approx(1) and m["alpha"] == pytest.approx(0, abs=1e-12)
+
+
+def test_risikoloser_zins_nur_aus_dem_vormonat():
+    t = ["2020-01-03", "2020-01-31", "2020-02-14", "2020-03-31", "2020-05-01"]
+    y = [1.2, 1.5, 1.8, 0.1, 0.2]
+    j = js("mv", op2="rf", t=t, y=y, months=["2020-01", "2020-02", "2020-03", "2020-04", "2020-05", "2020-06"])
+    assert j[0] is None                                          # Dezember 2019 unbekannt
+    assert j[1:] == pytest.approx([1.5 / 1200, 1.8 / 1200, 0.1 / 1200, 0.1 / 1200, 0.2 / 1200])
+
+
+def test_markowitz_rueckblick_ohne_blick_in_die_zukunft():
+    R, _ = _rmat(k=4, t=132, seed=9)
+    rf = [0.002] * R.shape[1]
+    own = [0.25] * 4
+    a = js("mv", op2="bt", R=R.tolist(), rf=rf, own=own)
+    R2 = R.copy()
+    R2[:, 120:] = R2[:, 120:] * -3                               # ab Monat 120 alles anders
+    b = js("mv", op2="bt", R=R2.tolist(), rf=rf, own=own)
+    assert a["n"] == 72 and a["win"] == 60
+    # die Monate 60..119 (Test) duerfen sich nicht aendern
+    for k in ("mvp", "tan", "eq", "own"):
+        assert a["series"][k][:60] == pytest.approx(b["series"][k][:60], abs=1e-12)
+    # 1/N und eigene gleiche Gewichte sind dieselbe Strategie
+    assert a["res"]["eq"]["cagr"] == pytest.approx(a["res"]["own"]["cagr"])
+    # Handrechnung 1/N ohne Kosten: monatlich zurueckgesetzt = Mittel der Renditen
+    c = js("mv", op2="bt", R=R.tolist(), rf=rf, own=own, cost=0)
+    assert c["series"]["eq"] == pytest.approx(R[:, 60:].mean(axis=0).tolist(), abs=1e-12)

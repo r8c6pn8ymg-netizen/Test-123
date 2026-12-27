@@ -153,3 +153,34 @@ def test_ff_rang_score_braucht_zwei():
     rk = pd.DataFrame({"fv_dcf": [0.9, np.nan], "ff_er": [0.5, 0.4], "ff_alpha": [0.1, np.nan]})
     s = asig.ff_rang_score(rk)
     assert s.iloc[0] == pytest.approx(0.5) and np.isnan(s.iloc[1])
+
+
+def test_wertpapierlinie_capm_welt_und_ohne_zukunft(monkeypatch):
+    """Rendite = rf + Beta x Marktueberrendite (+ Rauschen): Steigung = Marktpraemie, Abstand nicht deutlich,
+    Achsenabschnitt ~ 0; Gruppen steigen mit dem Beta. Rendite des Monats m ist die von m nach m+1 (Faktoren m+1)."""
+    rng = np.random.default_rng(2)
+    mon = pd.period_range("2005-01", "2016-12", freq="M")
+    mkt = pd.Series(rng.normal(0.006, 0.04, len(mon)), index=mon)
+    f = pd.DataFrame({"Mkt-RF": mkt, "RF": 0.002}, index=mon)
+    monkeypatch.setattr(asig, "ff_faktoren", lambda reg: f)
+    rows = []
+    for i in range(150):
+        b = 0.3 + 1.7 * i / 149
+        for j, m in enumerate(mon[:-1]):
+            rows.append({"monat": m, "t": f"T{i}", "us": True, "ff_beta": b, "ff_n": 60, "mcap": 1000 - i,
+                         "ret": 0.002 + b * mkt.iloc[j + 1] + rng.normal(0, 0.01)})
+    p = pd.DataFrame(rows)
+    w = asig.wertpapierlinie(p)
+    g = w["1990–heute"]
+    assert g["von"] == "2005-01" and g["bis"] == "2016-11" and g["monate"] == len(mon) - 1
+    assert abs(g["steigung"] - g["markt"]) < 0.3 and abs(g["diff_t"]) < 2 and abs(g["achse"]) < 0.3
+    r = [x["rendite"] for x in g["gruppen"]]
+    assert r == sorted(r) and all(abs(x["rendite"] - x["capm"]) < 0.5 for x in g["gruppen"])
+    # Ohne Blick in die Zukunft: Faktoren nach dem Folgemonat des letzten Panelmonats aendern nichts
+    q = p[p["monat"] < mon[-3]]
+    w1 = asig.wertpapierlinie(q)
+    f2 = f.copy()
+    f2.iloc[-2:, 0] = 0.5
+    monkeypatch.setattr(asig, "ff_faktoren", lambda reg: f2)
+    assert asig.wertpapierlinie(q) == w1
+    assert asig.wertpapierlinie(p) != w

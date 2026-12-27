@@ -341,6 +341,151 @@
     return { bins, mu, sd, n, w, tail, tailExp: n * normCdf(-2), skew: m3, exkurt: m4 - 3 };
   }
 
+  // ---------------------------------------------------------------- 4b. Markowitz, Kapitalmarktlinie, Wertpapierlinie
+  // Gemeinsame Monate aller Werte (wie riskReturn, aber bis nMax Monate) und Monatsrenditen inkl. Dividende
+  function returnsMatrix(firms, nMax) {
+    const PX = firms.map(f => monthMap(f.px)), DY = firms.map(f => monthMap(f.dy));
+    const end = firms.map((f, k) => [...PX[k].keys()].sort().pop()).reduce((a, b) => (a < b ? a : b));
+    const months = [];
+    for (let m = end; months.length < nMax; m = addM(m, -1)) {
+      const p = addM(m, -1);
+      if (!firms.every((f, k) => PX[k].has(m) && PX[k].has(p))) break;
+      months.unshift(m);
+    }
+    const R = firms.map((f, k) => months.map(m => { const p = addM(m, -1), dy = DY[k].get(p); return PX[k].get(m) / PX[k].get(p) - 1 + (ok(dy) ? dy / 1200 : 0); }));
+    return { months, R };
+  }
+  // Mittelwerte und Kovarianzmatrix (Stichprobe, n-1) der Spalten von R (K Werte x T Monate)
+  function meanCov(R) {
+    const K = R.length, T = R[0].length, mu = R.map(r => sum(r) / T);
+    const S = R.map((ri, i) => R.map((rj, j) => { let c = 0; for (let t = 0; t < T; t++) c += (ri[t] - mu[i]) * (rj[t] - mu[j]); return c / (T - 1); }));
+    return { mu, S, K, T };
+  }
+  // Euklidische Projektion auf {w >= 0, Summe 1} (Duchi u. a. 2008)
+  function projSimplex(v) {
+    const u = [...v].sort((a, b) => b - a);
+    let c = 0, th = 0;
+    for (let i = 0; i < u.length; i++) { c += u[i]; const t = (c - 1) / (i + 1); if (u[i] - t > 0) th = t; }
+    return v.map(x => Math.max(0, x - th));
+  }
+  const mv = (S, w) => S.map(r => sum(r.map((x, j) => x * w[j])));
+  const dot = (a, b) => sum(a.map((x, i) => x * b[i]));
+  function maxEig(S) {   // groesster Eigenwert (Potenzmethode), fuer die Schrittweite
+    let v = S.map(() => 1), l = 0;
+    for (let i = 0; i < 100; i++) { const y = mv(S, v), n = Math.sqrt(dot(y, y)); if (!(n > 0)) return 0; l = n / Math.sqrt(dot(v, v)); v = y.map(x => x / n); }
+    return l;
+  }
+  // Long-only (keine Leerverkaeufe, Summe 1): maximiere w'mu - gamma/2 w'Sw; gamma = Infinity -> Minimum-Varianz.
+  // Projizierter Gradient mit Beschleunigung (FISTA), Schrittweite 1/(gamma * groesster Eigenwert).
+  function optLong(mu, S, gamma, it, L0) {
+    const K = mu.length, L = L0 || maxEig(S), g = isFinite(gamma) ? gamma : 1, lin = isFinite(gamma) ? 1 : 0;
+    const step = 1 / Math.max(1e-12, g * L);
+    let w = new Array(K).fill(1 / K), y = w.slice(), tk = 1;
+    for (let i = 0; i < (it || 3000); i++) {
+      const Sy = mv(S, y), gr = y.map((_, j) => lin * mu[j] - g * Sy[j]);
+      const wn = projSimplex(y.map((x, j) => x + step * gr[j]));
+      const tn = (1 + Math.sqrt(1 + 4 * tk * tk)) / 2;
+      y = wn.map((x, j) => x + (tk - 1) / tn * (x - w[j]));
+      const d = Math.max(...wn.map((x, j) => Math.abs(x - w[j])));
+      w = wn; tk = tn;
+      if (d < 1e-10) break;
+    }
+    return w;
+  }
+  const sharpeW = (mu, S, w, rf) => { const v = dot(w, mv(S, w)); return v > 0 ? (dot(w, mu) - rf) / Math.sqrt(v) : -Infinity; };
+  // Tangentialportfolio long-only: hoechste Sharpe Ratio (Monatswerte, rf je Monat). Die Sharpe Ratio ist auf dem
+  // Simplex pseudokonkav, solange die Ueberrendite positiv ist: projizierter Gradient mit Rueckwaertssuche.
+  // Liegt kein Wert ueber dem Zins, gibt es keine sinnvolle Tangente: dann Minimum-Varianz.
+  function tangency(mu, S, rf, L0) {
+    if (Math.max(...mu) <= rf) return optLong(mu, S, Infinity, 3000, L0);
+    const K = mu.length, f = w => sharpeW(mu, S, w, rf);
+    let w = new Array(K).fill(1 / K);
+    if (dot(w, mu) <= rf) { w = new Array(K).fill(0); w[mu.indexOf(Math.max(...mu))] = 1; }
+    let fw = f(w), st = 1;
+    for (let i = 0; i < 2000; i++) {
+      const Sw = mv(S, w), v = dot(w, Sw), sd = Math.sqrt(v), ex = dot(w, mu) - rf;
+      const g = mu.map((m, j) => m / sd - ex * Sw[j] / (v * sd));
+      let wn, fn, ok2 = false;
+      for (let k = 0; k < 40; k++) { wn = projSimplex(w.map((x, j) => x + st * g[j])); fn = f(wn); if (fn >= fw - 1e-15) { ok2 = true; break; } st /= 2; }
+      if (!ok2) break;
+      const d = Math.max(...wn.map((x, j) => Math.abs(x - w[j])));
+      w = wn; fw = fn; st *= 2;
+      if (d < 1e-10) break;
+    }
+    return w;
+  }
+  // Effizienzlinie (long-only) aus den Monatsrenditen R: Gewichte entlang gamma, MVP, Tangentialportfolio.
+  // Je Punkt: Kennzahlen der monatlich zurueckgesetzten Mischung ueber dieselben Monate (wie die Punkte im Diagramm).
+  function frontier(R, rf) {
+    const { mu, S } = meanCov(R), L = maxEig(S), T = R[0].length;
+    const port = w => stats(Array.from({ length: T }, (_, t) => sum(w.map((x, k) => x * R[k][t]))));
+    const ws = [];
+    for (let lg = 12; lg >= -4; lg -= 0.4) ws.push(optLong(mu, S, Math.exp(lg), 3000, L));
+    const mvp = optLong(mu, S, Infinity, 5000, L), tan = tangency(mu, S, rf, L);
+    const pts = [mvp, ...ws].map(w => ({ w, ...port(w) })).filter(p => p.mean >= port(mvp).mean - 1e-12);
+    pts.sort((a, b) => a.vol - b.vol);
+    return { mu, S, mvp: { w: mvp, ...port(mvp) }, tan: { w: tan, ...port(tan) }, pts };
+  }
+  // Zinsreihe (Prozent p. a., Datum je Beobachtung) -> risikoloser Monatszins je Monat m = letzter Wert im Vormonat / 1200
+  function rfMonthly(t, y, months) {
+    const last = new Map();
+    t.forEach((d, i) => { if (ok(y[i])) last.set(String(d).slice(0, 7), y[i]); });
+    const ks = [...last.keys()].sort();
+    return months.map(m => {
+      const p = addM(m, -1);
+      let v = null;
+      for (const k of ks) { if (k <= p) v = last.get(k); else break; }
+      return v == null ? null : v / 1200;
+    });
+  }
+  // Rollender Test ausserhalb der Schaetzdaten: alle `every` Monate (Standard 12) neue Gewichte nur aus den win Monaten
+  // davor, dazwischen monatlich auf diese Gewichte zurueckgesetzt. Strategien: Minimum-Varianz, Tangentialportfolio
+  // (beide long-only), 1/N, feste eigene Gewichte; Kosten je Seite auf den umgeschichteten Anteil (mit Drift im Vormonat).
+  function mvBacktest(R, rf, own, win, cost, every) {
+    const K = R.length, T = R[0].length, W = win || 60, c = cost == null ? 0.001 : cost, step = every || 12;
+    if (T < W + 24) return null;
+    const strat = { mvp: [], tan: [], eq: [], own: [] }, prev = {}, turn = { mvp: 0, tan: 0, eq: 0, own: 0 };
+    let w = null;
+    for (let t = W; t < T; t++) {
+      if ((t - W) % step === 0) {   // Neuschaetzung nur mit den win Monaten davor
+        const est = R.map(r => r.slice(t - W, t)), { mu, S } = meanCov(est);
+        const rfe = rf.slice(t - W, t).filter(ok), rfm = rfe.length ? sum(rfe) / rfe.length : 0;
+        const L = maxEig(S);
+        w = { mvp: optLong(mu, S, Infinity, 1500, L), tan: tangency(mu, S, rfm, L), eq: new Array(K).fill(1 / K), own: own };
+      }
+      for (const k of Object.keys(strat)) {
+        const rp = sum(w[k].map((x, j) => x * R[j][t]));
+        let tc = 0;
+        if (prev[k]) { const d = prev[k]; tc = sum(w[k].map((x, j) => Math.abs(x - d[j]))); turn[k] += tc; }
+        strat[k].push(rp - c * tc);
+        const g = 1 + rp; prev[k] = w[k].map((x, j) => (g > 0 ? x * (1 + R[j][t]) / g : x));
+      }
+    }
+    const n = T - W, rfo = rf.slice(W).map(x => (ok(x) ? x : 0)), rfMean = sum(rfo) / n;
+    const out = {};
+    for (const k of Object.keys(strat)) {
+      const s = stats(strat[k]);
+      out[k] = { ...s, sharpeRf: s.sd > 0 ? (s.mean - rfMean) * 12 / s.vol : null, turnPa: turn[k] / n * 12 };
+    }
+    return { n, win: W, every: step, res: out, series: strat };
+  }
+  // Wertpapierlinie (CAPM): je Wert Beta gegen den Markt, mittlere Ueberrendite und Jensens Alpha (je p. a.) mit t-Wert
+  function sml(R, mkt, rf, minN) {
+    const T = mkt.length, ix = Array.from({ length: T }, (_, t) => t).filter(t => ok(mkt[t]) && ok(rf[t]) && R.every(r => ok(r[t])));
+    const n = ix.length;
+    if (n < (minN || 24)) return null;
+    const me = ix.map(t => mkt[t] - rf[t]), mm = sum(me) / n, vm = sum(me.map(x => (x - mm) ** 2));
+    const one = r => {
+      const e = ix.map(t => r[t] - rf[t]), em = sum(e) / n;
+      const b = sum(e.map((x, i) => (x - em) * (me[i] - mm))) / vm, a = em - b * mm;
+      const res = e.map((x, i) => x - a - b * me[i]), s2 = sum(res.map(x => x * x)) / (n - 2);
+      const se = Math.sqrt(s2 * (1 / n + mm * mm / vm));
+      return { beta: b, betaSe: Math.sqrt(s2 / vm), ex: em * 12, alpha: a * 12, alphaT: se > 0 ? a / se : null, r2: 1 - sum(res.map(x => x * x)) / sum(e.map(x => (x - em) ** 2)) };
+    };
+    const rfm = sum(ix.map(t => rf[t])) / n;
+    return { n, rf: rfm * 12, mktEx: mm * 12, items: R.map(one) };
+  }
+
   // ---------------------------------------------------------------- 5. Pruefungen (eigene Faustregeln, im Reiter so gekennzeichnet)
   // w: eigene Gewichte; sectors, countries: je Firma; lam: lambda* (GPO-Regel); mkt: Marktgewichte; ret12: Rendite 12 Monate je Firma
   function checks(o) {
@@ -355,7 +500,8 @@
   }
 
   const API = { sum, norm, noPay, country, addM, monthMap, weights, hhi, effN, activeShare, groupShares, corr, solve, ehsh, rng, expRel,
-    simulate, usable, divVolume, backtest, checks, stats, riskReturn, normPdf, normCdf, histogram };
+    simulate, usable, divVolume, backtest, checks, stats, riskReturn, normPdf, normCdf, histogram,
+    returnsMatrix, meanCov, projSimplex, optLong, tangency, frontier, rfMonthly, mvBacktest, sml };
   if (typeof module !== 'undefined' && module.exports) module.exports = API;
   else root.Portfolio = API;
 })(typeof window !== 'undefined' ? window : this);

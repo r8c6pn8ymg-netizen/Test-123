@@ -213,3 +213,48 @@ def backtest(firms, own=None, reserve=0.0, cost_bp=0.0, reb_month=5, lag=4, ids=
         res[sid] = {"V": V, "cagr": (V[-1] / V[0]) ** (12 / len(r)) - 1, "vol": sd * math.sqrt(12),
                     "sharpe": r.mean() * 12 / (sd * math.sqrt(12)) if sd > 0 else None, "mdd": float(dd)}
     return {"start": _ms(start), "end": _ms(m1), "months": [_ms(m) for m in months], "res": res}
+
+
+# ---------------------------------------------------------------- Markowitz (long-only), Wertpapierlinie
+def _opt_simplex(fun, k: int, x0=None):
+    """Optimierung ueber {w >= 0, Summe 1} mit scipy SLSQP (unabhaengig vom projizierten Gradienten in portfolio.js)."""
+    from scipy.optimize import minimize
+    x0 = np.full(k, 1 / k) if x0 is None else x0
+    r = minimize(fun, x0, method="SLSQP", bounds=[(0, 1)] * k,
+                 constraints=[{"type": "eq", "fun": lambda w: w.sum() - 1}], options={"ftol": 1e-15, "maxiter": 1000})
+    return np.clip(r.x, 0, None) / np.clip(r.x, 0, None).sum()
+
+
+def mvp(R) -> np.ndarray:
+    S = np.cov(np.asarray(R), ddof=1)
+    return _opt_simplex(lambda w: w @ S @ w * 1e4, S.shape[0])
+
+
+def tangency(R, rf: float) -> np.ndarray:
+    R = np.asarray(R)
+    mu, S = R.mean(axis=1), np.cov(R, ddof=1)
+    if mu.max() <= rf:
+        return mvp(R)
+    best = None
+    for x0 in [np.full(len(mu), 1 / len(mu)), np.eye(len(mu))[int(mu.argmax())]]:
+        w = _opt_simplex(lambda w: -(w @ mu - rf) / np.sqrt(w @ S @ w), len(mu), x0)
+        if best is None or (w @ mu - rf) / np.sqrt(w @ S @ w) > (best @ mu - rf) / np.sqrt(best @ S @ best):
+            best = w
+    return best
+
+
+def sml(R, mkt, rf) -> dict:
+    """Beta, mittlere Ueberrendite p. a., Jensens Alpha p. a. und t-Wert je Wert (OLS mit Achsenabschnitt)."""
+    R, mkt, rf = np.asarray(R, float), np.asarray(mkt, float), np.asarray(rf, float)
+    x = mkt - rf
+    X = np.column_stack([np.ones_like(x), x])
+    out = []
+    for r in R:
+        y = r - rf
+        b, *_ = np.linalg.lstsq(X, y, rcond=None)
+        res = y - X @ b
+        s2 = res @ res / (len(y) - 2)
+        se = np.sqrt(s2 * np.linalg.inv(X.T @ X)[0, 0])
+        out.append({"beta": b[1], "betaSe": np.sqrt(s2 * np.linalg.inv(X.T @ X)[1, 1]), "alpha": b[0] * 12,
+                    "alphaT": b[0] / se, "ex": y.mean() * 12})
+    return {"rf": rf.mean() * 12, "mktEx": x.mean() * 12, "items": out}

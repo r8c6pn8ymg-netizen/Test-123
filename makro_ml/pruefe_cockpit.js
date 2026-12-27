@@ -580,6 +580,20 @@ for (const d of ['firmen_us', 'kurse_us', 'firmen_eu', 'kurse_eu', 'insider_us']
         if (rr[0] < 15 || rr[1] < 5 || !rr[2]) errs.push(`Portfolio: Rendite-Risiko (${rr[0]} Punkte) oder Häufigkeit (${rr[1]} Balken) fehlt`);
         await p.locator('#pfRr .pf-pt').first().click({ force: true }); await p.waitForTimeout(150);
         if (!(await ev(() => document.querySelector('#pfRrInfo').textContent)).includes('Risiko')) errs.push('Portfolio: Antippen eines Punkts zeigt nichts');
+        // Zinslinie, Effizienzlinie mit MVP und Tangente, Markowitz-Test gegen 1/N, Wertpapierlinie mit Test seit 1990
+        await p.waitForTimeout(3000);
+        const mv = await ev(() => ({ path: [...document.querySelectorAll('#pfRr svg path')].length, m: [...document.querySelectorAll('#pfRr svg text')].filter(t => /^(MVP|Tangente)$/.test(t.textContent)).length,
+          zins: [...document.querySelectorAll('#pfRr svg text')].some(t => /^Zins \d/.test(t.textContent)), txt: document.querySelector('#pfRrMv').textContent,
+          bt: document.querySelectorAll('#pfMvBt tbody tr').length, btTxt: document.querySelector('#pfMvBt').textContent,
+          sml: document.querySelectorAll('#pfSml .pf-sp').length, smlTxt: document.querySelector('#pfSmlTxt').textContent,
+          wpl: document.querySelectorAll('#pfWpl tbody tr').length, wplTxt: document.querySelector('#pfWpl').textContent }));
+        if (mv.path < 1 || mv.m !== 2) errs.push(`Portfolio: Effizienzlinie (${mv.path} Kurven, ${mv.m} von 2 Marken MVP/Tangente)`);
+        if (!mv.zins || !/Sharpe Ratio = \(Rendite − Zins\)/.test(mv.txt) || /Zinsreihe fehlt/.test(mv.txt)) errs.push('Portfolio: Zinslinie / Sharpe mit Zins fehlt');
+        if (mv.bt !== 4 || !/DeMiguel/.test(mv.btTxt) || /NaN|undefined/.test(mv.btTxt)) errs.push(`Portfolio: Markowitz-Test mit ${mv.bt} statt 4 Zeilen (${mv.btTxt.slice(0, 120)})`);
+        if (mv.sml !== 10 || !/Alpha/.test(mv.smlTxt) || /NaN|undefined/.test(mv.smlTxt)) errs.push(`Portfolio: Wertpapierlinie mit ${mv.sml} statt 10 Punkten`);
+        if (mv.wpl < 3 || !/Frazzini/.test(mv.wplTxt) || /NaN|undefined/.test(mv.wplTxt)) errs.push(`Portfolio: Test der Wertpapierlinie seit 1990 fehlt (${mv.wpl} Zeilen)`);
+        await p.locator('#pfSml .pf-sp').first().click({ force: true }); await p.waitForTimeout(150);
+        if (!(await ev(() => document.querySelector('#pfSmlInfo').textContent)).includes('Beta')) errs.push('Portfolio: Antippen in der Wertpapierlinie zeigt nichts');
         if (!r.warn.includes('Backtest-Illusion') || !r.warn.includes('Überlebende')) errs.push('Portfolio: Warnhinweis Rückblick fehlt');
         await p.fill('#pfSearch', 'SAP'); await p.click('#pfAdd'); await p.fill('#pfSearch', '7203.T'); await p.press('#pfSearch', 'Enter'); await p.waitForTimeout(2000);
         const c2 = await ev(() => [document.querySelectorAll('#pfSel tbody tr').length, [...document.querySelectorAll('#pfOut .pf-card')].find(x => x.textContent.startsWith('Länder'))?.textContent || '']);

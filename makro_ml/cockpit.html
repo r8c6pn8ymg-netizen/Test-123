@@ -401,6 +401,8 @@ textarea { width: 100%; resize: vertical; }
 .pf-btn.pri { background: var(--accent); color: #0b0d12; border-color: var(--accent); font-weight: 700; }
 .pf-scroll { overflow-x: auto; max-width: 100%; }
 .pf-tbl td, .pf-tbl th { white-space: nowrap; }
+.pf-mv th { white-space: normal; vertical-align: bottom; } .pf-mv td:first-child { white-space: normal; font-family: var(--sans); min-width: 80px; } .pf-mv td .dim { font-size: 10.5px; }
+@media (max-width: 560px) { table.rc.pf-mv td, table.rc.pf-mv th { padding: 6px 3px; font-size: 11px; } table.rc.pf-mv th { letter-spacing: .02em; font-size: 9.5px; } }
 .pf-tbl input.pf-w { width: 70px; background: var(--panel-2); color: var(--fg); border: 1px solid var(--line-2); border-radius: 6px; padding: 4px 6px; font: 500 12px var(--mono); }
 .pf-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(250px, 100%), 1fr)); gap: 10px; }
 .pf-card { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; background: var(--panel-2); display: grid; gap: 5px; align-content: start; }
@@ -3964,13 +3966,33 @@ window.renderPortfolio = async function () {
 
 
   // Rendite-Risiko-Diagramm (x = Schwankung, y = Rendite pro Jahr) und Haeufigkeit der Monatsrenditen
-  function drawRisk(F, W8) {
+  // Risikoloser Zins (US-Staatsanleihen 3 Monate, Fed H.15), S&P 500 mit Dividenden (SPY, Monatsende) und der
+  // Test der Wertpapierlinie mit US-Aktien seit 1990 (aktien_signal.json); einmal geladen
+  let MKTP = null;
+  const ladeMarkt = () => MKTP || (MKTP = Promise.all(['anleihen/us_0_25.json', 'stats/SPY.json', 'aktien_signal.json']
+    .map(u => fetch(u).then(r => (r.ok ? r.json() : null)).catch(() => null))).then(([b, s, sig]) => {
+    const spy = new Map();
+    if (s && s.series) { const t0 = Date.parse(s.series.d0 + 'T00:00:00Z'); s.series.d.forEach((d, i) => { const c = s.series.c[i]; if (c > 0) spy.set(new Date(t0 + d * 864e5).toISOString().slice(0, 7), c); }); }
+    return { rf: b && b.t ? { t: b.t, y: b.yv, stand: b.stand } : null, spy, wpl: sig && sig.rueckblick ? sig.rueckblick.wertpapierlinie || null : null };
+  }));
+  const pxFirms = F => F.map(f => ({ t: f.t, px: f.r.fv && f.r.fv.px, dy: f.r.m.dy }));
+  const meanOk = a => { const v = a.filter(x => x != null && isFinite(x)); return v.length ? v.reduce((x, y) => x + y, 0) / v.length : null; };
+  const MVCOL = '#6b7280';
+  function drawRisk(F, W8, MK) {
     const ids = ['own', 'gew', 'div', 'mkt', 'eq'].filter(id => W8[id]);
-    const RR = P.riskReturn({ firms: F.map(f => ({ t: f.t, px: f.r.fv && f.r.fv.px, dy: f.r.m.dy })), nMax: 60, weights: Object.fromEntries(ids.map(id => [id, W8[id]])) });
+    const RR = P.riskReturn({ firms: pxFirms(F), nMax: 60, weights: Object.fromEntries(ids.map(id => [id, W8[id]])) });
+    // risikoloser Zins je Monat (Stand Ende Vormonat) und Mittel p. a. ueber dieselben Monate
+    const rfM = MK && MK.rf ? P.rfMonthly(MK.rf.t, MK.rf.y, RR.months) : RR.months.map(() => null);
+    const rfm = meanOk(rfM), rfpa = rfm == null ? 0 : rfm * 12;
+    const shR = g => (g.vol > 0 ? (g.mean * 12 - rfpa) / g.vol : null);
+    // Effizienzlinie (keine Leerverkaeufe) aus denselben 60 Monaten
+    let FR = null;
+    if (F.length >= 2) { try { FR = P.frontier(P.returnsMatrix(pxFirms(F), 60).R, rfpa / 12); } catch (e) { FR = null; } }
     $('#pfRrStamp').textContent = `${RR.months.length} Monate · ${mon(RR.months[0])} bis ${mon(RR.months[RR.months.length - 1])}`;
     const box = $('#pfRr'), W = Math.max(320, Math.round(box.clientWidth || 760)), narrow = W < 560, H = narrow ? 300 : 400, L = 54, R = 16, T = 14, B = 40;
     const pts = [...RR.firms.map((g, k) => ({ kind: 'f', id: null, lab: F[k].t, name: F[k].n, g })), ...[...ids].reverse().map(id => ({ kind: 'p', id, lab: ST_DEF[id].lab, name: 'Portfolio: ' + ST_DEF[id].lab, g: RR.port[id] }))];
-    const xs = pts.map(p => p.g.vol), ys = pts.map(p => p.g.cagr);
+    if (FR) pts.push({ kind: 'm', id: 'mvp', lab: 'MVP', name: 'Minimum-Varianz-Portfolio (geringstes Risiko)', g: FR.mvp, w: FR.mvp.w }, { kind: 'm', id: 'tan', lab: 'Tangente', name: 'Tangentialportfolio (höchste Sharpe Ratio, rückblickend)', g: FR.tan, w: FR.tan.w });
+    const xs = pts.map(p => p.g.vol).concat(FR ? FR.pts.map(p => p.vol) : []), ys = pts.map(p => p.g.cagr).concat(FR ? FR.pts.map(p => p.cagr) : [], [rfpa]);
     const xHi = Math.max(...xs) * 1.08, yLo = Math.min(0, ...ys), yHi = Math.max(0, ...ys);
     const yPad = (yHi - yLo) * 0.08 || 0.05, y0 = yLo - yPad, y1 = yHi + yPad;
     const X = v => L + (W - L - R) * v / xHi, Y = v => T + (H - T - B) * (1 - (v - y0) / (y1 - y0));
@@ -3980,32 +4002,47 @@ window.renderPortfolio = async function () {
     g += `<text x="${(L + W - R) / 2}" y="${H - 4}" text-anchor="middle" fill="${C('fg-2')}" font-size="11.5" font-family="${C('sans')}">Risiko: Schwankung pro Jahr →</text>`;
     g += `<text x="12" y="${T + (H - T - B) / 2}" text-anchor="middle" fill="${C('fg-2')}" font-size="11.5" font-family="${C('sans')}" transform="rotate(-90 12 ${T + (H - T - B) / 2})">Rendite pro Jahr →</text>`;
     const po = RR.port.own;
-    if (po && po.vol > 0) {   // Linie von 0 durch Ihr Portfolio (gleiche Rendite je Risiko)
-      const sl = po.cagr / po.vol, xe = xHi, ye = Math.max(y0, Math.min(y1, sl * xe)), xe2 = sl ? ye / sl : xe;
-      g += `<line x1="${X(0)}" y1="${Y(0).toFixed(1)}" x2="${X(Math.min(xe, Math.abs(xe2))).toFixed(1)}" y2="${Y(ye).toFixed(1)}" stroke="${ST_DEF.own.col}" stroke-dasharray="5 4" opacity=".7"/>`;
+    // Gerade vom risikolosen Zins (Risiko 0) durch einen Punkt, bis zum Rand des Diagramms
+    const cal = (pt, col, dash, op) => {
+      if (!pt || !(pt.vol > 0)) return '';
+      const sl = (pt.cagr - rfpa) / pt.vol, xe = sl > 0 ? Math.min(xHi, (y1 - rfpa) / sl) : sl < 0 ? Math.min(xHi, (y0 - rfpa) / sl) : xHi;
+      return `<line x1="${X(0)}" y1="${Y(rfpa).toFixed(1)}" x2="${X(xe).toFixed(1)}" y2="${Y(rfpa + sl * xe).toFixed(1)}" stroke="${col}" stroke-width="1.5" stroke-dasharray="${dash}" opacity="${op}"/>`;
+    };
+    g += cal(po, ST_DEF.own.col, '5 4', '.75');
+    if (FR) {
+      g += cal(FR.tan, MVCOL, '2 3', '.9');
+      g += `<path d="${FR.pts.map((p, i) => (i ? 'L' : 'M') + X(p.vol).toFixed(1) + ' ' + Y(p.cagr).toFixed(1)).join('')}" fill="none" stroke="${MVCOL}" stroke-width="2"/>`;
     }
+    g += `<circle cx="${X(0)}" cy="${Y(rfpa).toFixed(1)}" r="4" fill="${C('panel')}" stroke="${C('fg-2')}" stroke-width="2"/><text x="${X(0) + 7}" y="${(Y(rfpa) - 6).toFixed(1)}" fill="${C('fg-2')}" font-size="10.5" font-family="${C('mono')}">Zins ${nf(rfpa * 100, 1)} %</text>`;
     pts.forEach((p, i) => {
       const cx = X(p.g.vol).toFixed(1), cy = Y(p.g.cagr).toFixed(1);
       g += p.kind === 'f'
         ? `<circle cx="${cx}" cy="${cy}" r="5" fill="${C('fg-2')}" stroke="${C('panel')}" stroke-width="2"/>` + (pts.filter(q => q.kind === 'f').length <= 30 ? `<text x="${(+cx + 8).toFixed(1)}" y="${(+cy + 4).toFixed(1)}" fill="${C('fg-2')}" font-size="10.5" font-family="${C('mono')}">${esc(p.lab)}</text>` : '')
-        : `<rect x="${(+cx - 6).toFixed(1)}" y="${(+cy - 6).toFixed(1)}" width="12" height="12" rx="3" transform="rotate(45 ${cx} ${cy})" fill="${ST_DEF[p.id].col}" stroke="${C('panel')}" stroke-width="2"/>`;
+        : p.kind === 'm'
+          ? `<rect x="${(+cx - 5.5).toFixed(1)}" y="${(+cy - 5.5).toFixed(1)}" width="11" height="11" rx="2" fill="${C('panel')}" stroke="${MVCOL}" stroke-width="2.5"/><text x="${(+cx + 9).toFixed(1)}" y="${(+cy + (p.id === 'mvp' ? 14 : -8)).toFixed(1)}" fill="${C('fg')}" font-size="10.5" font-weight="600" font-family="${C('sans')}">${p.lab}</text>`
+          : `<rect x="${(+cx - 6).toFixed(1)}" y="${(+cy - 6).toFixed(1)}" width="12" height="12" rx="3" transform="rotate(45 ${cx} ${cy})" fill="${ST_DEF[p.id].col}" stroke="${C('panel')}" stroke-width="2"/>`;
       g += `<circle cx="${cx}" cy="${cy}" r="14" fill="transparent" class="pf-pt" data-i="${i}" style="cursor:pointer"/>`;
     });
     box.innerHTML = g + '</svg><div class="tip" hidden></div>';
     const tip = box.querySelector('.tip');
-    const info = p => `<div class="t">${p.kind === 'p' ? `<span style="color:${ST_DEF[p.id].col}">◆</span>` : ''} ${esc(p.kind === 'f' ? p.lab + ' · ' + p.name : p.name)}</div><div class="r"><span>Rendite pro Jahr</span><b>${pc(p.g.cagr)}</b></div><div class="r"><span>Risiko (Schwankung pro Jahr)</span><b>${pc(p.g.vol)}</b></div><div class="r"><span>Sharpe (ohne Zins)</span><b>${nf(p.g.sharpe, 2)}</b></div><div class="r"><span>Größter Verlust</span><b>${pc(p.g.mdd)}</b></div>`;
+    const topW = p => (p.w ? p.w.map((x, k) => [x, F[k].t]).filter(z => z[0] >= 0.005).sort((a, b) => b[0] - a[0]).slice(0, 6).map(z => `${esc(z[1])} ${nf(z[0] * 100, 0)} %`).join(', ') : '');
+    const info = p => `<div class="t">${p.kind === 'p' ? `<span style="color:${ST_DEF[p.id].col}">◆</span>` : ''} ${esc(p.kind === 'f' ? p.lab + ' · ' + p.name : p.name)}</div><div class="r"><span>Rendite pro Jahr</span><b>${pc(p.g.cagr)}</b></div><div class="r"><span>Risiko (Schwankung pro Jahr)</span><b>${pc(p.g.vol)}</b></div><div class="r"><span>Sharpe (über Zins ${nf(rfpa * 100, 1)} %)</span><b>${nf(shR(p.g), 2)}</b></div><div class="r"><span>Größter Verlust</span><b>${pc(p.g.mdd)}</b></div>${p.w ? `<div class="r"><span>Gewichte</span><b style="white-space:normal;text-align:right">${topW(p)}</b></div>` : ''}`;
     const show = (el, keep) => {
       const p = pts[+el.dataset.i], r = box.getBoundingClientRect(), b = el.getBoundingClientRect();
       tip.innerHTML = info(p); tip.hidden = false;
       const x = b.left - r.left + b.width / 2, y = b.top - r.top;
       tip.style.left = Math.max(0, Math.min(x + 12, r.width - 250)) + 'px'; tip.style.top = Math.max(0, y - 10) + 'px';
-      if (keep) $('#pfRrInfo').innerHTML = `<span class="pill">Gewählt: <b>${esc(p.kind === 'f' ? p.lab : p.name)}</b></span><span class="pill">Rendite <b>${pc(p.g.cagr)}</b></span><span class="pill">Risiko <b>${pc(p.g.vol)}</b></span><span class="pill">Sharpe <b>${nf(p.g.sharpe, 2)}</b></span><span class="pill">Größter Verlust <b>${pc(p.g.mdd)}</b></span>`;
+      if (keep) $('#pfRrInfo').innerHTML = `<span class="pill">Gewählt: <b>${esc(p.kind === 'f' ? p.lab : p.name)}</b></span><span class="pill">Rendite <b>${pc(p.g.cagr)}</b></span><span class="pill">Risiko <b>${pc(p.g.vol)}</b></span><span class="pill">Sharpe <b>${nf(shR(p.g), 2)}</b></span><span class="pill">Größter Verlust <b>${pc(p.g.mdd)}</b></span>${p.w ? `<span class="pill">Gewichte <b>${topW(p)}</b></span>` : ''}`;
     };
     box.querySelectorAll('.pf-pt').forEach(el => {
       el.addEventListener('pointerenter', () => show(el, false));
       el.addEventListener('click', () => show(el, true));
       el.addEventListener('pointerleave', () => { tip.hidden = true; });
     });
+    const so = shR(po), st = FR ? shR(FR.tan) : null;
+    $('#pfRrMv').innerHTML = `<div class="pf-leg" style="margin-bottom:6px"><span><i style="background:${ST_DEF.own.col};border-radius:0;height:2px;width:16px;vertical-align:3px"></i>Kapitalallokationslinie Ihres Portfolios</span>${FR ? `<span><i style="background:${MVCOL};border-radius:0;height:2px;width:16px;vertical-align:3px"></i>Effizienzlinie (keine Leerverkäufe)</span><span><i style="background:transparent;border:2px dotted ${MVCOL};border-radius:0;height:0;width:14px;vertical-align:3px"></i>Kapitalmarktlinie durch die Tangente</span>` : ''}</div>
+      <b>Zins und Sharpe Ratio.</b> Die Linien beginnen beim risikolosen Zins (US-Staatsanleihen 3 Monate, Mittel derselben ${RR.months.length} Monate: ${nf(rfpa * 100, 2)} % p. a.${MK && MK.rf ? '' : '; Zinsreihe fehlt, deshalb 0'}). Ihre Steigung ist die Sharpe Ratio = (Rendite − Zins) / Risiko; Ihr Portfolio: <b>${nf(so, 2)}</b>${st != null ? `, Tangentialportfolio: <b>${nf(st, 2)}</b>` : ''}. Auf der blauen Linie liegt jede Mischung aus Ihrem Portfolio und einer sicheren Anlage: mit 20 % Reserve liegen Sie bei 80 % des Risikos und bekommen 80 % der Mehrrendite über dem Zins (die Rechnung im PDF: Anteil Aktien × Mehrrendite + Zins).
+      ${FR ? `<br><b>Effizienzlinie (Markowitz 1952).</b> Graue Kurve = die Mischungen Ihrer Werte mit dem geringsten Risiko für jede Rendite, ohne Leerverkäufe, aus genau diesen ${RR.months.length} Monaten. Ganz links das Minimum-Varianz-Portfolio (MVP, ${pc(FR.mvp.vol)} Risiko), oben an der gepunkteten Linie das Tangentialportfolio mit der höchsten Sharpe Ratio (Kapitalmarktlinie = Gerade vom Zins durch die Tangente). <b>Wichtig:</b> Die Kurve ist rückblickend gerechnet. Sie kennt die Renditen, die erst hinterher feststanden; deshalb sieht sie fast immer besser aus als jedes echte Portfolio. Ob das mit Schätzungen nur aus der Vergangenheit auch klappt, zeigt der Test unten.` : ''}`;
     // Haeufigkeit der Monatsrenditen Ihres Portfolios mit Normalverteilung gleicher Mitte und Schwankung
     const Hh = P.histogram(po.r), hb = $('#pfHist'), W2 = Math.max(320, Math.round(hb.clientWidth || 760)), H2 = 260, L2 = 40, B2 = 30, T2 = 12;
     const lo = Math.min(Hh.bins[0].a, Hh.mu - 3.5 * Hh.sd), hi = Math.max(Hh.bins[Hh.bins.length - 1].b, Hh.mu + 3.5 * Hh.sd);
@@ -4023,6 +4060,102 @@ window.renderPortfolio = async function () {
     $('#pfHistTxt').innerHTML = `<div class="pf-leg"><span><i style="background:${ST_DEF.own.col}"></i>Ihre Monatsrenditen (${Hh.n} Monate)</span><span><i style="background:${C('warn')}"></i>Normalverteilung mit gleichem Mittel (${nf(Hh.mu * 100, 2)} %) und gleicher Schwankung (${nf(Hh.sd * 100, 2)} % je Monat)</span></div>
       <p style="margin:6px 0 0"><b>Starke Verlustmonate</b> (schlechter als Mittel − 2 Schwankungen, rote Linie): beobachtet ${Hh.tail}, nach der Normalverteilung zu erwarten ${nf(Hh.tailExp, 1)}. ${Hh.tail > Hh.tailExp * 1.5 && Hh.tail >= 2 ? 'Es gab also deutlich mehr starke Verluste, als die Glockenkurve sagt.' : 'Das passt in diesem Zeitraum ungefähr zur Glockenkurve.'} Schiefe ${nf(Hh.skew, 2)} (negativ = große Verluste häufiger als große Gewinne), Überschuss-Wölbung ${nf(Hh.exkurt, 2)} (über 0 = mehr Extremmonate als bei der Normalverteilung). Aktienrenditen sind meist nicht normalverteilt; Risikomaße, die eine Normalverteilung annehmen, unterschätzen dann Crashs. Zu wenige Monate machen diese Zahlen unsicher.</p>
       <div style="margin-top:8px;padding:8px 10px;border-left:3px solid var(--accent);background:var(--panel-2)"><b>So lesen Sie die Grafik – einfach erklärt</b><ul style="margin:4px 0 0 18px;padding:0"><li><b>Balken</b>: Jeder Balken zählt, wie viele Monate Ihr Portfolio ungefähr diese Rendite hatte. Links liegen die Verlustmonate, rechts die Gewinnmonate. Je höher der Balken, desto häufiger kam das vor.</li><li><b>Glockenkurve (gelb)</b>: So würden sich die Monate verteilen, wenn die Renditen „normal“ (zufällig um den Durchschnitt) schwanken würden – mit demselben Durchschnitt (${nf(Hh.mu * 100, 2)} % je Monat) und derselben Schwankung (σ = ${nf(Hh.sd * 100, 2)} % je Monat) wie Ihr Portfolio.</li><li><b>σ (Sigma)</b> ist das Maß für die übliche Schwankung. Bei einer Glockenkurve liegen etwa 2 von 3 Monaten innerhalb von ± 1 σ um den Durchschnitt und etwa 95 von 100 Monaten innerhalb von ± 2 σ.</li><li><b>Rote Linie „−2 σ“</b> = Durchschnitt minus zwei Schwankungen = ${nf((Hh.mu - 2 * Hh.sd) * 100, 2)} % in einem Monat. Monate links davon sind „starke Verlustmonate“. Nach der Glockenkurve sollte das nur in etwa 2 bis 3 von 100 Monaten passieren (2,3 %); bei Ihren ${Hh.n} Monaten also etwa ${nf(Hh.tailExp, 1)}-mal. Tatsächlich war es ${Hh.tail}-mal.</li><li><b>Worauf achten?</b> Stehen links von der roten Linie mehr Balken, als die Glockenkurve dort zeigt, gibt es mehr Crash-Monate, als „normal“ wäre. Dann ist das echte Verlustrisiko größer, als die Schwankung allein vermuten lässt. Liegen Balken und Kurve eng beieinander, beschreibt die Glockenkurve Ihr Portfolio gut.</li>${Hh.mu - 2 * Hh.sd < 0 ? `<li><b>Beispiel</b>: Bei 10.000 € Depotwert entspricht −2 σ einem Monatsverlust von etwa ${nf(Math.abs((Hh.mu - 2 * Hh.sd) * 10000), 0)} €.</li>` : ''}</ul></div>`;
+  }
+
+  // Rollender Test: jedes Jahr Gewichte nur aus den 60 Monaten davor (Minimum-Varianz, Tangente) gegen 1/N und Ihre Gewichte
+  function mvTest(F, W8, MK) {
+    const box = $('#pfMvBt');
+    if (F.length < 2) { box.innerHTML = '<div class="note">Für den Test braucht es mindestens 2 Werte.</div>'; return; }
+    let A = P.returnsMatrix(pxFirms(F), 1200);
+    let rf = MK && MK.rf ? P.rfMonthly(MK.rf.t, MK.rf.y, A.months) : A.months.map(() => 0);
+    const k0 = rf.findIndex(x => x != null);
+    if (k0 > 0) { A = { months: A.months.slice(k0), R: A.R.map(r => r.slice(k0)) }; rf = rf.slice(k0); }
+    const T = A.months.length;
+    if (T < 84) { box.innerHTML = `<div class="note">Zu wenig gemeinsame Monate (${T}): Der Test braucht 60 Monate zum Schätzen und mindestens 24 zum Prüfen. Ein Wert mit kurzer Kursreihe begrenzt alle.</div>`; return; }
+    const BT = P.mvBacktest(A.R, rf, W8.own, 60, 0.001, 12), m1 = A.months[BT.win];
+    $('#pfMvStamp').textContent = `${BT.n} Testmonate · ${mon(m1)} bis ${mon(A.months[T - 1])}`;
+    const ROWS = [['mvp', 'Minimum-Varianz'], ['tan', 'Tangente (max. Sharpe)'], ['eq', '1/N: alle gleich'], ['own', 'Ihre Gewichte']];
+    const best = Math.max(...ROWS.map(([k]) => BT.res[k].sharpeRf ?? -9));
+    box.innerHTML = `<div class="pf-scroll"><table class="rc pf-tbl pf-mv" style="min-width:0"><thead><tr><th style="text-align:left">Strategie</th><th>Rendite % p. a.</th><th>Risiko %</th><th>Sharpe</th><th>Max. Verlust %</th><th>Umschl. % p. a.</th></tr></thead><tbody>
+      ${ROWS.map(([k, lab]) => { const r = BT.res[k]; return `<tr><td style="text-align:left">${r.sharpeRf === best ? '<b>' + lab + '</b>' : lab}</td><td>${nf(r.cagr * 100, 1)}</td><td>${nf(r.vol * 100, 1)}</td><td>${nf(r.sharpeRf, 2)}</td><td>${nf(r.mdd * 100, 0)}</td><td>${nf(r.turnPa * 100, 0)}</td></tr>`; }).join('')}
+      </tbody></table></div>
+      <div class="note" style="max-width:none"><b>So gerechnet.</b> Jedes Jahr werden Mittelwerte und Schwankungen nur aus den 60 Monaten <b>davor</b> geschätzt; daraus Minimum-Varianz- und Tangentialportfolio (ohne Leerverkäufe). Gehalten wird das folgende Jahr, monatlich auf die Gewichte zurückgesetzt, 0,1 % Kosten je umgeschichtetem Euro. Rendite mit Dividenden, Sharpe über dem Zins der US-Staatsanleihen (3 Monate) derselben Monate. ${F.length} Werte, gemeinsame Kurse ab ${mon(A.months[0])}.
+      <br><b>Was die Forschung sagt.</b> DeMiguel, Garlappi und Uppal (2009) haben 14 Optimierungsverfahren an 7 Datensätzen gegen 1/N getestet: Außerhalb der Schätzdaten schlug keines 1/N verlässlich. Der Grund ist der Schätzfehler bei den erwarteten Renditen; für einen Vorteil bräuchte man bei 25 Werten rund 3000 Monate Daten. Die Minimum-Varianz-Strategie braucht keine Renditeschätzung und kommt 1/N oft am nächsten. Das passt zur Kritik von Hens im Abschnitt „Worum es geht“: Mittelwert-Varianz-Strategien schneiden dort schlecht ab. Ihr Ergebnis gilt nur für diese Werte und diesen Zeitraum; wenige Testjahre sind Zufall unterworfen.</div>`;
+  }
+
+  // Wertpapierlinie: Beta gegen den S&P 500 (SPY mit Dividenden) aus denselben 60 Monaten wie oben
+  function drawSml(F, MK) {
+    const box = $('#pfSml');
+    const A = P.returnsMatrix(pxFirms(F), 60), M = A.months;
+    const spy = MK ? MK.spy : new Map();
+    const mkt = M.map(m => { const a = spy.get(m), b = spy.get(P.addM(m, -1)); return a && b ? a / b - 1 : null; });
+    const rf = MK && MK.rf ? P.rfMonthly(MK.rf.t, MK.rf.y, M) : M.map(() => 0);
+    const S = P.sml(A.R, mkt, rf), S12 = P.sml(A.R.map(r => r.slice(-12)), mkt.slice(-12), rf.slice(-12), 12);
+    if (!S) { box.innerHTML = '<div class="note">Zu wenig gemeinsame Monate mit S&amp;P-500-Kursen.</div>'; return; }
+    $('#pfSmlStamp').textContent = `${S.n} Monate · Markt: S&P 500 mit Dividenden`;
+    const it = S.items.map((x, k) => ({ ...x, t: F[k].t, n: F[k].n, b12: S12 ? S12.items[k].beta : null }));
+    // Gerade durch die Punkte (nur ab 3 Werten): Ueberrendite = a + b x Beta
+    let fit = null;
+    if (it.length >= 3) {
+      const mb = meanOk(it.map(x => x.beta)), me = meanOk(it.map(x => x.ex)), vb = it.reduce((a, x) => a + (x.beta - mb) ** 2, 0);
+      if (vb > 0) { const b = it.reduce((a, x) => a + (x.beta - mb) * (x.ex - me), 0) / vb; fit = { b, a: me - b * mb }; }
+    }
+    const W = Math.max(320, Math.round(box.clientWidth || 760)), narrow = W < 560, H = narrow ? 290 : 360, L = 54, R = 16, T = 14, B = 40;
+    const xLo = Math.min(0, ...it.map(x => x.beta)), xHi = Math.max(1.6, ...it.map(x => x.beta)) * 1.06;
+    const ys = it.map(x => x.ex).concat([0, S.mktEx, S.mktEx * xHi]), yLo = Math.min(...ys), yHi = Math.max(...ys), yp = (yHi - yLo) * 0.08 || 0.05;
+    const y0 = yLo - yp, y1 = yHi + yp, X = v => L + (W - L - R) * (v - xLo) / (xHi - xLo), Y = v => T + (H - T - B) * (1 - (v - y0) / (y1 - y0));
+    const clipY = (xa, ya, xb, yb) => `x1="${X(xa).toFixed(1)}" y1="${Y(ya).toFixed(1)}" x2="${X(xb).toFixed(1)}" y2="${Y(yb).toFixed(1)}"`;
+    let g = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Wertpapierlinie">`;
+    for (const v of niceTicks(xLo, xHi, narrow ? 4 : 7)) g += `<line x1="${X(v).toFixed(1)}" x2="${X(v).toFixed(1)}" y1="${T}" y2="${H - B}" stroke="${C('line')}"/><text x="${X(v).toFixed(1)}" y="${H - B + 16}" text-anchor="middle" fill="${C('muted')}" font-size="11" font-family="${C('mono')}">${nf(v, 1)}</text>`;
+    for (const v of niceTicks(y0, y1, 5)) g += `<line x1="${L}" x2="${W - R}" y1="${Y(v).toFixed(1)}" y2="${Y(v).toFixed(1)}" stroke="${v === 0 ? C('fg-2') : C('line')}"${v === 0 ? ' opacity=".5"' : ''}/><text x="${L - 6}" y="${(Y(v) + 4).toFixed(1)}" text-anchor="end" fill="${C('muted')}" font-size="11" font-family="${C('mono')}">${nf(v * 100, 0)} %</text>`;
+    g += `<text x="${(L + W - R) / 2}" y="${H - 4}" text-anchor="middle" fill="${C('fg-2')}" font-size="11.5" font-family="${C('sans')}">Beta (Marktrisiko, 60 Monate) →</text>`;
+    g += `<text x="12" y="${T + (H - T - B) / 2}" text-anchor="middle" fill="${C('fg-2')}" font-size="11.5" font-family="${C('sans')}" transform="rotate(-90 12 ${T + (H - T - B) / 2})">Rendite über Zins pro Jahr →</text>`;
+    // Theorie: Ueberrendite = Beta x Marktueberrendite (durch 0 und den Markt bei Beta 1)
+    const yc = v => Math.max(y0, Math.min(y1, v));
+    g += `<line ${clipY(xLo, yc(S.mktEx * xLo), xHi, yc(S.mktEx * xHi))} stroke="${ST_DEF.mkt.col}" stroke-width="2"/>`;
+    if (fit) g += `<line ${clipY(xLo, yc(fit.a + fit.b * xLo), xHi, yc(fit.a + fit.b * xHi))} stroke="${MVCOL}" stroke-width="1.5" stroke-dasharray="5 4"/>`;
+    it.forEach((x, i) => { // Abstand zur Linie = Alpha
+      g += `<line ${clipY(x.beta, S.mktEx * x.beta, x.beta, x.ex)} stroke="${x.alpha >= 0 ? C('bull') : C('bear')}" stroke-width="1.5" opacity=".7"/>`;
+    });
+    g += `<rect x="${(X(1) - 6).toFixed(1)}" y="${(Y(S.mktEx) - 6).toFixed(1)}" width="12" height="12" rx="3" transform="rotate(45 ${X(1).toFixed(1)} ${Y(S.mktEx).toFixed(1)})" fill="${ST_DEF.mkt.col}" stroke="${C('panel')}" stroke-width="2"/><text x="${(X(1) - 9).toFixed(1)}" y="${(Y(S.mktEx) - 8).toFixed(1)}" text-anchor="end" fill="${C('fg-2')}" font-size="10.5" font-family="${C('sans')}">S&amp;P 500</text>`;
+    it.forEach((x, i) => {
+      const cx = X(x.beta).toFixed(1), cy = Y(x.ex).toFixed(1);
+      g += `<circle cx="${cx}" cy="${cy}" r="5" fill="${C('fg-2')}" stroke="${C('panel')}" stroke-width="2"/>` + (it.length <= 30 ? `<text x="${(+cx + 8).toFixed(1)}" y="${(+cy + 4).toFixed(1)}" fill="${C('fg-2')}" font-size="10.5" font-family="${C('mono')}">${esc(x.t)}</text>` : '');
+      g += `<circle cx="${cx}" cy="${cy}" r="14" fill="transparent" class="pf-sp" data-i="${i}" style="cursor:pointer"/>`;
+    });
+    box.innerHTML = g + '</svg><div class="tip" hidden></div>';
+    const tip = box.querySelector('.tip');
+    const info = x => `<div class="t">${esc(x.t + ' · ' + x.n)}</div><div class="r"><span>Beta 60 Monate</span><b>${nf(x.beta, 2)} ± ${nf(2 * x.betaSe, 2)}</b></div>${x.b12 != null ? `<div class="r"><span>Beta nur 12 Monate</span><b>${nf(x.b12, 2)}</b></div>` : ''}<div class="r"><span>Rendite über Zins p. a.</span><b>${pc(x.ex)}</b></div><div class="r"><span>Nach CAPM (Beta × Markt)</span><b>${pc(x.beta * S.mktEx)}</b></div><div class="r"><span>Alpha p. a. (t-Wert)</span><b>${pc(x.alpha)} (${nf(x.alphaT, 1)})</b></div><div class="r"><span>Erklärt durch den Markt (R²)</span><b>${nf(x.r2 * 100, 0)} %</b></div>`;
+    box.querySelectorAll('.pf-sp').forEach(el => {
+      const show = keep => {
+        const x = it[+el.dataset.i], r = box.getBoundingClientRect(), b = el.getBoundingClientRect();
+        tip.innerHTML = info(x); tip.hidden = false;
+        tip.style.left = Math.max(0, Math.min(b.left - r.left + 19, r.width - 250)) + 'px'; tip.style.top = Math.max(0, b.top - r.top - 10) + 'px';
+        if (keep) $('#pfSmlInfo').innerHTML = `<span class="pill">Gewählt: <b>${esc(x.t)}</b></span><span class="pill">Beta <b>${nf(x.beta, 2)}</b></span><span class="pill">Alpha <b>${pc(x.alpha)}</b> (t ${nf(x.alphaT, 1)})</span>`;
+      };
+      el.addEventListener('pointerenter', () => show(false));
+      el.addEventListener('click', () => show(true));
+      el.addEventListener('pointerleave', () => { tip.hidden = true; });
+    });
+    const sig = it.filter(x => Math.abs(x.alphaT) > 2).length, wide = it.filter(x => x.b12 != null && Math.abs(x.b12 - x.beta) > 0.5).map(x => x.t);
+    const se = meanOk(it.map(x => x.betaSe));
+    $('#pfSmlTxt').innerHTML = `<div class="pf-leg" style="margin-bottom:6px"><span><i style="background:${ST_DEF.mkt.col};border-radius:0;height:2px;width:16px;vertical-align:3px"></i>Wertpapierlinie nach CAPM</span>${fit ? `<span><i style="background:${MVCOL};border-radius:0;height:2px;width:16px;vertical-align:3px"></i>Gerade durch Ihre Werte</span>` : ''}<span><i style="background:${C('bull')};border-radius:0;height:10px;width:2px"></i><i style="background:${C('bear')};border-radius:0;height:10px;width:2px;margin-left:-3px"></i>Alpha (Abstand zur Linie)</span></div>
+      <b>So lesen.</b> Rechts = mehr Marktrisiko (Beta: 1 = schwankt wie der S&amp;P 500, 2 = doppelt so stark), oben = mehr Rendite über dem Zins pro Jahr (${S.n} Monate, mit Dividenden). Das CAPM sagt: Rendite über Zins = Beta × Mehrrendite des Marktes (hier ${pc(S.mktEx)} p. a.), also die orange Linie durch 0 und den S&amp;P 500. Der senkrechte Strich ist das <b>Alpha</b> (Jensen 1968): grün = mehr als nach dem Beta erwartet, rot = weniger. ${sig} von ${it.length} Alphas sind deutlich (|t| &gt; 2); zufällig wäre etwa jedes 20. Beta wird nur gegen den S&amp;P 500 gemessen; bei Werten außerhalb der USA steckt der Wechselkurs mit drin.${fit ? ` Die graue Gerade durch Ihre Werte hat die Steigung ${pc(fit.b)} je Beta-Punkt (CAPM: ${pc(S.mktEx)}).` : ''}
+      <br><b>Wie sicher ist ein Beta?</b> Aus 60 Monaten schwankt es im Mittel Ihrer Werte um ± ${nf(2 * se, 2)} (zwei Standardfehler). Aus nur 12 Monaten ist der Fehler etwa doppelt so groß (√5 ≈ 2,2); ein Jahres-Beta wie die 3,16 für Micron im PDF ist deshalb kaum aussagekräftig.${wide.length ? ` Bei ${esc(wide.slice(0, 8).join(', '))} weicht das 12-Monats-Beta um mehr als 0,5 vom 60-Monats-Beta ab (im Tooltip).` : ''}`;
+    // Test ueber Jahrzehnte mit US-Aktien (aktien_signal.py)
+    const WP = MK && MK.wpl, wb = $('#pfWpl');
+    if (!WP) { wb.innerHTML = ''; return; }
+    const per = Object.keys(WP);
+    const td = (v, f) => `<td>${f(v)}</td>`;
+    wb.innerHTML = `<div class="fld" style="margin-top:10px"><label>Ist die Linie in der Praxis zu flach? Test mit US-Aktien seit 1990</label></div><div class="pf-scroll"><table class="rc pf-tbl pf-mv" style="min-width:0"><thead><tr><th style="text-align:left">Über Zins, % p. a.</th>${per.map(k => `<th>${esc(k.replace('2010–heute', 'ab 2010').replace('1990–heute', 'gesamt'))}</th>`).join('')}</tr></thead><tbody>
+      ${[0, 1, 2, 3, 4].map(i => `<tr><td style="text-align:left">Gruppe ${i + 1}${i === 0 ? '<br><span class="dim">Beta niedrig</span>' : i === 4 ? '<br><span class="dim">Beta hoch</span>' : ''}</td>${per.map(k => { const q = WP[k].gruppen[i]; return q ? `<td><b>${nf(q.rendite, 1)}</b><br><span class="dim">β ${nf(q.beta, 2)}<br>CAPM ${nf(q.capm, 1)}</span></td>` : '<td>–</td>'; }).join('')}</tr>`).join('')}
+      <tr><td style="text-align:left">Steigung je Beta (t)</td>${per.map(k => td(WP[k], v => `${nf(v.steigung, 1)} (${nf(v.steigung_t, 1)})`)).join('')}</tr>
+      <tr><td style="text-align:left">CAPM: Markt&shy;prämie (t)</td>${per.map(k => td(WP[k], v => `${nf(v.markt, 1)} (${nf(v.markt_t, 1)})`)).join('')}</tr>
+      <tr><td style="text-align:left"><b>Abstand (t)</b></td>${per.map(k => td(WP[k], v => `<b>${nf(v.steigung - v.markt, 1)}</b> (${nf(v.diff_t, 1)})`)).join('')}</tr>
+      <tr><td style="text-align:left">Monate · Firmen</td>${per.map(k => td(WP[k], v => `${v.monate}<br>${v.firmen_je_monat}`)).join('')}</tr>
+      </tbody></table></div>
+      <div class="note" style="max-width:none"><b>So gerechnet.</b> Jeden Monat werden alle US-Aktien nach ihrem Beta der 60 Monate davor in 5 gleich große Gruppen sortiert; gezeigt ist die Rendite über dem Zins im Folgemonat (Mittel, % p. a.) gegen die Vorhersage des CAPM (Beta × Marktprämie, Faktoren von Kenneth French). „Steigung“ = Fama-MacBeth (1973): je Monat eine Gerade Rendite gegen Beta über alle Aktien, gemittelt. Nach dem CAPM müsste sie gleich der Marktprämie sein; „Abstand“ ist die Differenz mit t-Wert (unter −2 = deutlich zu flach).
+      <br><b>Was die Forschung sagt.</b> Black, Jensen und Scholes (1972) und Frazzini und Pedersen (2014, „Betting against Beta“): Die echte Linie ist flacher als vom CAPM erwartet; Aktien mit niedrigem Beta bringen mehr, Aktien mit hohem Beta weniger, als ihr Beta verspricht. ${WP['2010–heute'] ? `Ab 2010 (je Monat nur die damals größten US-Firmen, wie im Rückblick) zeigt sich das auch hier: Steigung ${nf(WP['2010–heute'].steigung, 1)} % statt ${nf(WP['2010–heute'].markt, 1)} % (Abstand t = ${nf(WP['2010–heute'].diff_t, 1)}).` : ''} ${WP['1990–2009'] ? `Vor 2010 ist die Linie hier dagegen steiler (t = ${nf(WP['1990–2009'].diff_t, 1)}). Das ist mit Vorsicht zu lesen: Für diese Jahre gibt es nur Firmen, die heute noch gelistet sind (Survivorship Bias). Gescheiterte Firmen mit hohem Beta fehlen; die überlebenden hatten rückblickend oft hohe Renditen.` : ''} Der Abstand zwischen den Gruppen ist keine Strategie-Empfehlung; Kosten und Leerverkauf sind nicht gerechnet.</div>`;
   }
 
   let timer = null, run = 0;
@@ -4145,7 +4278,9 @@ window.renderPortfolio = async function () {
     h += `<section class="panel"><div class="ph"><span>Rendite und Risiko je ${npW > 0 ? 'Wert' : 'Aktie'}</span><span class="eyebrow" id="pfRrStamp"></span></div><div class="pb">
       <div class="pf-leg"><span><i style="background:${C('fg-2')}"></i>${npW > 0 ? 'einzelner Wert' : 'einzelne Aktie'}</span>${['own', 'gew', 'div', 'mkt', 'eq'].filter(id => W8[id]).map(id => `<span><i style="background:${ST_DEF[id].col}"></i>${esc(ST_DEF[id].lab)} (Portfolio)</span>`).join('')}</div>
       <div class="pf-chart" id="pfRr"></div><div id="pfRrInfo" class="fi-kv"></div>
-      <div class="note" style="max-width:none"><b>So lesen.</b> Jeder Punkt ist eine Aktie: rechts = mehr Risiko (Schwankung pro Jahr), oben = mehr Rendite pro Jahr (Kurs plus Dividende, echte Monatskurse in Dollar). Die farbigen Punkte sind Portfolios aus Ihren Aktien (monatlich auf die Gewichte zurückgesetzt). Die gestrichelte Linie geht von 0 durch Ihr Portfolio: Punkte <b>über</b> der Linie brachten mehr Rendite je Risiko als Ihr Portfolio, Punkte <b>darunter</b> weniger. Meist liegt das Portfolio weiter links als die meisten Einzelaktien: Streuung senkt das Risiko. Punkt antippen oder mit der Maus darauf: Name, Rendite, Risiko, Sharpe, größter Verlust. Vergangene Werte, keine Prognose.</div></div></section>
+      <div class="note" style="max-width:none"><b>So lesen.</b> Jeder Punkt ist eine Aktie: rechts = mehr Risiko (Schwankung pro Jahr), oben = mehr Rendite pro Jahr (Kurs plus Dividende, echte Monatskurse in Dollar). Die farbigen Punkte sind Portfolios aus Ihren Aktien (monatlich auf die Gewichte zurückgesetzt). Die blaue gestrichelte Linie geht vom risikolosen Zins durch Ihr Portfolio: Punkte <b>über</b> der Linie brachten mehr Rendite je Risiko als Ihr Portfolio, Punkte <b>darunter</b> weniger. Meist liegt das Portfolio weiter links als die meisten Einzelaktien: Streuung senkt das Risiko. Punkt antippen oder mit der Maus darauf: Name, Rendite, Risiko, Sharpe, größter Verlust. Vergangene Werte, keine Prognose.</div><div id="pfRrMv" class="note" style="max-width:none"></div></div></section>
+      <section class="panel"><div class="ph"><span>Markowitz im Test: optimiert gegen „alle gleich“</span><span class="eyebrow" id="pfMvStamp"></span></div><div class="pb"><div id="pfMvBt"><div class="note">wird gerechnet …</div></div></div></section>
+      <section class="panel"><div class="ph"><span>Wertpapierlinie (CAPM): Beta gegen Rendite</span><span class="eyebrow" id="pfSmlStamp"></span></div><div class="pb"><div class="pf-chart" id="pfSml"></div><div id="pfSmlInfo" class="fi-kv"></div><div id="pfSmlTxt" class="note" style="max-width:none"></div><div id="pfWpl"></div></div></section>
       <section class="panel"><div class="ph"><span>Monatsrenditen Ihres Portfolios gegen die Normalverteilung</span></div><div class="pb"><div class="pf-chart" id="pfHist"></div><div id="pfHistTxt" class="note" style="max-width:none"></div></div></section>`;
 
     // ---------- Reserve und Rebalancing
@@ -4154,7 +4289,7 @@ window.renderPortfolio = async function () {
       <div class="pf-ctl"><div class="fld"><label for="pfRes">Reserve (Anleihen oder Tagesgeld)</label><div class="pf-rng"><input type="range" id="pfRes" min="0" max="50" step="5" value="${Math.round(res * 100)}"><b id="pfResV">${nf(res * 100, 0)} %</b></div></div>
       <div class="fld"><label for="pfBetrag">Anlagebetrag (Ihre Währung)</label><input id="pfBetrag" class="pf-num" type="number" min="0" step="1000" value="${betrag}"></div></div>
       <div class="pf-kv fi-kv"><span class="pill">Aktien <b>${nf((1 - res) * betrag, 0)}</b> (${nf((1 - res) * 100, 0)} %)</span><span class="pill">Reserve <b>${nf(res * betrag, 0)}</b> (${nf(res * 100, 0)} %)</span></div>
-      <div class="note" style="max-width:none"><b>Die Regel aus den Quellen.</b> Der GPO von Andreas Beck folgt denselben drei Regeln wie λ*: breit streuen, fundamental gewichten, kontrazyklisch anlegen. Das Kontrazyklische erreicht er laut Paper mit 20 % Anleihen als Sicherheitsreserve: Fallen die Aktien stark, wird aus der Reserve nachgekauft; steigen sie, wird zurück in die Reserve umgeschichtet. Dazu regelmäßig zurück auf die Zielgewichte (Rebalancing): Was gestiegen ist, wird verkauft; was gefallen ist, wird nachgekauft. <b>Eigene Faustregel für den Zeitpunkt</b> (die Quellen nennen keinen): einmal im Jahr, oder sobald eine Position mehr als 5 Prozentpunkte oder die Reserve mehr als 5 Prozentpunkte vom Ziel abweicht.</div>
+      <div class="note" style="max-width:none"><b>Die Regel aus den Quellen.</b> Der GPO von Andreas Beck folgt denselben drei Regeln wie λ*: breit streuen, fundamental gewichten, kontrazyklisch anlegen. Das Kontrazyklische erreicht er laut Paper mit 20 % Anleihen als Sicherheitsreserve: Fallen die Aktien stark, wird aus der Reserve nachgekauft; steigen sie, wird zurück in die Reserve umgeschichtet. Dazu regelmäßig zurück auf die Zielgewichte (Rebalancing): Was gestiegen ist, wird verkauft; was gefallen ist, wird nachgekauft. <b>Tobin-Separation</b> (Tobin 1958): Der Regler ändert nur die Mischung aus sicherer Reserve und Aktienteil, nicht die Aktien selbst. Wer vorsichtiger ist, nimmt mehr Reserve, wer mutiger ist, weniger; das Aktienportfolio bleibt dasselbe. Im Diagramm „Rendite und Risiko“ wandern Sie damit auf der blauen Linie vom Zins zu Ihrem Portfolio. <b>Eigene Faustregel für den Zeitpunkt</b> (die Quellen nennen keinen): einmal im Jahr, oder sobald eine Position mehr als 5 Prozentpunkte oder die Reserve mehr als 5 Prozentpunkte vom Ziel abweicht.</div>
       ${reb.length ? `<div class="fld"><label>Um auf ${esc(REFLAB[ref])} zu kommen (größte Schritte)</label></div><div class="pf-scroll"><table class="rc pf-tbl" style="min-width:0"><thead><tr><th>Ticker</th><th style="text-align:left">Name</th><th>Ihre</th><th>λ*</th><th>Schritt</th><th>Betrag</th></tr></thead><tbody>
         ${reb.map(x => { const i = F.indexOf(x.f); return `<tr><td><b>${esc(x.f.t)}</b></td><td style="text-align:left">${esc(x.f.n)}</td><td>${pc(W8.own[i])}</td><td>${pc(lamRef[i])}</td><td><span class="fv-chip ${x.d > 0 ? 'g1' : 'r1'}">${x.d > 0 ? 'kaufen' : 'verkaufen'}</span></td><td>${x.d > 0 ? '+' : '−'}${nf(Math.abs(x.d) * (1 - res) * betrag, 0)}</td></tr>`; }).join('')}
       </tbody></table></div><div class="note">Nur eine Rechnung: so sähe die Umschichtung aus, wenn Sie Ihre Gewichte durch λ* ersetzen. Steuern und Kosten sind nicht berücksichtigt.</div>` : '<div class="note">Ihre Gewichte entsprechen bereits λ*.</div>'}
@@ -4173,13 +4308,17 @@ window.renderPortfolio = async function () {
       <div><b>Drei Regeln.</b> Breit streuen (Sektoren, Länder, Anlageklassen; mit Faustregeln, nicht mit Optimierung), fundamental gewichten (nach Dividenden oder Gewinnen statt nach Kurs) und kontrazyklisch umschichten (Rebalancing, Reserve). Mittelwert-Varianz-Strategien schneiden in den Simulationen des Papers schlecht ab.</div>
       <div><b>GPO-Regel.</b> Das Paper zeigt (S. 11), dass λ* mit Produktionsfunktionen fast genau dem entspricht, was der Global Portfolio One umsetzt: Gewicht nach Eigenkapitalrendite × Marktkapitalisierung, dazu 20 % Anleihen als Reserve.</div>
       <div><b>Grenzen.</b> Nicht anwendbar auf Anlagen ohne Zahlungen (Gold, Bitcoin). Die Strukturen A–E von Cortés und den Wirkungstest (Gl. 25/26) zeigt die Seite nicht: dafür nennt das Paper keine Schwellen bzw. es fehlen Daten zu Mittelzuflüssen. Keine Anlageberatung.</div></div></section>`;
+    const MK = await ladeMarkt();
+    if (my !== run) return;
     out.innerHTML = h;
 
     dotPlot($('#pfDots'), F, W8, ref);
     const sg = grp(F.map(f => sek(f.s))), cg = grp(F.map(f => f.cty));
     groupBars($('#pfSec'), sg.rows, sg.ids, 0.30);
     groupBars($('#pfCty'), cg.rows, cg.ids, null);
-    try { drawRisk(F, W8); } catch (e) { $('#pfRr').innerHTML = `<div class="note">Rendite und Risiko nicht berechenbar: ${esc(e.message || e)}</div>`; $('#pfHist').innerHTML = ''; }
+    try { drawRisk(F, W8, MK); } catch (e) { $('#pfRr').innerHTML = `<div class="note">Rendite und Risiko nicht berechenbar: ${esc(e.message || e)}</div>`; $('#pfHist').innerHTML = ''; }
+    try { drawSml(F, MK); } catch (e) { $('#pfSml').innerHTML = `<div class="note">Wertpapierlinie nicht berechenbar: ${esc(e.message || e)}</div>`; }
+    setTimeout(() => { if (my !== run) return; try { mvTest(F, W8, MK); } catch (e) { $('#pfMvBt').innerHTML = `<div class="note">Test nicht berechenbar: ${esc(e.message || e)}</div>`; } }, 40);
     $('#pfRef').querySelectorAll('button').forEach(b => b.addEventListener('click', () => { ST.ref = b.dataset.v; save(); analyse(); }));
     $('#pfRes').addEventListener('input', e => { $('#pfResV').textContent = e.target.value + ' %'; });
     $('#pfRes').addEventListener('change', e => { ST.reserve = +e.target.value; save(); analyse(); });

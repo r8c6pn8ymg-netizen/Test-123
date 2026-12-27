@@ -516,6 +516,7 @@ def rueckblick(panel: pd.DataFrame) -> dict:
     belastbare += ["Lang ab 1990: " + k for k, v in lang["varianten"].items() if belastbar(v)]
     return {"einzel": einzel, "kombis": kombis, "regeln": regeln, "branche": branche, "modelle": modelle,
             "lang": lang, "ff_aktien": ff_zusammenfassung(p), "ff_portfolios": _portfolio_tests(),
+            "wertpapierlinie": wertpapierlinie(panel),
             "varianten": varianten,
             "schwelle_t": round(schwelle, 2), "auswahl": beste, "gesamt": " + ".join(GRUPPEN),
             "belastbar": belastbare, "lern_ende": LERN_ENDE, "start": START, "groesste": GROESSTE_JE_MONAT,
@@ -599,6 +600,65 @@ def rueckblick_lang(panel: pd.DataFrame) -> dict:
     out["Faktormodell"] = bewerte(portfolio(p, rk[sp].mean(axis=1).where(rk[sp].notna().all(axis=1))), LANG_LERN_ENDE)
     return {"varianten": out, "start": LANG_START, "lern_ende": LANG_LERN_ENDE,
             "firmen_je_monat": int(p.dropna(subset=["ff_er"]).groupby("monat")["t"].count().median()) if len(p) else 0}
+
+
+WPL_GRUPPEN = 5
+WPL_PERIODEN = (("1990–2009", "1990-01", "2009-12"), ("2010–heute", "2010-01", None), ("1990–heute", "1990-01", None))
+
+
+def wertpapierlinie(panel: pd.DataFrame) -> dict | None:
+    """Test der Wertpapierlinie (CAPM) mit US-Aktien: jeden Monat Beta aus den 60 Monaten davor (ff_beta, nur
+    Vergangenheit), dann Rendite im Folgemonat. (a) Fuenf Beta-Gruppen: mittleres Beta und mittlere Ueberrendite
+    (% p. a.) gegen die Vorhersage Beta x Marktpraemie; (b) Fama-MacBeth: je Monat Querschnitts-Regression der
+    Ueberrendite auf Beta, Mittel der Steigungen gegen die Marktpraemie (CAPM: gleich, Achsenabschnitt 0). Literatur:
+    Black/Jensen/Scholes (1972), Fama/MacBeth (1973), Frazzini/Pedersen (2014): Linie flacher als vom CAPM erwartet.
+    ACHTUNG Survivorship Bias vor 2010 (nur heute gelistete Firmen); ab 2010 nur die damals groessten (wie Rueckblick)."""
+    f = ff_faktoren("us")
+    if f is None or "ff_beta" not in panel:
+        return None
+    q = panel[panel["us"] & panel["ff_beta"].notna() & panel["ret"].notna() & (panel["ff_n"] >= fm.MIN_MONATE)]
+    q = q[["monat", "t", "ff_beta", "ret", "mcap"]].copy()
+    nxt = q["monat"] + 1                                          # ret = Rendite von Monat m nach m+1
+    q["rf"] = nxt.map(f["RF"])
+    q["mkt"] = nxt.map(f["Mkt-RF"])
+    q = q.dropna(subset=["rf", "mkt"])
+    q["ex"] = q["ret"] - q["rf"]
+    if q.empty:
+        return None
+    gross = q[q["monat"] >= pd.Period(START, "M")]
+    rang = gross.groupby("monat")["mcap"].rank(ascending=False)
+    q = pd.concat([q[q["monat"] < pd.Period(START, "M")], gross[rang <= GROESSTE_JE_MONAT]])
+    out = {}
+    for name, von, bis in WPL_PERIODEN:
+        z = q[(q["monat"] >= pd.Period(von, "M")) & ((q["monat"] <= pd.Period(bis, "M")) if bis else True)]
+        n_m = z.groupby("monat")["t"].transform("count")
+        z = z[n_m >= MIN_FIRMEN].copy()
+        if z.empty:
+            continue
+        z["g"] = z.groupby("monat")["ff_beta"].transform(lambda b: pd.qcut(b.rank(method="first"), WPL_GRUPPEN, labels=False))
+        mon = z.groupby(["monat", "g"]).agg(beta=("ff_beta", "mean"), ex=("ex", "mean"))
+        mkt = z.groupby("monat")["mkt"].first()
+        grp = mon.groupby("g").mean()
+        rows = []
+        for g, r in grp.iterrows():
+            s_ex = mon.xs(g, level="g")["ex"]
+            rows.append({"beta": round(float(r["beta"]), 3), "rendite": round(float(r["ex"]) * 1200, 2),
+                         "capm": round(float(r["beta"] * mkt.mean()) * 1200, 2),
+                         "t": round(float(s_ex.mean() / (s_ex.std() / math.sqrt(len(s_ex)))), 2)})
+
+        def fmb(g: pd.DataFrame) -> pd.Series:
+            x, y = g["ff_beta"], g["ex"]
+            b = ((x - x.mean()) * (y - y.mean())).sum() / ((x - x.mean()) ** 2).sum()
+            return pd.Series({"b": b, "a": y.mean() - b * x.mean()})
+        fm_ = z.groupby("monat")[["ff_beta", "ex"]].apply(fmb)
+        d = fm_["b"] - mkt.reindex(fm_.index)
+        tt = lambda s: round(float(s.mean() / (s.std() / math.sqrt(len(s)))), 2)   # noqa: E731
+        out[name] = {"von": str(z["monat"].min()), "bis": str(z["monat"].max()), "monate": int(z["monat"].nunique()),
+                     "firmen_je_monat": int(z.groupby("monat")["t"].count().median()), "gruppen": rows,
+                     "steigung": round(float(fm_["b"].mean()) * 1200, 2), "steigung_t": tt(fm_["b"]),
+                     "markt": round(float(mkt.mean()) * 1200, 2), "markt_t": tt(mkt),
+                     "diff_t": tt(d), "achse": round(float(fm_["a"].mean()) * 1200, 2), "achse_t": tt(fm_["a"])}
+    return out or None
 
 
 def _portfolio_tests() -> dict | None:
