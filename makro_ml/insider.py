@@ -321,6 +321,15 @@ def monatsreihen(d: pd.DataFrame) -> pd.DataFrame:
     return g.reset_index()
 
 
+def monatsdatei(d: pd.DataFrame, name: str) -> None:
+    """Monatssummen je Firma (monatsreihen) fuer aktien_signal.py: cache/insider/monat_<name>.csv.gz, dazu die Liste
+    aller Ticker des Universums (auch ohne Geschaeft), damit dort 'kein Insidergeschaeft' als 0 zaehlt."""
+    m = monatsreihen(d)
+    m["monat"] = m["monat"].dt.strftime("%Y-%m")
+    m.to_csv(DIR / f"monat_{name}.csv.gz", index=False)
+    (DIR / f"monat_{name}_ticker.json").write_text(json.dumps(sorted(d.t.dropna().unique().tolist())), encoding="utf-8")
+
+
 def universum_us() -> pd.DataFrame:
     """Alle weiteren US-Aktien (alle_us.py, cache/alle_us/universum.json) ohne die Firmen der Unternehmensbewertung."""
     p = ds.CACHE / "alle_us" / "universum.json"
@@ -363,6 +372,7 @@ def schreiben(d: pd.DataFrame, stand: str, out: Path, name: str, t0: float, min_
                           "j": {"kauf": round(float(g1[g1.code == "P"].wert.sum())), "n_kauf": int(g1[g1.code == "P"].owner.nunique()),
                                 "verkauf": round(float(g1[g1.code == "S"].wert.sum())),
                                 "n_verkauf": int(g1[g1.code == "S"].owner.nunique())}}
+    monatsdatei(d, name)
     (out / name).mkdir(parents=True, exist_ok=True)
     teile: dict[str, dict] = {}
     for t, v in firmen_teil.items():

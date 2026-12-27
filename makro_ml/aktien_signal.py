@@ -18,6 +18,12 @@ eine Pruefphase (Out-of-Sample); die Auswahl der Kombination geschieht NUR mit d
 sie danach weiter funktioniert hat. Die Zahl der geprueften Varianten wird mitgezaehlt (Mehrfachtest-Schwelle nach
 Bonferroni).
 
+Seit 27.12.2026 zusaetzlich (ff_modell.py): Fama-French-Regression je Aktie (60 Monate, nur Vergangenheit) mit
+erwarteter Rendite und Alpha (Gruppe Faktormodell), DCF-Wert mit den Eigenkapitalkosten daraus (fv_dcf, Gruppe
+Fairer Wert), Insider-Kaeufe/-Verkaeufe nach Einreichungsmonat (Gruppe Insider, Monatsdatei von insider.py), zwei
+weitere Rangfolgen (Faktormodell; Gradient Boosting, jaehrlich neu nur mit Vergangenheitsdaten gelernt) und ein langer
+Rueckblick ab 1990 nur mit Kursdaten. Alle neuen Varianten zaehlen in der Mehrfachtest-Schwelle mit.
+
 Grenzen (stehen auch auf der Seite): Die Firmenliste ist die HEUTIGE Zusammensetzung der Indizes - Firmen, die
 zwischenzeitlich pleite gingen, uebernommen oder aus dem Index genommen wurden, fehlen (Survivorship Bias). Das
 schoent vor allem die Leerverkaufsseite (die groessten Verlierer fehlen) und die Kaufseite insgesamt. Firmen ausserhalb
@@ -34,6 +40,8 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+
+import ff_modell as fm
 
 OUT = Path(__file__).parent / "output"
 VERZOEGERT_MONATE = 4          # Jahres-/Quartalskennzahlen gelten erst 4 Monate nach Periodenende als bekannt
@@ -63,6 +71,7 @@ FAKTOREN = {
     "fv_kgv":    ("Fairer Wert", -1, "Kurs gegenüber fairem Wert (KGV × Gewinn 12 Monate)", "%"),
     "fv_gf":     ("Fairer Wert", -1, "Kurs gegenüber fairem Wert (Graham-Formel)", "%"),
     "fv_gz":     ("Fairer Wert", -1, "Kurs gegenüber fairem Wert (Graham-Zahl)", "%"),
+    "fv_dcf":    ("Fairer Wert", -1, "Kurs gegenüber DCF-Wert (Free Cashflow, Kapitalkosten aus Fama-French 5)", "%"),
     "roe":       ("Qualität", +1, "Eigenkapitalrendite", "%"),
     "roa":       ("Qualität", +1, "Gesamtkapitalrendite", "%"),
     "gm":        ("Qualität", +1, "Bruttomarge", "%"),
@@ -80,7 +89,15 @@ FAKTOREN = {
     "chk":       ("Checklisten", +1, "Checklisten-Punkte (aus Zahlen prüfbar)", "von 8"),
     "mom":       ("Kursverlauf", +1, "Kursentwicklung 12 Monate (ohne letzten Monat)", "%"),
     "short":     ("Kursverlauf", -1, "Leerverkaufsquote (Short Interest)", "%"),
+    "ff_er":     ("Faktormodell", +1, "Erwartete Rendite laut Fama-French 5 Faktoren (Eigenkapitalkosten)", "% p. a."),
+    "ff_alpha":  ("Faktormodell", +1, "Alpha nach Fama-French 5 (60 Monate) als t-Wert", "t"),
+    "ins_netto": ("Insider", +1, "Insider: Käufe minus Verkäufe am Markt, 6 Monate, in ‱ des Börsenwerts", "‱"),
+    "ins_saldo": ("Insider", +1, "Insider: Zahl der Käufer minus Zahl der Verkäufer am Markt, 6 Monate", "n"),
 }
+# Zusatzspalten je Firma und Monat fuer die Anzeige (keine Kennzahlen der Rangfolge)
+FF_SPALTEN = ["ff_r2_capm", "ff_r2_ff3", "ff_r2_ff5", "ff_r2a_capm", "ff_r2a_ff3", "ff_r2a_ff5", "ff_beta",
+              "ff_alpha_pa", "ff_n", "ff_ist"] + [f"ff_b_{k}" for k in fm.FAKTOREN] + [f"ff_z_{k}" for k in fm.FAKTOREN] + ["dcf"]
+INSIDER_MONATE = 6
 GRUPPEN = list(dict.fromkeys(g for g, *_ in FAKTOREN.values()))
 # Feste Regeln aus der Fachliteratur (keine Optimierung): Kauf-/Verkaufsmenge je Monat nach Schwelle
 REGELN = {
@@ -225,7 +242,118 @@ def firma_panel(x: dict) -> pd.DataFrame | None:
     d["ret"] = r.where(r.abs() <= MAX_MONATSRENDITE) + d["dy"].fillna(0) / 1200
     r12 = d["px"].shift(-12) / d["px"] - 1
     d["ret12"] = r12.where(r12.abs() <= 10) + d["dy"].fillna(0) / 100
+    _ff_spalten(d, x)
+    _dcf_spalten(d)
+    _insider_spalten(d, x)
     return d
+
+
+# ------------------------------------------------------------------ Fama-French, DCF, Insider je Firma
+_FF: dict[str, pd.DataFrame | None] = {}
+
+
+def ff_faktoren(reg: str) -> pd.DataFrame | None:
+    if reg not in _FF:
+        try:
+            _FF[reg] = fm.faktoren(reg)
+        except Exception as e:                   # ohne Faktoren bleibt die Gruppe Faktormodell leer
+            print(f"Fama-French-Faktoren {reg} nicht verfuegbar: {type(e).__name__}: {e}", flush=True)
+            _FF[reg] = None
+    return _FF[reg]
+
+
+def _ff_spalten(d: pd.DataFrame, x: dict) -> None:
+    """Rollende Regression je Monat (nur Renditen bis zu diesem Monat): Bestimmtheitsmass CAPM/FF3/FF5, Betas,
+    Alpha und Eigenkapitalkosten. Rendite = Kursrendite + damals bekannte Dividendenrendite / 12, ausserhalb der USA
+    in US-Dollar (regionale Faktoren von French sind in US-Dollar)."""
+    for k in ["ff_er", "ff_alpha", "ff_reg"] + FF_SPALTEN:
+        if k != "dcf":
+            d[k] = np.nan
+    rg = fm.region(x["t"], us_firma(x))
+    f = ff_faktoren(rg[0]) if rg else None
+    if f is None:
+        return
+    r = d["px"] / d["px"].shift(1) - 1
+    r = r.where(r.abs() <= MAX_MONATSRENDITE) + d["dy"].shift(1).fillna(0) / 1200
+    if rg[2]:
+        try:
+            fx = fm.fx_monat(rg[2], rg[3]).reindex(d.index)
+        except Exception:
+            return
+        r = (1 + r) * (fx / fx.shift(1)) - 1
+    reg = fm.regression(r, f)
+    ke = fm.eigenkapitalkosten(reg, f)
+    d["ff_reg"] = rg[0]
+    d["ff_er"] = ke * 100
+    d["ff_alpha"] = reg["alpha_t"]
+    d["ff_alpha_pa"] = reg["alpha"] * 1200
+    d["ff_beta"] = reg["beta_capm"]
+    d["ff_n"] = reg["n"]
+    for m in fm.MODELLE:
+        d[f"ff_r2_{m}"] = reg[f"r2_{m}"]
+        d[f"ff_r2a_{m}"] = reg[f"r2a_{m}"]
+    for k in fm.FAKTOREN:
+        d[f"ff_b_{k}"] = reg[f"b_{k}"]
+        d[f"ff_z_{k}"] = reg[f"b_{k}"] * reg[f"mittel_{k}"] * 1200      # Beitrag des Faktors, % p. a., Fenster
+    d["ff_ist"] = reg["mittel_y"] * 1200                                 # tatsaechliche Ueberrendite, % p. a., Fenster
+
+
+def _dcf_spalten(d: pd.DataFrame) -> None:
+    """DCF je Monat: Free Cashflow je Aktie = Free-Cashflow-Rendite x Kurs (damals bekannt, gleiche Waehrung wie der
+    Kurs), Mittel aus heute, vor 12 und vor 24 Monaten; Wachstum = Umsatzwachstum 3 Jahre (damals bekannt);
+    abgezinst mit den Eigenkapitalkosten aus dem Fama-French-Modell. fv_dcf = Kurs / DCF-Wert - 1 (negativ = billig)."""
+    fcf = d["fcf_y"] / 100 * d["px"]
+    mittel = pd.concat([fcf, fcf.shift(12), fcf.shift(24)], axis=1).mean(axis=1)
+    g = d["rev_cagr3"] / 100 if "rev_cagr3" in d else pd.Series(np.nan, index=d.index)
+    wert = fm.dcf_wert_vec(mittel.to_numpy(), g.to_numpy(), (d["ff_er"] / 100).to_numpy())
+    d["dcf"] = wert
+    d["fv_dcf"] = (d["px"] / d["dcf"] - 1) * 100
+
+
+_INS: dict = {}
+
+
+def insider_monate() -> dict:
+    """Monatssummen der Insider-Geschaefte (von insider.py geschrieben): Ticker -> Tabelle je Monat, dazu die Ticker
+    des Universums und der erste Monat. Fehlt die Datei, bleibt die Gruppe Insider leer."""
+    if not _INS:
+        import data_sources as ds
+        _INS.update({"t": {}, "uni": set(), "ab": None})
+        for name in ("insider", "insider_us"):
+            p = ds.CACHE / "insider" / f"monat_{name}.csv.gz"
+            if not p.exists():
+                continue
+            m = pd.read_csv(p)
+            m["monat"] = pd.PeriodIndex(m["monat"], freq="M")
+            for t, g in m.groupby("t"):
+                _INS["t"].setdefault(t, g.set_index("monat"))
+            tp = p.with_name(f"monat_{name}_ticker.json")
+            if tp.exists():
+                _INS["uni"] |= set(json.loads(tp.read_text()))
+            ab = m["monat"].min()
+            _INS["ab"] = ab if _INS["ab"] is None else min(ab, _INS["ab"])
+    return _INS
+
+
+def _insider_spalten(d: pd.DataFrame, x: dict) -> None:
+    """Je Monat (Einreichungsmonat zaehlt, also damals bekannt): Kaeufe minus Verkaeufe der letzten INSIDER_MONATE
+    Monate in Basispunkten (1/10000) des Boersenwerts, und Zahl der Kaeufer minus Zahl der Verkaeufer (Summe der
+    monatlich verschiedenen Personen). US-Firmen im Insider-Universum ohne Geschaeft zaehlen als 0."""
+    d["ins_netto"], d["ins_saldo"] = np.nan, np.nan
+    ins = insider_monate()
+    if ins["ab"] is None or not us_firma(x):
+        return
+    t = x["t"]
+    if t not in ins["t"] and t not in ins["uni"]:
+        return
+    g = ins["t"].get(t)
+    cols = ["wert_P", "wert_S", "n_P", "n_S"]
+    m = (g.reindex(columns=cols) if g is not None else pd.DataFrame(columns=cols)).reindex(d.index).fillna(0.0)
+    roll = m.rolling(INSIDER_MONATE, min_periods=1).sum()
+    gilt = d.index >= ins["ab"] + (INSIDER_MONATE - 1)
+    mcap = d["mcap"].where(d["mcap"] > 0) * 1e9
+    d["ins_netto"] = ((roll["wert_P"] - roll["wert_S"]) / mcap * 1e4).where(gilt)
+    d["ins_saldo"] = (roll["n_P"] - roll["n_S"]).where(gilt)
 
 
 # ------------------------------------------------------------------ Rangfolgen und Rueckblick
@@ -298,10 +426,10 @@ def kennzahlen(r: pd.Series) -> dict:
             "max_dd": round(dd * 100, 1), "treffer": round(float((r > 0).mean()) * 100, 1)}
 
 
-def bewerte(pf: pd.DataFrame) -> dict:
+def bewerte(pf: pd.DataFrame, lern_ende: str | None = None) -> dict:
     if pf.empty:
         return {}
-    ende = pd.Period(LERN_ENDE, "M")
+    ende = pd.Period(lern_ende or LERN_ENDE, "M")
     lern, pruef = pf[pf.index <= ende], pf[pf.index > ende]
     out = {}
     for name, part in (("lern", lern), ("pruef", pruef), ("gesamt", pf)):
@@ -369,7 +497,10 @@ def rueckblick(panel: pd.DataFrame) -> dict:
     rkb = raenge(p, fk, branche=True)
     branche = {g: bewerte(portfolio(p, gruppen_score(rkb, [g]))) for g in GRUPPEN}
     branche[" + ".join(GRUPPEN)] = bewerte(portfolio(p, gruppen_score(rkb, list(GRUPPEN))))
-    varianten = len(einzel) + len(kombis) + len(regeln) + len(branche)
+    modelle = {"Faktormodell (DCF + erwartete Rendite + Alpha)": bewerte(portfolio(p, ff_rang_score(rk))),
+               "Gradient Boosting (alle Kennzahlen)": bewerte(portfolio(p, ml_score(p, rk, fk)))}
+    lang = rueckblick_lang(panel)
+    varianten = len(einzel) + len(kombis) + len(regeln) + len(branche) + len(modelle) + len(lang["varianten"])
     from scipy.stats import norm
     schwelle = float(norm.ppf(1 - 0.05 / (2 * varianten)))
     # Auswahl NUR nach der Lernphase (Sharpe Long-Short netto); die Pruefphase entscheidet nichts
@@ -380,12 +511,102 @@ def rueckblick(panel: pd.DataFrame) -> dict:
     def belastbar(v):          # Pruefphase: Long-Short oder Kauf-minus-Markt ueber der Mehrfachtest-Schwelle
         pr = v.get("pruef", {})
         return any(((pr.get(k) or {}).get("t") or 0) > schwelle for k in ("ls", "long_minus_markt"))
-    belastbare = [k for grp in (einzel, kombis, regeln) for k, v in grp.items() if belastbar(v)]
+    belastbare = [k for grp in (einzel, kombis, regeln, modelle) for k, v in grp.items() if belastbar(v)]
     belastbare += ["Branche: " + k for k, v in branche.items() if belastbar(v)]
-    return {"einzel": einzel, "kombis": kombis, "regeln": regeln, "branche": branche, "varianten": varianten,
+    belastbare += ["Lang ab 1990: " + k for k, v in lang["varianten"].items() if belastbar(v)]
+    return {"einzel": einzel, "kombis": kombis, "regeln": regeln, "branche": branche, "modelle": modelle,
+            "lang": lang, "ff_aktien": ff_zusammenfassung(p), "ff_portfolios": _portfolio_tests(),
+            "varianten": varianten,
             "schwelle_t": round(schwelle, 2), "auswahl": beste, "gesamt": " + ".join(GRUPPEN),
             "belastbar": belastbare, "lern_ende": LERN_ENDE, "start": START, "groesste": GROESSTE_JE_MONAT,
             "firmen_je_monat": int(p.groupby("monat")["t"].count().median())}
+
+
+# ------------------------------------------------------------------ Faktormodell, Gradient Boosting, langer Rueckblick
+FF_RANG = ["fv_dcf", "ff_er", "ff_alpha"]          # Rangfolge "Faktormodell": Mittel dieser Perzentile (mind. 2)
+LANG_START, LANG_LERN_ENDE = "1990-01", "2007-12"   # langer Rueckblick nur mit Kursen (Faktormodell, Momentum)
+LANG_FAKTOREN = ["ff_er", "ff_alpha", "mom"]
+ML_MIN_MONATE = 36                                 # Gradient Boosting: erst ab 3 Jahren Lerndaten
+ML_PARAM = {"max_iter": 200, "learning_rate": 0.05, "max_leaf_nodes": 15, "min_samples_leaf": 200,
+            "l2_regularization": 1.0, "random_state": 0}   # fest vorab gewaehlt, nicht optimiert
+_ML: dict = {}
+
+
+def ff_rang_score(rk: pd.DataFrame) -> pd.Series:
+    sp = [f for f in FF_RANG if f in rk]
+    if not sp:
+        return pd.Series(np.nan, index=rk.index)
+    return rk[sp].mean(axis=1).where(rk[sp].notna().sum(axis=1) >= 2)
+
+
+def ml_score(p: pd.DataFrame, rk: pd.DataFrame, fk: list[str]) -> pd.Series:
+    """Gradient Boosting (sklearn HistGradientBoostingRegressor) auf die Perzentile aller Kennzahlen; Ziel = Rang der
+    Rendite des Folgemonats im selben Monat. Jedes Jahr neu gelernt NUR mit Monaten, deren Folgerendite zu Jahresbeginn
+    bekannt war (bis November des Vorjahres), dann fuer die 12 Monate des Jahres vorhergesagt (Walk-forward).
+    Das zuletzt gelernte Modell (alle bekannten Monate) bleibt fuer die heutige Einordnung in _ML."""
+    from sklearn.ensemble import HistGradientBoostingRegressor
+    y = p.groupby("monat")["ret"].rank(pct=True) - 0.5
+    X = rk[fk].to_numpy()
+    mon = p["monat"]
+    jahr = mon.dt.year
+    out = pd.Series(np.nan, index=p.index)
+    def spalten(tr: np.ndarray) -> list[int]:     # Kennzahlen ohne Werte in den Lerndaten (z. B. Insider vor 2006) weglassen
+        return [i for i in range(X.shape[1]) if np.isfinite(X[tr, i]).sum() >= 1000]
+
+    for j in sorted(jahr.unique()):
+        tr = ((mon <= pd.Period(f"{j - 1}-11", "M")) & y.notna()).to_numpy()
+        if mon[tr].nunique() < ML_MIN_MONATE:
+            continue
+        sp = spalten(tr)
+        mdl = HistGradientBoostingRegressor(**ML_PARAM).fit(X[tr][:, sp], y[tr])
+        sel = (jahr == j).to_numpy()
+        out[sel] = mdl.predict(X[sel][:, sp])
+    tr = y.notna().to_numpy()
+    if mon[tr].nunique() >= ML_MIN_MONATE:
+        sp = spalten(tr)
+        _ML["modell"] = HistGradientBoostingRegressor(**ML_PARAM).fit(X[tr][:, sp], y[tr])
+        _ML["fk"], _ML["bis"] = [fk[i] for i in sp], str(mon[tr].max())
+    return out
+
+
+def ff_zusammenfassung(p: pd.DataFrame) -> dict:
+    """Wie viel erklaeren CAPM, FF3 und FF5 von den Monatsrenditen einzelner Aktien (Median des R² ueber die Aktien,
+    zuletzt und im Mittel aller Monate), und wie oft ist das Alpha |t| > 2 (zufaellig erwartet: rund 5 %)."""
+    q = p[p["ff_n"] >= fm.MIN_MONATE]
+    if q.empty:
+        return {}
+    letzter = q["monat"].max()
+    jetzt = q[q["monat"] == letzter]
+
+    def med(x: pd.DataFrame) -> dict:
+        return {m: round(float(x[f"ff_r2_{m}"].median()), 3) for m in fm.MODELLE} | \
+               {f"{m}_adj": round(float(x[f"ff_r2a_{m}"].median()), 3) for m in fm.MODELLE}
+    zeit = q.groupby("monat")[[f"ff_r2_{m}" for m in fm.MODELLE]].median().mean()
+    return {"monat": str(letzter), "n": int(len(jetzt)), "jetzt": med(jetzt),
+            "mittel_monate": {m: round(float(zeit[f"ff_r2_{m}"]), 3) for m in fm.MODELLE},
+            "alpha_sig": round(float((jetzt["ff_alpha"].abs() > 2).mean()) * 100, 1),
+            "alpha_sig_pos": round(float((jetzt["ff_alpha"] > 2).mean()) * 100, 1)}
+
+
+def rueckblick_lang(panel: pd.DataFrame) -> dict:
+    """Langer Rueckblick ab LANG_START nur mit Kennzahlen aus Kursen (Fama-French-Erwartungsrendite, Alpha, Momentum):
+    alle US-Firmen mit Kursen. ACHTUNG Survivorship Bias: vor 2010 nur Firmen, die heute noch gelistet sind."""
+    p = panel[(panel["monat"] >= pd.Period(LANG_START, "M")) & panel["us"]].reset_index(drop=True)
+    fk = [f for f in LANG_FAKTOREN if f in p]
+    rk = raenge(p, fk)
+    out = {f: bewerte(portfolio(p, rk[f]), LANG_LERN_ENDE) for f in fk}
+    sp = [f for f in ("ff_er", "ff_alpha") if f in rk]
+    out["Faktormodell"] = bewerte(portfolio(p, rk[sp].mean(axis=1).where(rk[sp].notna().all(axis=1))), LANG_LERN_ENDE)
+    return {"varianten": out, "start": LANG_START, "lern_ende": LANG_LERN_ENDE,
+            "firmen_je_monat": int(p.dropna(subset=["ff_er"]).groupby("monat")["t"].count().median()) if len(p) else 0}
+
+
+def _portfolio_tests() -> dict | None:
+    try:
+        return fm.portfolio_tests()
+    except Exception as e:
+        print(f"Fama-French-Testportfolios nicht verfuegbar: {type(e).__name__}: {e}", flush=True)
+        return None
 
 
 # ------------------------------------------------------------------ Historie je Firma (Markierungen im Chart)
@@ -433,6 +654,30 @@ def einordnung(panel: pd.DataFrame, gruppen: list[str], firmen: list[dict]) -> d
     pct = sc.rank(pct=True)
     platz = sc.rank(ascending=False, method="min")
     info = {x["t"]: x for x in firmen}
+    sf = ff_rang_score(rk).rank(pct=True)                    # Rangfolge Faktormodell (DCF, erwartete Rendite, Alpha)
+    sm = pd.Series(np.nan, index=p.index)                    # Rangfolge Gradient Boosting (zuletzt gelerntes Modell)
+    if _ML.get("modell") is not None and all(f in rk for f in _ML["fk"]):
+        sm = pd.Series(_ML["modell"].predict(rk[_ML["fk"]].to_numpy()), index=p.index).where(sc.notna()).rank(pct=True)
+    # Ist-Renditen mit Dividenden (Gesamtrendite: Monatsrendite ret = Kursrendite split-bereinigt + damals bekannte
+    # Dividendenrendite / 12) ueber 1, 3, 12 Monate und 5 Jahre p. a.; ret des Monats m reicht von m bis m+1
+    rr = panel[(panel["monat"] >= letzter - 60) & (panel["monat"] < letzter)]
+    rr = rr.pivot_table(index="t", columns="monat", values="ret", aggfunc="last")
+    gesamt = {}
+    for k in (1, 3, 12, 60):
+        sp = [m for m in rr.columns if m >= letzter - k]
+        teil = rr[sp]
+        wert = (1 + teil).prod(axis=1, min_count=1).where(teil.notna().sum(axis=1) == k)
+        gesamt[k] = (wert ** (12 / k) - 1) if k == 60 else (wert - 1)
+    lam = {}
+    for reg in p["ff_reg"].dropna().unique():
+        f = ff_faktoren(reg)
+        if f is not None:
+            pr = fm.praemien(f).iloc[-1] * 1200
+            lam[reg] = {"lam": [round(float(pr[k]), 2) for k in fm.FAKTOREN], "rf": round(float(f["RF"].iloc[-1] * 1200), 2),
+                        "bis": str(f.index[-1]), "ab": str(f.index[0])}
+
+    def rnd(v, n=2):
+        return None if v is None or pd.isna(v) else round(float(v), n)
     out = {}
     for i, row in p.iterrows():
         t = row["t"]
@@ -454,11 +699,23 @@ def einordnung(panel: pd.DataFrame, gruppen: list[str], firmen: list[dict]) -> d
             regel["beneish"] = 1 if row["mscore"] <= -2.22 else -1 if row["mscore"] > -1.78 else 0
         if pd.notna(row.get("fv_gz")):
             regel["graham"] = 1 if row["fv_gz"] <= -33.3 else -1 if row["fv_gz"] >= 50 else 0
+        ff = None
+        if pd.notna(row.get("ff_n")) and row["ff_n"] >= fm.MIN_MONATE:
+            ff = {"reg": row["ff_reg"], "n": int(row["ff_n"]),
+                  "r2": [rnd(row[f"ff_r2_{m}"] * 100, 1) for m in fm.MODELLE],
+                  "r2a": [rnd(row[f"ff_r2a_{m}"] * 100, 1) for m in fm.MODELLE],
+                  "beta": rnd(row["ff_beta"]), "b": [rnd(row[f"ff_b_{k}"]) for k in fm.FAKTOREN],
+                  "z": [rnd(row[f"ff_z_{k}"], 1) for k in fm.FAKTOREN], "ist": rnd(row["ff_ist"], 1),
+                  "a": rnd(row["ff_alpha_pa"], 1), "at": rnd(row["ff_alpha"]), "ke": rnd(row["ff_er"], 1),
+                  "dcf": rnd(row.get("dcf")), "fvd": rnd(row.get("fv_dcf"), 1)}
+        ret = {str(k): round(float(v[t]) * 100, 1) for k, v in gesamt.items() if t in v.index and pd.notna(v[t])}
         out[t] = {"s": round(float(sc.iloc[i]) * 100, 1), "q": round(q * 100), "r": int(platz.iloc[i]), "sig": sig,
+                  "sf": rnd(sf.iloc[i] * 100, 0), "sm": rnd(sm.iloc[i] * 100, 0), "ff": ff, "ret": ret,
                   "regel": regel,
                   "gr": {g: (round(float(v.iloc[i]) * 100) if pd.notna(v.iloc[i]) else None) for g, v in gr.items()},
                   "why": gruende, "x": info.get(t, {}).get("x", ["SPX"])}
-    return {"monat": str(letzter), "n": n_ok, "firmen": out}
+    return {"monat": str(letzter), "n": n_ok, "firmen": out, "ff_lam": lam, "ff_faktoren": fm.FAKTOREN,
+            "ml_bis": _ML.get("bis"), "n_sf": int(sf.notna().sum()), "n_sm": int(sm.notna().sum())}
 
 
 def main(out: Path = OUT, ziel: Path | None = None) -> int:

@@ -301,8 +301,44 @@ for (const d of ['firmen_us', 'kurse_us', 'firmen_eu', 'kurse_eu', 'insider_us']
             if (!sl[0] || !sl[1].includes('Signal-Leiste')) errs.push(`Kaufen/Verkaufen: Signal-Leiste im Chart von ${t0} fehlt (${sl[0]} Felder)`);
           }
           const bt = await p.evaluate(() => document.querySelectorAll('#fiSig .sig-bt tbody tr').length);
-          const sollBt = 1 + 3 + (SIGD.rueckblick.branche ? 1 + Object.keys(SIGD.rueckblick.branche).length : 0) + Object.keys(SIGD.rueckblick.regeln).length + Object.keys(SIGD.rueckblick.einzel).length + Object.keys(SIGD.rueckblick.kombis).length;
+          const RBd = SIGD.rueckblick;
+          const sollBt = 1 + 3 + (RBd.branche ? 1 + Object.keys(RBd.branche).length : 0) + Object.keys(RBd.regeln).length + Object.keys(RBd.einzel).length + Object.keys(RBd.kombis).length
+            + (RBd.modelle ? 1 + Object.keys(RBd.modelle).length : 0) + (RBd.lang ? 1 + Object.keys(RBd.lang.varianten).length : 0);
           if (bt !== sollBt) errs.push(`Kaufen/Verkaufen: Rückblick-Tabelle ${bt} statt ${sollBt} Zeilen`);
+          // NEU5 Fama-French: Gruppen Faktormodell und Insider, Modelle im Rueckblick, Erklaerungsgrad, Faktormodell-Block je Aktie
+          ['Faktormodell', 'Insider'].forEach(g => { if (!SIGD.gruppen.includes(g)) errs.push(`Kaufen/Verkaufen: Gruppe ${g} fehlt`); });
+          if (!RBd.modelle || Object.keys(RBd.modelle).length !== 2) errs.push('Rückblick: Faktormodell / Gradient Boosting fehlt');
+          if (!RBd.lang || !Object.values(RBd.lang.varianten).every(v => v.pruef && v.pruef.ls && v.pruef.ls.n >= 120)) errs.push('Rückblick ab 1990: Prüfphase fehlt oder unter 10 Jahren');
+          const lg = RBd.lang ? Object.values(RBd.lang.varianten)[0].lern || {} : {};
+          if (!lg.von || lg.von > '1996-01') errs.push(`Rückblick ab 1990: Lernphase beginnt erst ${lg.von}`);
+          const FA = RBd.ff_aktien || {};
+          if (!FA.jetzt || FA.n < 200 || !(FA.jetzt.capm < FA.jetzt.ff3 && FA.jetzt.ff3 <= FA.jetzt.ff5)) errs.push(`Fama-French Einzelaktien: R² unplausibel ${JSON.stringify(FA.jetzt || {})}`);
+          const PT = RBd.ff_portfolios && RBd.ff_portfolios.groesse_bewertung && RBd.ff_portfolios.groesse_bewertung.gesamt;
+          if (!PT || PT.von !== '1963-07' || !(PT.ff3.r2 > 0.85 && PT.capm.r2 < PT.ff3.r2)) errs.push(`Fama-French Testportfolios fehlen oder unplausibel (${PT ? PT.capm.r2 + '/' + PT.ff3.r2 : '-'})`);
+          const ffd = await p.evaluate(() => { const d = [...document.querySelectorAll('#fiSig details summary')].find(s => /Wie viel erklären/.test(s.textContent)); return d ? d.parentElement.querySelectorAll('tbody tr').length : -1; });
+          if (ffd < 10) errs.push(`Fama-French-Erklärung im Rückblick fehlt (${ffd} Zeilen)`);
+          if (t0) {
+            const ffb = await p.evaluate(() => { const s = [...document.querySelectorAll('#fiSigOne section')].find(x => /Fama-French-Faktormodell/.test(x.textContent)); if (!s) return null;
+              const tabs = s.querySelectorAll('table'); return { txt: s.textContent, tabs: tabs.length, fak: tabs[2] ? tabs[2].querySelectorAll('tbody tr').length : 0 }; });
+            const xf = SIGD.jetzt.firmen[t0].ff;
+            if (!ffb) errs.push(`Faktormodell-Block für ${t0} fehlt`);
+            else if (xf && (ffb.tabs < 3 || ffb.fak !== 7 || !ffb.txt.includes('Eigenkapitalkosten') || !ffb.txt.includes(String(Math.round(xf.r2[2])) + ' %'))) errs.push(`Faktormodell-Block ${t0} unvollständig (${ffb.tabs} Tabellen, ${ffb.fak} Faktorzeilen)`);
+            if (xf) {   // Zerlegung: tatsaechliche Ueberrendite = Summe der Faktorbeitraege + Alpha (Rundung 0,3 Pp)
+              const sz = xf.z.reduce((a, b) => a + b, 0) + xf.a;
+              if (Math.abs(sz - xf.ist) > 0.3) errs.push(`Faktormodell ${t0}: Zerlegung ${sz.toFixed(1)} ≠ Ist ${xf.ist}`);
+            }
+          }
+          for (const k of ['sf', 'sm']) {   // Umschalter Rangfolge: Top 10 nach Faktormodell bzw. Gradient Boosting
+            if (!SIGD.jetzt['n_' + k]) { errs.push(`Rangfolge ${k}: keine Werte`); continue; }
+            await p.click(`#sigRang button[data-v="${k}"]`); await p.waitForTimeout(400);
+            const v = await p.evaluate(() => [...document.querySelectorAll('#fiSig .sig-grid > div:not([id^="sigIns"]) table')].map(t => [...t.querySelectorAll('tbody tr')].map(r => [r.dataset.t, +r.cells[3].textContent.replace(/\./g, '').replace(',', '.')])));
+            const top = v[0] || [];
+            const idxNow = await p.evaluate(() => document.querySelector('#fiIdx').value);
+            const elig = Object.entries(SIGD.jetzt.firmen).filter(([t, x]) => x[k] != null && FI.firms.some(f => f.t === t && inI(f, idxNow))).sort((a, b) => b[1][k] - a[1][k]);
+            const best = elig[0];
+            if (top.length !== Math.min(10, elig.length) || !best || Math.round(SIGD.jetzt.firmen[top[0][0]][k]) !== Math.round(best[1][k]) || top.some((r, i) => i && r[1] > top[i - 1][1])) errs.push(`Rangfolge ${k}: Top 10 falsch (${top.slice(0, 3).map(r => r[0]).join(',')} statt ${best ? best[0] : '-'})`);
+          }
+          await p.click('#sigRang button[data-v="s"]'); await p.waitForTimeout(300);
         }
         if (fs.existsSync(ROOT + 'output/firmen_us_index.json')) {   // alle US-Aktien (alle_us.py): neue Indizes und Stichprobe neuer Firmen
           const US = JSON.parse(fs.readFileSync(ROOT + 'output/firmen_us_index.json', 'utf8'));
