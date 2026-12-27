@@ -54,6 +54,12 @@ DUR = {  # Zeitraum-Groessen (Geschaeftsjahr)
     "div": ["PaymentsOfDividends", "PaymentsOfDividendsCommonStock", "PaymentsOfOrdinaryDividends"],  # z. B. JNJ nur Ordinary
     "shares": ["WeightedAverageNumberOfDilutedSharesOutstanding", "WeightedAverageNumberOfShareOutstandingBasicAndDiluted",
                "WeightedAverageNumberOfSharesOutstandingBasic"],
+    # EVA/MVA (seit 27.12.2026, ohne neue Zwischenspeicher-Version: fehlt ein Posten in einer aelteren Datei, bleibt er
+    # leer, bis die Datei nach spaetestens SEC_MAX_AGE_DAYS neu geladen wird)
+    "pretax": ["IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest",
+               "IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments"],
+    "tax": ["IncomeTaxExpenseBenefit"],
+    "int": ["InterestExpenseNonoperating", "InterestExpense", "InterestAndDebtExpense", "InterestExpenseDebt"],
 }
 INST = {  # Stichtags-Groessen (Bilanz am Geschaeftsjahresende)
     "equity": ["StockholdersEquity", "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest"],
@@ -65,6 +71,10 @@ INST = {  # Stichtags-Groessen (Bilanz am Geschaeftsjahresende)
     "ltd_c": ["LongTermDebtCurrent", "DebtCurrent"],
     "std": ["ShortTermBorrowings", "CommercialPaper"],
     "cash": ["CashAndCashEquivalentsAtCarryingValue", "CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents"],
+    # Substanz- und Liquidationswert, Tobins Q (seit 27.12.2026, wie oben ohne neue Zwischenspeicher-Version)
+    "liab": ["Liabilities"],
+    "gw": ["Goodwill"],
+    "intang": ["IntangibleAssetsNetExcludingGoodwill", "FiniteLivedIntangibleAssetsNet"],
 }
 
 PIO_Q = {  # Bilanzposten je Quartalsende fuer den Piotroski F-Score
@@ -80,7 +90,13 @@ PIO_Q = {  # Bilanzposten je Quartalsende fuer den Piotroski F-Score
     "ppe": ["PropertyPlantAndEquipmentNet",
             "PropertyPlantAndEquipmentAndFinanceLeaseRightOfUseAssetAfterAccumulatedDepreciationAndAmortization"],
     "rou": ["OperatingLeaseRightOfUseAsset"],
+    # Dechow F-Score (seit 27.12.2026, ohne neue Zwischenspeicher-Version): Vorraete
+    "inv": ["InventoryNet"],
 }
+# Dechow F-Score: Ausgabe von Aktien bzw. Schulden im Jahr (Mittelzufluss laut Kapitalflussrechnung, 12 Monate)
+DS_ISS_EQ = ["ProceedsFromIssuanceOfCommonStock", "ProceedsFromStockOptionsExercised", "ProceedsFromIssuanceOrSaleOfEquity"]
+DS_ISS_DEBT = ["ProceedsFromIssuanceOfLongTermDebt", "ProceedsFromIssuanceOfDebt", "ProceedsFromIssuanceOfSeniorLongTermDebt",
+               "ProceedsFromIssuanceOfUnsecuredDebt", "ProceedsFromConvertibleDebt", "ProceedsFromIssuanceOfCommercialPaper"]
 MS_SGA = ["SellingGeneralAndAdministrativeExpense"]
 MS_SGA_PARTS = (["GeneralAndAdministrativeExpense"], ["SellingAndMarketingExpense", "SellingExpense", "MarketingExpense"])
 MS_NOI = ["NonoperatingIncomeExpense"]
@@ -189,6 +205,21 @@ METRICS = [
      "nicht-operatives Ergebnis minus operativer Cashflow, je Bilanzsumme) − 0,327 × LVGI (Verschuldung). Über −1,78 = "
      "wahrscheinlich Manipulation (Grenze wie GuruFocus), darunter unauffällig. Kein Beweis, nur ein statistischer Hinweis; "
      "starkes Wachstum hebt den Wert. Für Banken und Versicherungen nicht gedacht."),
+    ("acc", "Accruals nach Sloan", "%", "jahr",
+     "Wie viel des Gewinns nicht als Geld hereingekommen ist (Richard Sloan 1996): (Gewinn − operativer Cashflow) ÷ "
+     "mittlere Bilanzsumme, je jüngste 12 Monate zum Quartalsende. Hohe positive Werte heißen: Der Gewinn besteht vor "
+     "allem aus Buchungen (mehr Forderungen, Vorräte, Abgrenzungen) – solche Gewinne halten oft nicht, und Firmen mit "
+     "den höchsten Accruals hatten in Studien danach schwächere Aktienrenditen. Negativ = mehr Geld als Gewinn (gut). "
+     "Kein Beweis für Manipulation, aber das häufigste Warnzeichen. Für Banken und Versicherungen nicht gedacht."),
+    ("dscore", "Dechow F-Score", "x", "jahr",
+     "Wahrscheinlichkeit einer Bilanzmanipulation im Verhältnis zum Durchschnitt nach Patricia Dechow, Weili Ge, Chad "
+     "Larson und Richard Sloan (2011), geschätzt an allen Fällen, in denen die SEC Bilanzmanipulation geahndet hat. "
+     "Modell 1 mit 7 Kennzahlen, je 12 Monate bzw. Bilanz zum Quartalsende gegen ein Jahr zuvor: Accruals (Veränderung "
+     "Eigenkapital ohne Kasse), Veränderung von Forderungen und Vorräten, Anteil „weicher“ Vermögenswerte (alles außer "
+     "Sachanlagen und Kasse), Wachstum der Bareinnahmen, Veränderung der Gesamtkapitalrendite und ob Aktien oder Schulden "
+     "ausgegeben wurden. F = 1 heißt durchschnittliches Risiko, über 1 erhöht, ab 1,85 deutlich, ab 2,45 hoch. Neuer und "
+     "an mehr Fällen geschätzt als der Beneish M-Score. Kein Beweis, nur ein statistischer Hinweis; Finanzanlagen werden "
+     "nicht getrennt gemeldet und hier nicht abgezogen. Für Banken und Versicherungen nicht gedacht."),
     ("shares", "Aktienanzahl (verwässert)", "Mrd.", "jahr",
      "Durchschnittliche Zahl der Aktien im Jahr, auf heutige Splits umgerechnet. Sinkt die Zahl, kauft das Unternehmen "
      "eigene Aktien zurück – jeder Aktionär besitzt dann einen größeren Anteil."),
@@ -700,6 +731,9 @@ IFRS_MAP = {
     "SellingGeneralAndAdministrativeExpense": ["SellingGeneralAndAdministrativeExpense"],
     "GeneralAndAdministrativeExpense": ["AdministrativeExpense"],
     "SellingExpense": ["DistributionCosts", "SellingExpense"],
+    "IncomeTaxExpenseBenefit": ["IncomeTaxExpenseContinuingOperations"],
+    "Goodwill": ["Goodwill"],
+    "IntangibleAssetsNetExcludingGoodwill": ["IntangibleAssetsOtherThanGoodwill"],
 }
 _FX_CACHE: dict[str, pd.Series] = {}
 FX_EZB = ("PLN", "CZK", "HUF", "ISK", "RON", "BGN", "TRY", "ILS", "IDR", "PHP")   # nur EZB-Referenzkurse (keine FRED-Tagesreihe)
@@ -838,18 +872,23 @@ Y_DUR = {"Revenues": [("Total Revenue", 1), ("Operating Revenue", 1)], "CostOfRe
          "WeightedAverageNumberOfSharesOutstandingBasic": [("Basic Average Shares", 1)],
          "IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest": [("Pretax Income", 1)],
          "IncomeTaxExpenseBenefit": [("Tax Provision", 1)], "InterestExpense": [("Interest Expense", 1)],
+         "InterestExpenseNonoperating": [("Interest Expense Non Operating", 1)],
          "SellingGeneralAndAdministrativeExpense": [("Selling General And Administration", 1)],
          "NetCashProvidedByUsedInOperatingActivities": [("Operating Cash Flow", 1)],
          "PaymentsToAcquirePropertyPlantAndEquipment": [("Capital Expenditure", -1)],
          "DepreciationDepletionAndAmortization": [("Depreciation And Amortization", 1), ("Reconciled Depreciation", 1)],
-         "PaymentsOfDividends": [("Cash Dividends Paid", -1), ("Common Stock Dividend Paid", -1)]}
+         "PaymentsOfDividends": [("Cash Dividends Paid", -1), ("Common Stock Dividend Paid", -1)],
+         "ProceedsFromIssuanceOfCommonStock": [("Common Stock Issuance", 1)],
+         "ProceedsFromIssuanceOfLongTermDebt": [("Long Term Debt Issuance", 1), ("Issuance Of Debt", 1)]}
 Y_INST = {"StockholdersEquity": "Stockholders Equity", "MinorityInterest": "Minority Interest",
           "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest": "Total Equity Gross Minority Interest",
           "Assets": "Total Assets", "AssetsCurrent": "Current Assets", "LiabilitiesCurrent": "Current Liabilities",
           "Liabilities": "Total Liabilities Net Minority Interest", "LongTermDebtNoncurrent": "Long Term Debt",
           "DebtCurrent": "Current Debt", "CashAndCashEquivalentsAtCarryingValue": "Cash And Cash Equivalents",
           "ShortTermInvestments": "Other Short Term Investments", "RetainedEarningsAccumulatedDeficit": "Retained Earnings",
-          "AccountsReceivableNetCurrent": "Accounts Receivable", "PropertyPlantAndEquipmentNet": "Net PPE"}
+          "AccountsReceivableNetCurrent": "Accounts Receivable", "PropertyPlantAndEquipmentNet": "Net PPE",
+          "Goodwill": "Goodwill", "IntangibleAssetsNetExcludingGoodwill": "Other Intangible Assets",
+          "InventoryNet": "Inventory"}
 Y_FILE_FY, Y_FILE_Q = 120, 90   # Veroeffentlichung spaetestens: Jahresbericht 4 Monate, Zwischenbericht 3 Monate (WpHG)
 YAHOO_DIR = ds.CACHE / "yahoo_fin"
 
@@ -1592,6 +1631,7 @@ def fundamentals(cik: int, refresh: bool) -> dict | None:
     # Beneish M-Score: Vertriebs- und Verwaltungskosten (sonst Verwaltung + Vertrieb), nicht-operatives Ergebnis
     out["t_sga"] = _prefer(_ttm(facts, MS_SGA), _combine(_ttm(facts, MS_SGA_PARTS[0]), _ttm(facts, MS_SGA_PARTS[1])))
     out["t_noi"] = _ttm(facts, MS_NOI)   # Ersatz (Gewinn vor Steuern - operatives Ergebnis) in ms_inputs
+    out["t_iss_eq"], out["t_iss_debt"] = _ttm(facts, DS_ISS_EQ), _ttm(facts, DS_ISS_DEBT)   # Dechow F-Score
     out["t_rev_az"] = _prefer(out["t_rev"], _ttm(facts, DUR["rev"] + ["RegulatedAndUnregulatedOperatingRevenue"]))
     # Audit 2: jeder Schulden-/EV-Posten einzeln je Bilanzstichtag (Erstveroeffentlichung) - Kombination erst in
     # debt_from_tags nach festen Regeln, keine pauschale Addition
@@ -2071,6 +2111,41 @@ def _basisbruch(rev: pd.Series, ni: pd.Series) -> pd.Series:
     return ((q > 3) | (q < 1 / 3)) & (n > 0) & (n.shift(1) > 0) & qn.between(0.5, 2)
 
 
+STEUER_ERSATZ = 0.25   # Steuersatz fuer NOPAT, wenn Steueraufwand oder Gewinn vor Steuern fehlt bzw. nicht positiv ist
+
+
+def wertschoepfung_jahre(f: dict, col, eq: pd.Series, assets: pd.Series, ca: pd.Series, debt: pd.Series,
+                         ebit: pd.Series, ni: pd.Series, shares: pd.Series) -> dict:
+    """Jahreswerte fuer EVA/MVA, Tobins Q, Buch-, Substanz- und Liquidationswert (Waehrung wie die uebrigen Posten).
+    tax_r = Steueraufwand / Gewinn vor Steuern (0-50 %, sonst STEUER_ERSATZ); nopat = EBIT x (1 - tax_r);
+    ic = investiertes Kapital = Eigenkapital + Finanzschulden - Kasse; roic = nopat / Mittel ic Vorjahr und Jahr;
+    liab = Verbindlichkeiten (fehlt der Posten: Bilanzsumme - Eigenkapital); bv_ps = Buchwert je Aktie;
+    tbv_ps = Substanzwert je Aktie = (Eigenkapital - Goodwill - immaterielle Werte) / Aktien (nur wenn die Posten in
+    den Daten sind; nie gemeldet = 0); ncav_ps = Liquidationswert je Aktie nach Graham (Net Current Asset Value) =
+    (Umlaufvermoegen - alle Ansprueche vor den Stammaktionaeren) / Aktien; diese Ansprueche = Bilanzsumme - Eigenkapital
+    der Aktionaere (Verbindlichkeiten, Vorzugs- und Zwischenkapital, Anteile Dritter), mindestens die Verbindlichkeiten.
+    Aktien je heutiger Split-Basis wie EPS."""
+    pos = lambda s: s.where(s > 0)  # noqa: E731
+    pretax, tax = col("pretax"), col("tax")
+    tr = (tax / pos(pretax)).where(lambda x: x.between(0, 0.5))
+    tr_ok = tr.notna()
+    tr = tr.fillna(STEUER_ERSATZ)
+    nopat = ebit * (1 - tr)
+    cash = col("cash")
+    ic = eq + debt - cash.fillna(0)
+    ic_m = pd.concat([ic, ic.shift(1)], axis=1).mean(axis=1, skipna=False)
+    roic = nopat / pos(ic_m) * 100
+    liab = col("liab").fillna(assets - eq)
+    def da(k: str) -> pd.Series:             # Posten, den die Datei kennt (neu geladen): fehlendes Jahr = 0, sonst leer
+        return col(k).fillna(0) if f.get(k) is not None else pd.Series(np.nan, index=eq.index)
+    tbv = eq - da("gw") - da("intang")
+    sh = pos(shares)
+    return {"tax_r": (tr * 100).where(ebit.notna()), "tax_ok": tr_ok.astype(float).where(ebit.notna()),
+            "nopat": nopat / 1e9, "ic": ic / 1e9, "roic": roic, "eq": eq / 1e9, "debt": debt / 1e9,
+            "cash": cash / 1e9, "liab": liab / 1e9, "assets": assets / 1e9, "int": col("int").abs() / 1e9,
+            "bv_ps": eq / sh, "tbv_ps": tbv / sh, "ncav_ps": (ca - np.fmax(liab, assets - eq)) / sh}
+
+
 def compute(f: dict, close: pd.Series, splits: pd.Series, cpi: pd.Series | None = None, ctx: dict | None = None) -> dict:
     """Kennzahlen einer Firma (Jahresgrafiken, Bewertung je Monat, heutige Werte mit Status). ctx: Angaben aus dem
     juengsten Bericht (Deckblatt, Bilanzzeilen, Finanzierungssparte, Gattungen) und heutiger Kurs - siehe main."""
@@ -2119,6 +2194,7 @@ def compute(f: dict, close: pd.Series, splits: pd.Series, cpi: pd.Series | None 
         yearly["rev_g"] = gbv.where(gbv.notna(), yearly["rev_g"].where(gleich)).where(yearly["rev_g"].notna())
     yearly["rev_g"] = yearly["rev_g"].where(~_basisbruch(rev, ni))
     yearly["div"] = div / 1e9
+    yearly.update(wertschoepfung_jahre(f, col, eq, assets, ca, debt, ebit, ni, shares))
     out = {}
     for k, s_ in yearly.items():
         s_ = s_.replace([np.inf, -np.inf], np.nan).dropna()
@@ -2183,6 +2259,10 @@ def compute(f: dict, close: pd.Series, splits: pd.Series, cpi: pd.Series | None 
     if ms:
         out["mscore"] = {"d": [x["d"] for x in ms], "v": [round(x["m"], 4) for x in ms]}
         out["_ms"] = ms[-1]   # juengstes Quartal mit vollstaendiger Bilanz; heute mit heutigem Boersenwert (main)
+    dsc = dechow(ds_inputs(f, splits, bool(ctx.get("debt_free"))))
+    if dsc:
+        out["acc"] = {"d": [x["d"] for x in dsc], "v": [round(x["acc"], 3) for x in dsc]}
+        out["dscore"] = {"d": [x["d"] for x in dsc], "v": [round(x["f"], 4) for x in dsc]}
     out["_base"] = base
     out["_eps_now"] = eps.dropna().iloc[-10:] if eps.notna().any() else None
     out["_fy"] = str(idx[-1].date())
@@ -2440,6 +2520,87 @@ def ms_inputs(f: dict, splits: pd.Series, debt_free: bool = False) -> dict:
     return {"rev": val("t_rev_az"), "gross": p["gross"], "rec": val("q_rec"), "ca": p["ca"], "ppe": ppe_all, "ta": p["assets"],
             "da": val("t_da"), "sga": val("t_sga"), "debt": p["ltd"], "cl": p["cl"], "ni": p["ni"], "noi": noi,
             "ocf": p["ocf"]}
+
+
+# ------------------------------------------------------------------ Accruals (Sloan 1996) und Dechow F-Score (2011)
+DS_W = {"rsst": 0.790, "ch_rec": 2.518, "ch_inv": 1.191, "soft": 1.979, "ch_cs": 0.171, "ch_roa": -0.932, "issue": 1.029}
+DS_C, DS_P0 = -7.893, 0.0037   # Modell 1 (Dechow, Ge, Larson, Sloan 2011, Tabelle 7); 0,37 % = Anteil der Firmenjahre
+DS_KEYS = tuple(DS_W)          # mit von der SEC geahndeter Bilanzmanipulation in der Stichprobe; F = Wahrscheinlichkeit / 0,0037
+
+
+def dechow_f(t: dict, v: dict, w: dict) -> dict | None:
+    """Dechow F-Score (Modell 1) und Accruals nach Sloan aus 12 Monaten bzw. Bilanz zum Quartalsende t, ein Jahr
+    frueher v und zwei Jahre frueher w (nur fuer Bilanzsumme und Forderungen des Vorjahresvergleichs).
+    Accruals (Sloan 1996, Kapitalflussrechnungs-Fassung nach Hribar/Collins 2002) = (Gewinn - operativer Cashflow)
+    / mittlere Bilanzsumme in %. F-Score: rsst = Veraenderung (Eigenkapital inkl. Dritter - Kasse) / mittlere
+    Bilanzsumme (Richardson et al. 2005 ohne getrennte Finanzanlagen, die nicht einheitlich gemeldet werden);
+    ch_rec, ch_inv = Veraenderung Forderungen bzw. Vorraete / mittlere Bilanzsumme; soft = (Bilanzsumme - Sachanlagen -
+    Kasse) / Bilanzsumme; ch_cs = Wachstum der Bareinnahmen (Umsatz - Zunahme der Forderungen); ch_roa = Veraenderung
+    der Gesamtkapitalrendite (Gewinn / mittlere Bilanzsumme); issue = 1, wenn im Jahr Aktien oder Schulden ausgegeben
+    wurden. Pflicht: Umsatz, Gewinn, operativer Cashflow, Bilanzsumme, Umlaufvermoegen (fehlt bei Banken und
+    Versicherern - fuer die ist das Modell nicht geschaetzt), Eigenkapital, Kasse, Sachanlagen. Fehlen Forderungen
+    oder Vorraete, zaehlt ihre Veraenderung 0 und steht in "neutral"."""
+    def ok(*xs):
+        return all(x is not None and np.isfinite(x) for x in xs)
+    if not ok(t.get("rev"), v.get("rev"), t.get("ni"), v.get("ni"), t.get("ocf"), t.get("ta"), v.get("ta"), t.get("ca"),
+              t.get("eqt"), v.get("eqt"), t.get("cash"), v.get("cash"), t.get("ppe")) or min(t["ta"], v["ta"]) <= 0:
+        return None
+    ta_m = (t["ta"] + v["ta"]) / 2
+    ta_mv = (v["ta"] + w["ta"]) / 2 if ok(w.get("ta")) and w["ta"] > 0 else v["ta"]
+    neu = []
+    def delta(k):
+        if ok(t.get(k), v.get(k)):
+            return (t[k] - v[k]) / ta_m
+        neu.append("ch_" + k)
+        return 0.0
+    x = {"rsst": ((t["eqt"] - v["eqt"]) - (t["cash"] - v["cash"])) / ta_m, "ch_rec": delta("rec"), "ch_inv": delta("inv"),
+         "soft": (t["ta"] - t["ppe"] - t["cash"]) / t["ta"]}
+    d_rec_t = t["rec"] - v["rec"] if ok(t.get("rec"), v.get("rec")) else 0.0
+    d_rec_v = v["rec"] - w["rec"] if ok(v.get("rec"), w.get("rec")) else 0.0
+    cs_t, cs_v = t["rev"] - d_rec_t, v["rev"] - d_rec_v
+    if cs_v <= 0:
+        return None
+    x["ch_cs"] = cs_t / cs_v - 1
+    x["ch_roa"] = t["ni"] / ta_m - v["ni"] / ta_mv
+    x["issue"] = 1.0 if any((t.get(k) or 0) > 0 for k in ("iss_eq", "iss_debt")) else 0.0
+    z = DS_C + sum(DS_W[k] * x[k] for k in DS_KEYS)
+    prob = 1 / (1 + np.exp(-z))
+    return {"f": float(prob / DS_P0), "acc": float((t["ni"] - t["ocf"]) / ta_m * 100), "x": x, "neutral": neu}
+
+
+def dechow(s: dict) -> list[dict]:
+    """Dechow F-Score und Accruals je Quartalsende (Reihen aus ds_inputs)."""
+    def g(k, d):
+        sr = s[k]
+        d2 = _near(sr.index, d) if len(sr) else None
+        if d2 is None:
+            return None
+        val = sr[d2]
+        return float(val) if pd.notna(val) and np.isfinite(float(val)) else None
+    rev = s["rev"].dropna()
+    out = []
+    for t in sorted(rev.index):
+        t4 = _near(rev.index, t - pd.DateOffset(years=1))
+        if t4 is None:
+            continue
+        t8 = t4 - pd.DateOffset(years=1)
+        r = dechow_f({k: g(k, t) for k in s}, {k: g(k, t4) for k in s}, {k: g(k, t8) for k in s})
+        if r:
+            out.append({"d": str(t.date()), **r})
+    return out
+
+
+def ds_inputs(f: dict, splits: pd.Series, debt_free: bool = False) -> dict:
+    """Reihen fuer dechow(): wie ms_inputs, dazu Kasse, Vorraete, Eigenkapital inkl. Anteil Dritter (sonst Eigenkapital
+    der Aktionaere + Minderheitsanteil), Sachanlagen ohne Nutzungsrechte, Mittelzufluss aus Aktien- und Schuldenausgabe."""
+    val = lambda k: _s(f, k)["val"].astype(float)  # noqa: E731
+    m = ms_inputs(f, splits, debt_free)
+    eqt = val("q_eqt")
+    alt = (val("q_eqp") + val("q_mi").reindex(val("q_eqp").index).fillna(0.0)).dropna()
+    eqt = pd.concat([eqt, alt[~alt.index.isin(eqt.index)]]).sort_index()
+    return {"rev": m["rev"], "ni": m["ni"], "ocf": m["ocf"], "ta": m["ta"], "ca": m["ca"], "rec": m["rec"],
+            "inv": val("q_inv"), "ppe": val("q_ppe"), "cash": val("q_cash"), "eqt": eqt,
+            "iss_eq": val("t_iss_eq"), "iss_debt": val("t_iss_debt")}
 
 
 # ------------------------------------------------------------------ Fairer Wert (KGV x EPS, Graham)

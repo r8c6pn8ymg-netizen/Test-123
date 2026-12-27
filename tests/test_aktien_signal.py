@@ -120,3 +120,78 @@ def test_standardschwellen_richtung():
         pf = a.regel_portfolio(p, r)
         assert len(pf) == 2 and pf["nk"].iloc[0] == 10, r
         assert pf["long"].iloc[0] > pf["markt"].iloc[0], r              # Kaufseite = die guten Firmen
+
+
+# ------------------------------------------------------------------ Wertschoepfung und Substanz (EVA, MVA, Tobins Q)
+def _wert_firma(s="Industrials", pb=2.5):
+    d = ["2015-12-31", "2016-12-31", "2017-12-31", "2018-12-31"]
+    j = lambda v: {"d": d, "v": [v] * 4}  # noqa: E731
+    m = {"eq": j(20.0), "debt": j(10.0), "cash": j(2.0), "liab": j(30.0), "assets": j(50.0), "nopat": j(5.0),
+         "ic": j(28.0), "roic": j(5 / 28 * 100), "tax_r": j(20.0), "int": j(0.5), "bv_ps": j(20.0), "tbv_ps": j(12.0),
+         "ncav_ps": j(-4.0), "shares": j(1.0), "pb": {"m0": "2015-01", "v": [pb] * 60}}
+    return {"t": "WWW", "s": s, "m": m}
+
+
+def _wert_monate(px=50.0, ke=10.0):
+    idx = pd.period_range("2015-01", periods=60, freq="M")
+    return pd.DataFrame({"px": px, "ff_er": ke}, index=idx)
+
+
+def test_eva_mva_tobins_q_rechenweg():
+    y = a.wert_jahre(_wert_firma(), _wert_monate())
+    r = y.loc[pd.Timestamp("2017-12-31")]
+    # WACC = E/(E+D) ke + D/(E+D) kd (1-t) = (50*10 % + 10*5 % * 0,8) / 60 = 9 %
+    assert r["mcap"] == pytest.approx(50.0) and r["wacc"] == pytest.approx(9.0)
+    assert r["eva"] == pytest.approx(5 - 0.09 * 28)                    # NOPAT - WACC x investiertes Kapital Vorjahr
+    assert r["eva_sp"] == pytest.approx(5 / 28 * 100 - 9)
+    assert r["mva"] == pytest.approx(30.0) and r["q"] == pytest.approx((50 + 30) / 50)
+    assert r["kd_ok"] == 1.0
+    assert np.isnan(y.loc[pd.Timestamp("2015-12-31"), "eva"])          # kein Vorjahreskapital
+    # Kein Zinsaufwand -> Ersatz-Fremdkapitalkosten 5 %, gekennzeichnet
+    f = _wert_firma()
+    f["m"]["int"] = {"d": ["2015-12-31"], "v": [0.0]}
+    r2 = a.wert_jahre(f, _wert_monate()).loc[pd.Timestamp("2017-12-31")]
+    assert r2["kd_ok"] == 0.0 and r2["wacc"] == pytest.approx(9.0)
+
+
+def test_wert_waehrungsprobe_und_finanzfirmen():
+    y = a.wert_jahre(_wert_firma(pb=10.0), _wert_monate())             # KBV passt nicht zu Kurs x Aktien / EK
+    assert y[["wacc", "mva", "q", "eva"]].isna().all().all()
+    y = a.wert_jahre(_wert_firma(s="Financials"), _wert_monate())
+    assert y[["eva", "eva_sp", "wacc", "ncav_ps"]].isna().all().all()
+    assert y["mva"].notna().all() and y["q"].notna().all()
+
+
+def test_wert_spalten_ohne_blick_in_die_zukunft():
+    f, d = _wert_firma(), _wert_monate()
+    f["m"]["tbv_ps"] = {"d": ["2015-12-31", "2016-12-31", "2017-12-31", "2018-12-31"], "v": [10.0, 11.0, 12.0, 13.0]}
+    a._wert_spalten(d, f)
+    assert np.isnan(d.loc[pd.Period("2016-03", "M"), "tbv_y"])             # Jahr 2015 erst ab 04/2016 bekannt
+    assert d.loc[pd.Period("2016-04", "M"), "tbv_y"] == pytest.approx(10 / 50 * 100)
+    assert d.loc[pd.Period("2017-03", "M"), "tbv_y"] == pytest.approx(10 / 50 * 100)
+    assert d.loc[pd.Period("2017-04", "M"), "tbv_y"] == pytest.approx(11 / 50 * 100)
+    assert d.loc[pd.Period("2017-04", "M"), "tq"] == pytest.approx(1.6)
+    vorher = d.loc[:pd.Period("2019-03", "M"), list(a.WERT_FAKTOREN)].copy()
+    f2, d2 = _wert_firma(), _wert_monate()
+    f2["m"]["tbv_ps"] = dict(f["m"]["tbv_ps"])
+    f2["m"]["tbv_ps"]["v"] = [10.0, 11.0, 12.0, 99.0]                       # spaeteres Jahr geaendert
+    f2["m"]["eq"] = {"d": f["m"]["eq"]["d"], "v": [20.0, 20.0, 20.0, 25.0]}
+    d2.loc[pd.Period("2019-01", "M"):, "px"] = 80.0                          # spaetere Kurse geaendert
+    a._wert_spalten(d2, f2)
+    pd.testing.assert_frame_equal(vorher.loc[:pd.Period("2018-12", "M")],
+                                  d2.loc[:pd.Period("2018-12", "M"), list(a.WERT_FAKTOREN)])
+
+
+def test_bilanzqualitaet_zeitpunktgenau_und_rangfolge_nach_regel():
+    f = _firma(extra={"acc": {"d": ["2016-03-31", "2016-06-30"], "v": [5.0, -2.0]},
+                      "dscore": {"d": ["2016-03-31"], "v": [1.4]}})
+    p = a.firma_panel(f)
+    assert np.isnan(p.loc[pd.Period("2016-06", "M"), "acc"])           # Quartal bis Maerz erst ab Juli bekannt
+    assert p.loc[pd.Period("2016-07", "M"), "acc"] == 5.0 and p.loc[pd.Period("2016-10", "M"), "acc"] == -2.0
+    assert p.loc[pd.Period("2016-07", "M"), "dscore"] == 1.4
+    # In der Rangfolge genau dann, wenn die feste Regel es entschieden hat; Richtung: niedrig = besser
+    assert ("acc" in a.FAKTOREN) == a.BETRUG_IN_RANGFOLGE and ("dscore" in a.FAKTOREN) == a.BETRUG_IN_RANGFOLGE
+    assert a.ALLE_FAKTOREN["acc"][1] == -1 and a.ALLE_FAKTOREN["dscore"][1] == -1
+    rk = pd.DataFrame({"acc": [0.9, 0.1], "dscore": [0.8, 0.2], "fscore": [0.5, 0.5]})
+    mit = a.gruppen_score(rk, ["Bilanz-Scores"], {**a.FAKTOREN, **a.BETRUG_FAKTOREN})
+    assert mit.iloc[0] > mit.iloc[1]

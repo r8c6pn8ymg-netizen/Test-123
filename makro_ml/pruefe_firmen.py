@@ -120,6 +120,15 @@ def plausibel(firms: list[dict]) -> tuple[list[dict], list[dict]]:
                                     text=f"Umsatz {v:.3g} Mrd. $ statt um {med:.3g} (Nachbarjahre), Gewinn {ni[d]:.3g} Mrd. $"))
             if k and rev[ds_[k - 1]] > 0 and v > 0 and not 0.25 <= v / rev[ds_[k - 1]] <= 4:
                 warn.append(dict(t=t, gj=d, regel="Umsatzsprung", text=f"{rev[ds_[k - 1]]:.3g} -> {v:.3g} Mrd. $"))
+        # Wertschoepfung/Substanz: Substanzwert = Buchwert - Goodwill - immaterielle Werte kann nicht ueber dem Buchwert
+        # liegen; Liquidationswert (Umlaufvermoegen - alle Schulden) nicht wesentlich ueber dem Buchwert
+        bv, tbv, ncav = (_reihe(m, k) for k in ("bv_ps", "tbv_ps", "ncav_ps"))
+        for d, v in tbv.items():
+            if d in bv and v > bv[d] + 0.01 * abs(bv[d]) + 1e-6:
+                err.append(dict(t=t, gj=d, regel="Substanzwert über Buchwert", text=f"Substanz {v:.4g}, Buchwert {bv[d]:.4g} je Aktie"))
+        for d, v in ncav.items():
+            if d in bv and v > 0 and v > 1.2 * bv[d] + 1e-6:
+                warn.append(dict(t=t, gj=d, regel="Liquidationswert über Buchwert", text=f"Liquidation {v:.4g}, Buchwert {bv[d]:.4g} je Aktie"))
         for name, ser in (("Nettomarge", nm), ("operative Marge", om)):
             for d, v in ser.items():
                 if v > 100:

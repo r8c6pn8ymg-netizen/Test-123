@@ -99,6 +99,31 @@ FF_SPALTEN = ["ff_r2_capm", "ff_r2_ff3", "ff_r2_ff5", "ff_r2a_capm", "ff_r2a_ff3
               "ff_alpha_pa", "ff_n", "ff_ist"] + [f"ff_b_{k}" for k in fm.FAKTOREN] + [f"ff_z_{k}" for k in fm.FAKTOREN] + ["dcf"]
 INSIDER_MONATE = 6
 GRUPPEN = list(dict.fromkeys(g for g, *_ in FAKTOREN.values()))
+# Wertschoepfung und Substanz (seit 27.12.2026): nur als einzelne Kennzahlen im Rueckblick getestet, NICHT in den
+# Gruppen der Rangfolge (die Top-10-Listen bleiben unveraendert). Finanzfirmen (Banken, Versicherer) ohne EVA und
+# Liquidationswert: deren Schulden sind Teil des Geschaefts, nicht der Finanzierung.
+WERT_FAKTOREN = {
+    "eva_sp": ("Wertschöpfung", +1, "EVA-Spread: Kapitalrendite (ROIC) minus Kapitalkosten (WACC)", "Pp."),
+    "tq":     ("Wertschöpfung", -1, "Tobins Q (Börsenwert + Verbindlichkeiten) ÷ Bilanzsumme", "x"),
+    "tbv_y":  ("Wertschöpfung", +1, "Substanzwert ÷ Kurs (Eigenkapital ohne Goodwill und immaterielle Werte)", "%"),
+    "ncav_y": ("Wertschöpfung", +1, "Liquidationswert nach Graham ÷ Kurs (Umlaufvermögen − alle Schulden und Vorzugskapital)", "%"),
+}
+# Bilanzqualitaet / Manipulationsrisiko (seit 27.12.2026): im Rueckblick einzeln und als Erweiterung der Gruppe
+# "Bilanz-Scores" getestet. Ob sie in die Rangfolge aufgenommen werden, wurde EINMAL vorab nach fester Regel entschieden
+# (Lernphase besser UND Pruefphase nicht schlechter, Sharpe Kauf minus Leerverkauf) und steht in BETRUG_IN_RANGFOLGE.
+BETRUG_FAKTOREN = {
+    "acc":    ("Bilanz-Scores", -1, "Accruals nach Sloan: (Gewinn − operativer Cashflow) ÷ Bilanzsumme", "%"),
+    "dscore": ("Bilanz-Scores", -1, "Dechow F-Score (Risiko Bilanzmanipulation, 1 = Durchschnitt)", "x"),
+}
+BETRUG_IN_RANGFOLGE = False
+if BETRUG_IN_RANGFOLGE:
+    FAKTOREN.update(BETRUG_FAKTOREN)
+ALLE_FAKTOREN = {**FAKTOREN, **WERT_FAKTOREN, **BETRUG_FAKTOREN}
+FINANZ_SEKTOR = "Financials"
+KD_SPANNE, KD_ERSATZ = (0.01, 0.15), 0.05   # Fremdkapitalkosten = Zinsaufwand / mittlere Finanzschulden, begrenzt
+PB_TOLERANZ = 0.25        # Boersenwert / Eigenkapital muss zum KBV der Firmendatei passen (sonst Waehrung/Aktienbasis
+PB_PROBE_MONATE = 3       # unklar -> leer); verglichen 3 Monate nach dem Stichtag: Jahresbericht veroeffentlicht, naechster
+                          # Quartalsbericht noch nicht, das KBV der Firmendatei rechnet dann mit demselben Eigenkapital
 # Feste Regeln aus der Fachliteratur (keine Optimierung): Kauf-/Verkaufsmenge je Monat nach Schwelle
 REGELN = {
     "piotroski": ("Piotroski F-Score ≥ 8 kaufen, ≤ 2 verkaufen (Piotroski 2000)", "fscore", 8, 2),
@@ -181,6 +206,8 @@ def us_firma(x: dict) -> bool:
 
 
 def lade_panel(firmen: list[dict]) -> pd.DataFrame:
+    _WERT.clear()
+    _WERT_FEHLER.clear()
     teile = []
     for x in firmen:
         p = firma_panel(x)
@@ -210,7 +237,7 @@ def firma_panel(x: dict) -> pd.DataFrame | None:
     for k in ("kgv", "gf", "gz"):
         band = _monatsreihe(fv.get(k)).reindex(idx)            # wie auf der Seite: Kurs / fairer Wert - 1 (negativ = billig)
         col[f"fv_{k}"] = (px / band.where(band > 0) - 1) * 100
-    spaet = {k: _bekannt_ab(m.get(k)) for k in ("roe", "roa", "gm", "om", "nm", "fcf_m", "fscore", "zscore", "mscore",
+    spaet = {k: _bekannt_ab(m.get(k)) for k in ("roe", "roa", "gm", "om", "nm", "fcf_m", "fscore", "zscore", "mscore", "acc", "dscore",
                                                   "de", "cr", "rev_g")}
     rev = _jahresreihe(m.get("rev"))
     if len(rev) >= 4:
@@ -245,6 +272,7 @@ def firma_panel(x: dict) -> pd.DataFrame | None:
     _ff_spalten(d, x)
     _dcf_spalten(d)
     _insider_spalten(d, x)
+    _wert_spalten(d, x)
     return d
 
 
@@ -310,6 +338,88 @@ def _dcf_spalten(d: pd.DataFrame) -> None:
     d["fv_dcf"] = (d["px"] / d["dcf"] - 1) * 100
 
 
+_WERT: dict = {}      # Ticker -> Jahreswerte EVA/MVA/Q (fuer die Seite), von _wert_spalten gefuellt
+_WERT_FEHLER: list = []
+
+
+def wert_jahre(x: dict, d: pd.DataFrame) -> pd.DataFrame:
+    """Je Geschaeftsjahr (Stichtag e, Monat M = Monat von e): Boersenwert = Kurs(M) x Aktien des Jahres;
+    WACC = E/(E+D) x ke + D/(E+D) x kd x (1 - Steuersatz) mit ke = Eigenkapitalkosten Fama-French 5 im Monat M
+    (nur Renditen bis M), kd = Zinsaufwand / Mittel der Finanzschulden (begrenzt KD_SPANNE, sonst KD_ERSATZ);
+    EVA = NOPAT - WACC x investiertes Kapital am Vorjahresende (Stern Stewart); MVA = Boersenwert - Eigenkapital
+    (= Marktwert des Kapitals - investiertes Kapital, weil Schulden und Kasse auf beiden Seiten stehen);
+    Tobins Q = (Boersenwert + Verbindlichkeiten) / Bilanzsumme (Naeherung nach Chung/Pruitt 1994).
+    Boersenwert / Eigenkapital muss zum KBV der Firmendatei passen (PB_TOLERANZ), sonst bleiben MVA, Q und EVA leer."""
+    m = x.get("m") or {}
+    keys = ("eq", "debt", "cash", "liab", "assets", "nopat", "ic", "roic", "tax_r", "int", "bv_ps", "tbv_ps",
+            "ncav_ps", "shares")
+    y = pd.DataFrame({k: _jahresreihe(m.get(k)) for k in keys})
+    if y.empty or y["eq"].isna().all():
+        return pd.DataFrame()
+    y = y[~y.index.duplicated(keep="last")].sort_index()
+    mon = pd.PeriodIndex(y.index, freq="M")
+    px = d["px"].reindex(mon).to_numpy()
+    ke = d["ff_er"].reindex(mon).to_numpy() / 100 if "ff_er" in d else np.full(len(y), np.nan)
+    pb = _monatsreihe(m.get("pb")).reindex(mon + PB_PROBE_MONATE).to_numpy()
+    px_l = d["px"].reindex(mon + PB_PROBE_MONATE).to_numpy()
+    y["px"] = px
+    y["mcap"] = px * y["shares"]
+    # Waehrungsprobe: Boersenwert/Eigenkapital (Kurs nach Veroeffentlichung) gegen das KBV der Firmendatei
+    pb_eigen = px_l * y["shares"] / y["eq"].where(y["eq"] > 0)
+    passt = ~(np.abs(pb_eigen / pb - 1) > PB_TOLERANZ)        # ohne KBV (z. B. negatives Eigenkapital): keine Probe
+    passt &= y["shares"].notna() & np.isfinite(px)
+    y["passt"] = passt.astype(float)
+    nf = (x.get("s") or "") != FINANZ_SEKTOR                     # kein Finanzunternehmen
+    tr = y["tax_r"] / 100
+    deb_m = pd.concat([y["debt"], y["debt"].shift(1)], axis=1).mean(axis=1)
+    kd = (y["int"] / deb_m.where(deb_m > 0)).where(lambda v: v.between(*KD_SPANNE))
+    y["kd_ok"] = kd.notna().astype(float)
+    kd = kd.fillna(KD_ERSATZ)
+    E, D = y["mcap"], y["debt"].clip(lower=0)   # Finanzschulden unklar (Bilanzposten widerspruechlich) -> kein WACC
+    y["ke"] = ke * 100
+    y["wacc"] = ((E * ke + D * kd * (1 - tr)) / (E + D)).where((E > 0) & passt) * 100
+    ic0 = y["ic"].shift(1).where(lambda v: v > 0)
+    if not nf:
+        y["wacc"] = np.nan
+    y["eva"] = y["nopat"] - y["wacc"] / 100 * ic0
+    y["eva_sp"] = y["roic"] - y["wacc"]
+    y["mva"] = (y["mcap"] - y["eq"]).where(passt)
+    y["q"] = ((y["mcap"] + y["liab"]) / y["assets"].where(y["assets"] > 0)).where(passt)
+    if not nf:
+        y["ncav_ps"] = np.nan
+    return y
+
+
+def _wert_spalten(d: pd.DataFrame, x: dict) -> None:
+    """Monatliche Kennzahlen Wertschoepfung (zeitpunktgenau: Jahreswerte erst VERZOEGERT_MONATE nach dem Stichtag):
+    eva_sp, Tobins Q mit heutigem Kurs, Substanz- und Liquidationswert je Aktie / Kurs in %. Speichert die
+    Jahreswerte fuer die Seite in _WERT."""
+    for k in WERT_FAKTOREN:
+        d[k] = np.nan
+    try:
+        y = wert_jahre(x, d)
+    except Exception as e:      # eine fehlerhafte Datei soll den Tageslauf nicht stoppen, wird aber gezaehlt und gemeldet
+        _WERT_FEHLER.append(f"{x.get('t')}: {type(e).__name__} {e}")
+        y = pd.DataFrame()
+    if y.empty:
+        return
+    _WERT[x["t"]] = y
+
+    def bek(col: str) -> pd.Series:
+        s = y[col].dropna()
+        if s.empty:
+            return pd.Series(np.nan, index=d.index)
+        k = _bekannt_ab({"d": [str(i.date()) for i in s.index], "v": s.tolist()})
+        return k.reindex(d.index.union(k.index)).ffill(limit=15).reindex(d.index)
+    px = d["px"].where(d["px"] > 0)
+    d["eva_sp"] = bek("eva_sp")
+    sh, liab, assets = bek("shares"), bek("liab"), bek("assets")
+    ok = bek("q").notna()                                     # Waehrungsprobe des Jahres bestanden
+    d["tq"] = ((px * sh + liab) / assets.where(assets > 0)).where(ok)
+    d["tbv_y"] = (bek("tbv_ps") / px * 100).where(ok)
+    d["ncav_y"] = (bek("ncav_ps") / px * 100).where(ok)
+
+
 _INS: dict = {}
 
 
@@ -364,7 +474,7 @@ def raenge(panel: pd.DataFrame, faktoren: list[str], branche: bool = False) -> p
     g = panel.groupby("monat")
     gb = panel.groupby(["monat", "sek"]) if branche else g
     for f in faktoren:
-        sgn = FAKTOREN[f][1]
+        sgn = ALLE_FAKTOREN[f][1]
         n = g[f].transform("count")
         rk = gb[f].rank(pct=True, ascending=sgn > 0)
         ok = n >= MIN_FIRMEN
@@ -374,12 +484,12 @@ def raenge(panel: pd.DataFrame, faktoren: list[str], branche: bool = False) -> p
     return out
 
 
-def gruppen_score(rk: pd.DataFrame, gruppen: list[str]) -> pd.Series:
+def gruppen_score(rk: pd.DataFrame, gruppen: list[str], faktoren: dict | None = None) -> pd.Series:
     """Mittel der Gruppenwerte (je Gruppe Mittel der verfuegbaren Kennzahl-Perzentile, mind. die Haelfte vorhanden);
     gewertet wird eine Firma, wenn mindestens MIN_GRUPPEN_ANTEIL der gewaehlten Gruppen einen Wert haben."""
     teile = []
     for g in gruppen:
-        fs = [f for f, v in FAKTOREN.items() if v[0] == g and f in rk]
+        fs = [f for f, v in (faktoren or FAKTOREN).items() if v[0] == g and f in rk]
         if not fs:
             continue
         sub = rk[fs]
@@ -500,7 +610,20 @@ def rueckblick(panel: pd.DataFrame) -> dict:
     modelle = {"Faktormodell (DCF + erwartete Rendite + Alpha)": bewerte(portfolio(p, ff_rang_score(rk))),
                "Gradient Boosting (alle Kennzahlen)": bewerte(portfolio(p, ml_score(p, rk, fk)))}
     lang = rueckblick_lang(panel)
-    varianten = len(einzel) + len(kombis) + len(regeln) + len(branche) + len(modelle) + len(lang["varianten"])
+    wk = [f for f in WERT_FAKTOREN if f in p and p[f].notna().any()]
+    rkw = raenge(p, wk)
+    wert = {f: bewerte(portfolio(p, rkw[f])) for f in wk}
+    # Bilanzqualitaet: einzeln und als Erweiterung der Gruppe Bilanz-Scores in der Gesamt-Rangfolge (mit / ohne)
+    bk = [f for f in BETRUG_FAKTOREN if f in p and p[f].notna().any()]
+    rkb2 = pd.concat([rk, raenge(p, [f for f in bk if f not in rk])], axis=1)
+    betrug = {f: bewerte(portfolio(p, rkb2[f])) for f in bk}
+    alle = {**{f: v for f, v in FAKTOREN.items() if f not in BETRUG_FAKTOREN}, **BETRUG_FAKTOREN}
+    ohne = {f: v for f, v in FAKTOREN.items() if f not in BETRUG_FAKTOREN}
+    betrug_vergleich = {"mit": bewerte(portfolio(p, gruppen_score(rkb2, list(GRUPPEN), alle))),
+                        "ohne": bewerte(portfolio(p, gruppen_score(rkb2, list(GRUPPEN), ohne))),
+                        "in_rangfolge": BETRUG_IN_RANGFOLGE} if bk else None
+    varianten = (len(einzel) + len(kombis) + len(regeln) + len(branche) + len(modelle) + len(lang["varianten"]) + len(wert)
+                 + len(betrug) + (1 if bk else 0))
     from scipy.stats import norm
     schwelle = float(norm.ppf(1 - 0.05 / (2 * varianten)))
     # Auswahl NUR nach der Lernphase (Sharpe Long-Short netto); die Pruefphase entscheidet nichts
@@ -511,10 +634,11 @@ def rueckblick(panel: pd.DataFrame) -> dict:
     def belastbar(v):          # Pruefphase: Long-Short oder Kauf-minus-Markt ueber der Mehrfachtest-Schwelle
         pr = v.get("pruef", {})
         return any(((pr.get(k) or {}).get("t") or 0) > schwelle for k in ("ls", "long_minus_markt"))
-    belastbare = [k for grp in (einzel, kombis, regeln, modelle) for k, v in grp.items() if belastbar(v)]
+    belastbare = [k for grp in (einzel, kombis, regeln, modelle, wert, betrug) for k, v in grp.items() if belastbar(v)]
     belastbare += ["Branche: " + k for k, v in branche.items() if belastbar(v)]
     belastbare += ["Lang ab 1990: " + k for k, v in lang["varianten"].items() if belastbar(v)]
-    return {"einzel": einzel, "kombis": kombis, "regeln": regeln, "branche": branche, "modelle": modelle,
+    return {"einzel": einzel, "kombis": kombis, "regeln": regeln, "branche": branche, "modelle": modelle, "wert": wert,
+            "betrug": betrug, "betrug_vergleich": betrug_vergleich,
             "lang": lang, "ff_aktien": ff_zusammenfassung(p), "ff_portfolios": _portfolio_tests(),
             "wertpapierlinie": wertpapierlinie(panel),
             "varianten": varianten,
@@ -702,6 +826,38 @@ def historie(panel: pd.DataFrame, gruppen: list[str]) -> dict:
 
 
 # ------------------------------------------------------------------ Heutige Einordnung
+def wert_ausgabe(panel: pd.DataFrame) -> dict:
+    """Fuer die Seite je Firma: Jahreswerte (j = Geschaeftsjahresende) und heute (juengster Monat, Kurs von heute,
+    zuletzt bekannte Bilanz) mit Perzentil unter allen Firmen desselben Monats (p: 0 = niedrigster, 100 = hoechster
+    Wert). Einheiten: Mrd. in Berichtswaehrung, je Aktie in Kurswaehrung, Prozent."""
+    letzter = panel["monat"].max()
+    p = panel[panel["monat"] == letzter].set_index("t")
+    def r(v, n=3):
+        return None if v is None or not np.isfinite(v) else round(float(v), n)
+    jetzt_p = {k: p[k].rank(pct=True) * 100 for k in WERT_FAKTOREN if k in p}
+    jahres = ("eva", "mva", "q", "wacc", "ke", "roic", "eva_sp", "nopat", "ic", "eq", "bv_ps", "tbv_ps", "ncav_ps", "px")
+    if _WERT_FEHLER:
+        print(f"  ! Wertschoepfung (EVA/MVA): {len(_WERT_FEHLER)} Firmen mit Rechenfehler, z. B. {_WERT_FEHLER[0]}")
+    out = {}
+    for t, y in _WERT.items():
+        if t not in p.index:
+            continue
+        y = y[y[["eq", "px"]].notna().all(axis=1)].tail(20)
+        if y.empty:
+            continue
+        row = p.loc[t]
+        if isinstance(row, pd.DataFrame):
+            row = row.iloc[-1]
+        # Kurs nur zeigen, wenn Kurs- und Berichtswaehrung zusammenpassen (sonst Vergleich je Aktie sinnlos, z. B. ADR)
+        y = y.assign(px=y["px"].where(y["passt"] > 0))
+        jt = {k: r(row.get(k), 4) for k in WERT_FAKTOREN} | {"px": r(row.get("px"), 4) if y["passt"].iloc[-1] > 0 else None}
+        jt["p"] = {k: (round(float(v.get(t))) if pd.notna(v.get(t)) else None) for k, v in jetzt_p.items()}
+        out[t] = {"j": [str(i.date()) for i in y.index], **{k: [r(v) for v in y[k]] for k in jahres if k in y},
+                  "kd_ok": [int(v) if pd.notna(v) else None for v in y["kd_ok"]],
+                  "jetzt": jt, "fin": bool(row.get("sek") == FINANZ_SEKTOR)}
+    return out
+
+
 def einordnung(panel: pd.DataFrame, gruppen: list[str], firmen: list[dict]) -> dict:
     """Je Firma: Gesamtwert (0-100) mit der ausgewaehlten Kombination im juengsten Monat, Einordnung und Gruende."""
     letzter = panel["monat"].max()
@@ -791,7 +947,8 @@ def main(out: Path = OUT, ziel: Path | None = None) -> int:
             "regeln_text": {k: v[0] for k, v in REGELN.items()},
             "parameter": {"verzug_monate": VERZOEGERT_MONATE, "kosten_seite": KOSTEN_SEITE, "leihe_jahr": LEIHE_JAHR,
                           "anteil": ANTEIL, "min_firmen": MIN_FIRMEN},
-            "rueckblick": rb, "jetzt": jetzt, "hist": historie(panel, gruppen)}
+            "rueckblick": rb, "jetzt": jetzt, "hist": historie(panel, gruppen), "wert": wert_ausgabe(panel),
+            "wert_faktoren": {k: {"lab": v[2], "unit": v[3], "dir": v[1]} for k, v in {**WERT_FAKTOREN, **BETRUG_FAKTOREN}.items()}}
     import data_sources as ds
     (ziel or out / "aktien_signal.json").write_text(ds.to_json(data), encoding="utf-8")
     a, g = rb["kombis"][rb["auswahl"]], rb["kombis"][rb["gesamt"]]
@@ -839,7 +996,9 @@ def main_us(out: Path = OUT, ziel: Path | None = None) -> int:
                 "regeln_text": {k: v[0] for k, v in REGELN.items()},
                 "parameter": {"verzug_monate": VERZOEGERT_MONATE, "kosten_seite": KOSTEN_SEITE, "leihe_jahr": LEIHE_JAHR,
                               "anteil": ANTEIL, "min_firmen": MIN_FIRMEN},
-                "universum": "alle US-Aktien", "rueckblick": rb, "jetzt": jetzt, "hist": historie(panel, gruppen)}
+                "universum": "alle US-Aktien", "rueckblick": rb, "jetzt": jetzt, "hist": historie(panel, gruppen),
+                "wert": wert_ausgabe(panel),
+                "wert_faktoren": {k: {"lab": v[2], "unit": v[3], "dir": v[1]} for k, v in WERT_FAKTOREN.items()}}
     finally:
         g.update(vorher)
     import data_sources as ds
@@ -874,7 +1033,9 @@ def main_eu(out: Path = OUT, ziel: Path | None = None) -> int:
             "faktoren": {k: {"g": v[0], "dir": v[1], "lab": v[2], "unit": v[3]} for k, v in FAKTOREN.items()},
             "regeln_text": {k: v[0] for k, v in REGELN.items()},
             "parameter": {"verzug_monate": VERZOEGERT_MONATE, "anteil": ANTEIL, "min_firmen": MIN_FIRMEN},
-            "universum": "Europa", "rueckblick": None, "jetzt": jetzt, "hist": historie(panel, gruppen)}
+            "universum": "Europa", "rueckblick": None, "jetzt": jetzt, "hist": historie(panel, gruppen),
+            "wert": wert_ausgabe(panel),
+            "wert_faktoren": {k: {"lab": v[2], "unit": v[3], "dir": v[1]} for k, v in WERT_FAKTOREN.items()}}
     import data_sources as ds
     (ziel or out / "aktien_signal_eu.json").write_text(ds.to_json(data), encoding="utf-8")
     print(f"Aktien-Einordnung Europa: {jetzt['n']} Firmen im Monat {jetzt['monat']} (ohne Rueckblick: Yahoo-Zahlen nur ca. 5 Jahre)")

@@ -46,7 +46,8 @@ header.top { display: flex; flex-wrap: wrap; align-items: center; justify-conten
 .tabs { display: inline-flex; gap: 2px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 3px; flex-wrap: wrap; }
 .tabs button, .seg button { background: none; border: 0; color: var(--muted); font: 500 13px var(--sans); padding: 6px 12px; border-radius: 7px; cursor: pointer; }
 .tabs button[aria-pressed="true"] { color: var(--fg); background: var(--panel-2); }
-.ff-t td, .ff-t th { padding-left: 4px; padding-right: 4px; }
+.ff-t td, .ff-t th, .wt-t td, .wt-t th { padding-left: 4px; padding-right: 4px; }
+.wt-aus li { margin-bottom: 4px; }
 @media (max-width: 480px) { .ff-t { font-size: 11.5px; } }
 .seg { display: inline-flex; gap: 6px; flex-wrap: wrap; }
 .seg button { border: 1px solid var(--line-2); border-radius: 999px; font-size: 12px; padding: 5px 12px; }
@@ -403,6 +404,7 @@ textarea { width: 100%; resize: vertical; }
 .pf-tbl td, .pf-tbl th { white-space: nowrap; }
 .pf-mv th { white-space: normal; vertical-align: bottom; } .pf-mv td:first-child { white-space: normal; font-family: var(--sans); min-width: 80px; } .pf-mv td .dim { font-size: 10.5px; }
 @media (max-width: 560px) { table.rc.pf-mv td, table.rc.pf-mv th { padding: 6px 3px; font-size: 11px; } table.rc.pf-mv th { letter-spacing: .02em; font-size: 9.5px; } }
+@media (max-width: 560px) { table.rc.wt-t td, table.rc.wt-t th { padding: 6px 2px; font-size: 10.5px; } table.rc.wt-t th { letter-spacing: 0; font-size: 9px; } }
 .pf-tbl input.pf-w { width: 70px; background: var(--panel-2); color: var(--fg); border: 1px solid var(--line-2); border-radius: 6px; padding: 4px 6px; font: 500 12px var(--mono); }
 .pf-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(250px, 100%), 1fr)); gap: 10px; }
 .pf-card { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; background: var(--panel-2); display: grid; gap: 5px; align-content: start; }
@@ -2014,6 +2016,11 @@ window.renderFirmen = async function () {
         ${Object.entries(RB.branche).map(([k, v]) => btRow('Branche: ' + k, v, 'Branche: ' + (k === RB.gesamt ? 'alle Gruppen' : k))).join('')}` : ''}
         <tr><td colspan="6" style="text-align:left" class="dim">Einzelne Kennzahlen (nach Lernphase sortiert)</td></tr>
         ${sortL(RB.einzel).map(([k, v]) => btRow(k, v, sigLab(k))).join('')}
+        ${RB.wert && Object.keys(RB.wert).length ? `<tr><td colspan="6" style="text-align:left" class="dim">Wertschöpfung und Substanz (EVA, Tobins Q, Substanz-, Liquidationswert) – nur getestet, nicht Teil der Rangfolge</td></tr>
+        ${sortL(RB.wert).map(([k, v]) => btRow(k, v, (SIG.wert_faktoren && SIG.wert_faktoren[k] || {}).lab || k)).join('')}` : ''}
+        ${RB.betrug && Object.keys(RB.betrug).length ? `<tr><td colspan="6" style="text-align:left" class="dim">Bilanzqualität: Accruals nach Sloan und Dechow F-Score (niedrig = besser) – einzeln und als Teil der Gruppe Bilanz-Scores</td></tr>
+        ${sortL(RB.betrug).map(([k, v]) => btRow(k, v, (SIG.wert_faktoren && SIG.wert_faktoren[k] || {}).lab || k)).join('')}
+        ${RB.betrug_vergleich ? btRow('_mit', RB.betrug_vergleich.mit, 'Alle Gruppen, Bilanz-Scores MIT Accruals und Dechow') + btRow('_ohne', RB.betrug_vergleich.ohne, 'Alle Gruppen, Bilanz-Scores OHNE Accruals und Dechow') + `<tr><td colspan="6" style="text-align:left;white-space:normal" class="dim">Feste Regel, einmal vorab angewandt: in die Rangfolge nur, wenn MIT in der Lernphase besser und in der Prüfphase nicht schlechter ist (Sharpe Kauf minus Leerverkauf). Ergebnis: ${RB.betrug_vergleich.in_rangfolge ? 'aufgenommen – die Top-10-Listen enthalten beide Werte' : 'nicht aufgenommen – die Top-10-Listen bleiben ohne die beiden Werte; sie stehen als Kennzahlen bei jeder Firma'}.</td></tr>` : ''}` : ''}
         <tr><td colspan="6" style="text-align:left" class="dim">Alle Kombinationen der Gruppen (nach Lernphase sortiert)</td></tr>
         ${sortL(RB.kombis).map(([k, v]) => btRow(k, v, k)).join('')}
       </tbody></table></div></details>
@@ -2087,6 +2094,61 @@ window.renderFirmen = async function () {
       <p class="note">Rückblick: Regression je Monat nur mit den 60 Monaten davor. Ein Alpha aus der Vergangenheit ist keine Vorhersage. Keine Anlageberatung.</p>
     </div></section>`;
   }
+  // Wertschoepfung und Substanz je Aktie: EVA, MVA, Tobins Q, Buch-, Substanz- und Liquidationswert (aktien_signal.py wert_ausgabe)
+  function wertBox(SIG, t) {
+    const W = SIG.wert && SIG.wert[t];
+    const kopf = `<section class="panel" id="fiWert"><div class="ph"><span>Wertschöpfung und Substanz: EVA, MVA, Tobins Q, Buch-, Substanz- und Liquidationswert</span>`;
+    if (!W || !W.j || !W.j.length) return `${kopf}</div><div class="pb note">Keine Jahreswerte (Eigenkapital oder Kurs zum Geschäftsjahresende fehlen).</div></section>`;
+    const n = W.j.length, J = W.jetzt || {}, P = J.p || {}, last = k => { for (let i = n - 1; i >= 0; i--) if (W[k] && W[k][i] != null) return [W[k][i], W.j[i]]; return [null, null]; };
+    const px = J.px, [bv, bvJ] = last('bv_ps'), [tbv] = last('tbv_ps'), [ncav] = last('ncav_ps');
+    const x = (a, b) => a != null && b != null && b > 0 ? a / b : null, xf = v => v == null ? '–' : nf(v, v >= 10 ? 0 : v >= 1 ? 1 : 2) + '×';
+    const mrd = v => v == null ? '–' : nf(v, Math.abs(v) >= 100 ? 0 : 1), ps = v => v == null ? '–' : nf(v, 2), pp = v => v == null ? '–' : nf(v, 1);
+    const sgn = v => v == null ? '–' : (v > 0 ? '+' : '') + nf(v, 1), rp = k => P[k] != null ? ` <span class="dim">(Rang ${P[k]} von 100 aller Firmen)</span>` : '';
+    // Aussagen heute
+    const s = [];
+    if (px != null && bv != null) s.push(bv > 0 ? `Die Aktie kostet <b>${xf(x(px, bv))} den Buchwert</b> (Eigenkapital je Aktie ${ps(bv)}, Stand ${esc(bvJ)}). ${x(px, bv) < 1 ? 'Unter 1 heißt: Die Börse bewertet das Unternehmen niedriger als sein bilanzielles Eigenkapital – entweder ist sie günstig oder der Markt erwartet, dass Kapital vernichtet wird (Rendite unter den Kapitalkosten).' : x(px, bv) > 3 ? 'Weit über 1 heißt: Die Börse traut dem Unternehmen zu, deutlich mehr als seine Kapitalkosten zu verdienen (Marken, Patente, Netzwerk – Werte, die nicht in der Bilanz stehen) oder sie ist teuer.' : 'Nahe 1 bis 3: üblicher Bereich für Unternehmen, die etwa ihre Kapitalkosten verdienen.'}` : `Das Eigenkapital ist <b>negativ</b> (${ps(bv)} je Aktie) – meist durch Aktienrückkäufe oder hohe Verluste; ein Kurs-Buchwert-Verhältnis ist dann nicht sinnvoll.`);
+    if (px != null && tbv != null) s.push(tbv > 0 ? `<b>Substanzwert</b> (Eigenkapital ohne Goodwill und immaterielle Werte) ${ps(tbv)} je Aktie: Kurs = ${xf(x(px, tbv))} der Substanz.` : `<b>Substanzwert</b> negativ (${ps(tbv)} je Aktie): Ohne Goodwill und immaterielle Werte bliebe kein Eigenkapital – der Wert steckt ganz in Ertragskraft, Marken und Übernahmen.`);
+    if (!W.fin && px != null && ncav != null) s.push(ncav > 0 ? (px < ncav ? `<b>Kurs unter dem Liquidationswert</b> (${ps(ncav)} je Aktie): Umlaufvermögen minus alle Schulden ist mehr wert als die ganze Börsenbewertung – Benjamin Grahams „Net-Net“-Aktie${px < ncav * 2 / 3 ? ', sogar unter zwei Dritteln davon (Grahams Kaufschwelle)' : ''}.` : `<b>Liquidationswert</b> nach Graham ${ps(ncav)} je Aktie: Der Kurs liegt beim ${xf(x(px, ncav))} davon.`) : `<b>Liquidationswert</b> nach Graham negativ (${ps(ncav)} je Aktie): Die Schulden sind größer als das Umlaufvermögen – bei einer Zerschlagung bliebe für Aktionäre aus Kasse, Forderungen und Vorräten nichts; der Wert liegt im laufenden Geschäft.`);
+    if (J.tq != null) s.push(`<b>Tobins Q</b> heute ${nf(J.tq, 2)}${rp('tq')}: ${J.tq > 1 ? 'über 1 – die Börse bewertet das Unternehmen höher als das, was seine Vermögenswerte in der Bilanz kosten; für Tobin ein Signal, dass sich neue Investitionen lohnen.' : 'unter 1 – die Börse bewertet das Unternehmen niedriger als seine Vermögenswerte in der Bilanz; günstig oder ein Hinweis, dass das Kapital zu wenig verdient.'}`);
+    const [sp, spJ] = last('eva_sp'), [ev] = last('eva'), [mv] = last('mva'), [ro] = last('roic'), [wa] = last('wacc');
+    if (!W.fin && sp != null) s.push(`<b>EVA</b> im Geschäftsjahr bis ${esc(spJ)}: Kapitalrendite (ROIC) ${pp(ro)} % gegen Kapitalkosten (WACC) ${pp(wa)} % – ${sp > 0 ? `<b style="color:var(--bull)">Wert geschaffen</b>, ${sgn(sp)} Prozentpunkte über den Kapitalkosten` : `<b style="color:var(--bear)">Wert vernichtet</b>, ${sgn(sp)} Prozentpunkte unter den Kapitalkosten`}${ev != null ? ` (EVA ${mrd(ev)} Mrd.)` : ''}${rp('eva_sp')}.`);
+    if (mv != null) s.push(`<b>MVA</b> ${mrd(mv)} Mrd.: So viel ist das Unternehmen an der Börse mehr wert als das Kapital, das die Aktionäre in der Bilanz stehen haben${mv < 0 ? ' – negativ: weniger' : ''}.`);
+    if (!W.fin && sp == null) s.push('Kein EVA: Die Finanzschulden sind in den Bilanzposten nicht eindeutig (widersprüchliche oder fehlende Schuldenposten) oder der Börsenwert passt nicht zur gemeldeten Aktienzahl – dann bleibt der Wert leer statt geschätzt.');
+    if (W.fin) s.push('Bank, Versicherung oder Finanzdienstleister: kein EVA und kein Liquidationswert, weil Schulden (Einlagen, Versicherungsverträge) hier das Geschäft selbst sind und nicht die Finanzierung.');
+    // Jahrestabellen
+    const idx = [...Array(n).keys()].reverse(), jj = i => esc(W.j[i].slice(0, 4));
+    const tab1 = W.fin ? '' : `<div class="info-t" style="margin-top:10px">Wertschöpfung je Geschäftsjahr (Mrd. in Berichtswährung, % p. a.)</div>
+      <div class="scroll-x"><table class="rc wt-t" style="min-width:0"><thead><tr><th style="text-align:left">Jahr</th><th title="NOPAT ÷ Mittel des investierten Kapitals (Eigenkapital + Finanzschulden − Kasse)">ROIC</th><th title="Gewichtete Kapitalkosten: Eigenkapitalkosten (Fama-French 5) und Fremdkapitalkosten nach Steuern, gewichtet mit Börsenwert und Finanzschulden">WACC</th><th title="ROIC − WACC in Prozentpunkten">Spread</th><th title="NOPAT − WACC × investiertes Kapital zu Jahresbeginn">EVA</th><th title="Börsenwert − Eigenkapital">MVA</th><th title="(Börsenwert + Verbindlichkeiten) ÷ Bilanzsumme">Q</th></tr></thead><tbody>
+      ${idx.map(i => `<tr><td style="text-align:left">${jj(i)}</td><td>${pp(W.roic[i])}</td><td>${pp(W.wacc[i])}</td><td style="color:${W.eva_sp[i] == null ? '' : W.eva_sp[i] > 0 ? 'var(--bull)' : 'var(--bear)'}">${sgn(W.eva_sp[i])}</td><td>${mrd(W.eva[i])}</td><td>${mrd(W.mva[i])}</td><td>${W.q[i] == null ? '–' : nf(W.q[i], 2)}</td></tr>`).join('')}</tbody></table></div>`;
+    const tab2 = `<div class="info-t" style="margin-top:10px">Kurs gegen Buch-, Substanz- und Liquidationswert je Aktie (Kurswährung, zum Geschäftsjahresende)</div>
+      <div class="scroll-x"><table class="rc wt-t" style="min-width:0"><thead><tr><th style="text-align:left">Jahr</th><th>Kurs</th><th title="Eigenkapital je Aktie">Buch</th><th title="Eigenkapital ohne Goodwill und immaterielle Werte je Aktie">Substanz</th>${W.fin ? '' : '<th title="(Umlaufvermögen − alle Verbindlichkeiten und Vorzugskapital) je Aktie, Graham">Liquid.</th>'}<th title="Kurs ÷ Buchwert">KBV</th></tr></thead><tbody>
+      ${idx.map(i => `<tr><td style="text-align:left">${jj(i)}</td><td>${ps(W.px[i])}</td><td>${ps(W.bv_ps[i])}</td><td>${ps(W.tbv_ps[i])}</td>${W.fin ? '' : `<td>${ps(W.ncav_ps[i])}</td>`}<td>${W.bv_ps[i] > 0 ? xf(x(W.px[i], W.bv_ps[i])) : '–'}</td></tr>`).join('')}</tbody></table></div>`;
+    // Balken EVA je Jahr
+    let svg = '';
+    const ev2 = W.eva || [], ok = ev2.filter(v => v != null);
+    if (!W.fin && ok.length >= 2) {
+      const w = 560, h = 150, l = 44, r = 8, tp = 10, b = 22, y0 = tp + (h - tp - b) * (Math.max(...ok, 0) / (Math.max(...ok, 0) - Math.min(...ok, 0) || 1));
+      const sc = (h - tp - b) / ((Math.max(...ok, 0) - Math.min(...ok, 0)) || 1), bw = (w - l - r) / n;
+      svg = `<svg viewBox="0 0 ${w} ${h}" class="wt-svg" style="width:100%;height:auto;max-width:${w}px" role="img" aria-label="EVA je Geschäftsjahr">
+        <line x1="${l}" x2="${w - r}" y1="${y0}" y2="${y0}" stroke="var(--line)"/>
+        <text x="${l - 4}" y="${tp + 4}" text-anchor="end" font-size="10" fill="var(--muted)">${mrd(Math.max(...ok, 0))}</text><text x="${l - 4}" y="${h - b}" text-anchor="end" font-size="10" fill="var(--muted)">${mrd(Math.min(...ok, 0))}</text>
+        ${ev2.map((v, i) => v == null ? '' : `<rect x="${l + i * bw + 2}" y="${v >= 0 ? y0 - v * sc : y0}" width="${Math.max(bw - 4, 2)}" height="${Math.max(Math.abs(v) * sc, 1)}" rx="2" fill="${v >= 0 ? 'var(--bull)' : 'var(--bear)'}"><title>${jj(i)}: EVA ${mrd(v)} Mrd.</title></rect>`).join('')}
+        ${W.j.map((d, i) => (n <= 10 || i % 2 === (n - 1) % 2) ? `<text x="${l + i * bw + bw / 2}" y="${h - 6}" text-anchor="middle" font-size="10" fill="var(--muted)">${d.slice(2, 4)}</text>` : '').join('')}</svg>`;
+    }
+    return `${kopf}<span class="eyebrow">${n} Geschäftsjahre ${esc(W.j[0].slice(0, 4))}–${esc(W.j[n - 1].slice(0, 4))}</span></div><div class="pb">
+      <ul class="sig-why wt-aus">${s.map(v => `<li>${v}</li>`).join('')}</ul>
+      ${svg ? `<div class="info-t" style="margin-top:10px">EVA je Geschäftsjahr (Mrd., grün = Wert geschaffen, rot = vernichtet)</div>${svg}` : ''}
+      ${tab1}${tab2}
+      <details style="margin-top:8px"><summary>Was bedeuten EVA, MVA, Tobins Q, Substanz- und Liquidationswert?</summary>
+      <p class="note"><b>EVA (Economic Value Added, Stern Stewart 1991)</b> = Betriebsergebnis nach Steuern (NOPAT = EBIT × (1 − Steuersatz)) minus Kapitalkosten in Geld (WACC × investiertes Kapital). Ein Unternehmen schafft erst dann Wert, wenn es mehr verdient, als Eigen- und Fremdkapitalgeber als Rendite verlangen – Gewinn allein reicht nicht. Hier: investiertes Kapital = Eigenkapital + Finanzschulden − Kasse zu Jahresbeginn; Eigenkapitalkosten aus dem Fama-French-5-Modell dieser Aktie (nur Renditen bis zum Geschäftsjahresende), Fremdkapitalkosten = Zinsaufwand ÷ Finanzschulden (begrenzt auf 1–15 %, sonst 5 %), Steuersatz = Steueraufwand ÷ Gewinn vor Steuern (0–50 %, sonst 25 %).</p>
+      <p class="note"><b>MVA (Market Value Added)</b> = Börsenwert − Eigenkapital in der Bilanz. Theoretisch ist MVA der Barwert aller künftigen EVA: Wer dauerhaft über den Kapitalkosten verdient, hat eine hohe MVA. Eine negative MVA heißt, die Börse erwartet Wertvernichtung.</p>
+      <p class="note"><b>Tobins Q (James Tobin 1969)</b> = Marktwert des Unternehmens ÷ Wiederbeschaffungswert seiner Vermögenswerte. Den Wiederbeschaffungswert kennt niemand genau; üblich ist die Näherung nach Chung und Pruitt (1994): (Börsenwert + Verbindlichkeiten) ÷ Bilanzsumme. Q über 1: Investieren lohnt sich (der Markt zahlt mehr als die Anschaffung kostet); Q unter 1: Kaufen an der Börse ist billiger als Neubauen.</p>
+      <p class="note"><b>Substanzwert (IDW S1)</b> = was es kosten würde, das Unternehmen nachzubauen (Reproduktionswert). Ohne Gutachten lässt er sich nur annähern: hier das materielle Eigenkapital – Eigenkapital ohne Goodwill und sonstige immaterielle Werte (Marken, Patente, Kundenstamm), die bei einer Zerschlagung meist wenig bringen. Nach IDW S1 ist der Substanzwert für die Unternehmensbewertung nur eine Nebenrechnung; maßgeblich ist der Ertragswert (bzw. DCF, siehe Fama-French-Kasten).</p>
+      <p class="note"><b>Liquidationswert</b> = was bei Auflösung nach Begleichung aller Schulden übrig bliebe; nach IDW S1 die Untergrenze des Unternehmenswerts. Vorsichtige Näherung nach Benjamin Graham (Security Analysis, 1934): Net Current Asset Value = Umlaufvermögen (Kasse, Forderungen, Vorräte) minus alle Ansprüche, die vor den Stammaktionären bedient werden (alle Verbindlichkeiten, Vorzugsaktien, Anteile Dritter) – Anlagen zählen mit null. Ein Kurs darunter ist selten; Graham kaufte unter zwei Dritteln davon.</p>
+      <p class="note"><b>Buchwert</b> = Eigenkapital laut Bilanz je Aktie; das Kurs-Buchwert-Verhältnis (KBV) ist die Kehrseite des Wert-Faktors HML von Fama und French (Buch ÷ Markt, Rückblick über Jahrzehnte im Kasten Fama-French). Firmen, die viel eigene Aktien zurückkaufen (z. B. Apple), haben ein kleines oder negatives Eigenkapital – das KBV sagt dann wenig.</p>
+      <p class="note"><b>Wie weit zurück?</b> Die Jahresabschlüsse liegen in maschinenlesbarer Form (XBRL bei der SEC) seit 2009 vor; weiter zurück gibt es keine einheitlichen Daten je Firma. Für Jahrzehnte steht der Wert-Faktor (Buch ÷ Markt) seit 1963 bei French. <b>Rückblick</b> der Kennzahlen (bestes gegen schlechtestes Zehntel jeden Monat, nur damals veröffentlichte Zahlen): siehe „Rückblick“ oben unter „Wertschöpfung und Substanz“. Keine Anlageberatung.</p>
+      </details></div></section>`;
+  }
   function renderSigOne(t) {
     SIGSEL = t;
     const box = $('#fiSigOne'); if (!box) return;
@@ -2117,7 +2179,7 @@ window.renderFirmen = async function () {
       ${regeln ? `<div class="info-t" style="margin-top:10px">Standardschwellen</div><ul class="sig-why">${regeln}</ul>` : ''}
       <details style="margin-top:8px"><summary>Alle ${why.length} Kennzahlen mit Rang</summary><ul class="sig-why">${[...why].sort((a, b) => b.p - a.p).map(li).join('')}</ul></details>
       <p class="note" style="margin-top:8px">${RB ? `Rückblick (Prüfphase ${jahr(GP.von)}–${jahr(GP.bis)}): Die Kaufliste dieser Rangfolge lag ${pa(GP.long_minus_markt)} pro Jahr gegenüber dem Durchschnitt${RB.belastbar.includes(RB.gesamt) ? '.' : ' – nicht verlässlich vom Zufall zu unterscheiden.'}` : 'Rangfolge gegenüber allen europäischen Firmen der Auswahl; kein Rückblick möglich (Yahoo-Zahlen nur rund 5 Jahre).'} Einordnung, keine Vorhersage und keine Anlageberatung.</p>
-    </div></section>${ffBox(SIG, x)}`;
+    </div></section>${ffBox(SIG, x)}${wertBox(SIG, t)}`;
   }
   renderSig();
   $('#fiIdx').addEventListener('change', e => { SELI = e.target.value; store.set('idx', SELI); fillIdx(); renderSig(); renderFairAll(); if (CUR && CUR.t) document.querySelectorAll('#fiFairAll tr.fi-row').forEach(tr => tr.classList.toggle('sel', tr.dataset.t === CUR.t)); });

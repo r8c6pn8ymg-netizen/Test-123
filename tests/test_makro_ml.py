@@ -1614,3 +1614,61 @@ def test_beneish_m_fehlende_posten():
     ms = firmen.beneish(s)
     assert len(ms) == 1 and ms[0]["d"] == "2025-03-31" and ms[0]["d_v"] == "2024-03-31"
     assert abs(ms[0]["m"] - firmen.beneish_m(t, v)["m"]) < 1e-12
+
+
+def test_wertschoepfung_jahre_substanz_liquidation_nopat():
+    """firmen.wertschoepfung_jahre: NOPAT mit Steuersatz (Ersatz 25 % bei Verlust), investiertes Kapital, ROIC auf
+    Mittelkapital, Substanzwert ohne Goodwill/immaterielle Werte, Liquidationswert nach Graham, Ersatz fuer fehlende
+    Verbindlichkeiten."""
+    import firmen
+    idx = pd.to_datetime(["2020-12-31", "2021-12-31", "2022-12-31"])
+    S = lambda *v: pd.Series(v, index=idx, dtype=float)  # noqa: E731
+    raw = {"pretax": S(100, -50, 100), "tax": S(21, 5, 80), "cash": S(10, 10, 10), "liab": S(60, np.nan, 60),
+           "gw": S(5, np.nan, 5), "intang": S(3, 3, 3), "int": S(-4, 4, 4)}
+    col = lambda k: raw.get(k, pd.Series(np.nan, index=idx))  # noqa: E731
+    eq, assets, ca, debt = S(40, 40, 40), S(100, 110, 100), S(50, 50, 50), S(20, 20, 20)
+    ebit, ni, sh = S(120, -40, 120), S(79, -55, 20), S(2, 2, 2)
+    w = firmen.wertschoepfung_jahre({"gw": {}, "intang": {}}, col, eq, assets, ca, debt, ebit, ni, sh)
+    assert list(w["tax_r"]) == pytest.approx([21.0, 25.0, 25.0])      # Verlust / Satz ueber 50 % -> 25 %
+    assert list(w["tax_ok"]) == [1.0, 0.0, 0.0]
+    assert w["nopat"].iloc[0] == pytest.approx(120 * 0.79 / 1e9)
+    assert list(w["ic"] * 1e9) == pytest.approx([50.0, 50.0, 50.0])
+    assert np.isnan(w["roic"].iloc[0]) and w["roic"].iloc[2] == pytest.approx(120 * 0.75 / 50 * 100)
+    assert list(w["bv_ps"]) == pytest.approx([20.0, 20.0, 20.0])
+    assert list(w["tbv_ps"]) == pytest.approx([16.0, 18.5, 16.0])     # fehlender Goodwill im Jahr = 0
+    assert w["ncav_ps"].iloc[0] == pytest.approx((50 - 60) / 2)
+    assert w["ncav_ps"].iloc[1] == pytest.approx((50 - 70) / 2)        # Bilanzsumme - Eigenkapital
+    # Vorzugs-/Zwischenkapital ausserhalb der Verbindlichkeiten (z. B. vor dem Boersengang) wird mit abgezogen
+    raw["liab"] = S(30, 30, 30)
+    w3 = firmen.wertschoepfung_jahre({"gw": {}, "intang": {}}, col, eq, assets, ca, debt, ebit, ni, sh)
+    assert list(w3["ncav_ps"]) == pytest.approx([(50 - 60) / 2, (50 - 70) / 2, (50 - 60) / 2])
+    assert (w3["ncav_ps"] <= w3["bv_ps"]).all()
+    assert w["liab"].iloc[1] * 1e9 == pytest.approx(110 - 40)          # ohne Posten: Bilanzsumme - Eigenkapital
+    assert list(w["int"] * 1e9) == pytest.approx([4.0, 4.0, 4.0])
+    # Alte Zwischenspeicher-Datei ohne Goodwill-Posten: Substanzwert leer statt zu hoch
+    w2 = firmen.wertschoepfung_jahre({}, col, eq, assets, ca, debt, ebit, ni, sh)
+    assert w2["tbv_ps"].isna().all()
+
+
+def test_dechow_f_score_und_sloan_accruals_von_hand():
+    """Dechow F-Score Modell 1 und Accruals nach Sloan mit von Hand gerechneten Zahlen; Pflichtposten, neutrale
+    Behandlung fehlender Vorraete, Bareinnahmen mit Forderungen."""
+    import math
+    import firmen
+    t = {"rev": 110.0, "ni": 12.0, "ocf": 8.0, "ta": 220.0, "ca": 90.0, "eqt": 105.0, "cash": 20.0, "ppe": 60.0,
+         "rec": 30.0, "inv": None, "iss_eq": 0.0, "iss_debt": 5.0}
+    v = {"rev": 100.0, "ni": 10.0, "ocf": 9.0, "ta": 180.0, "ca": 80.0, "eqt": 100.0, "cash": 25.0, "ppe": 55.0,
+         "rec": 20.0, "inv": None}
+    w = {"ta": 160.0, "rec": 18.0}
+    r = firmen.dechow_f(t, v, w)
+    tam, tamv = 200.0, 170.0
+    x = {"rsst": ((105 - 100) - (20 - 25)) / tam, "ch_rec": 10 / tam, "ch_inv": 0.0, "soft": (220 - 60 - 20) / 220,
+         "ch_cs": (110 - 10) / (100 - 2) - 1, "ch_roa": 12 / tam - 10 / tamv, "issue": 1.0}
+    z = -7.893 + 0.790 * x["rsst"] + 2.518 * x["ch_rec"] + 1.191 * x["ch_inv"] + 1.979 * x["soft"] + 0.171 * x["ch_cs"] \
+        - 0.932 * x["ch_roa"] + 1.029 * x["issue"]
+    assert r["x"] == pytest.approx(x)
+    assert r["f"] == pytest.approx(1 / (1 + math.exp(-z)) / 0.0037)
+    assert r["acc"] == pytest.approx((12 - 8) / tam * 100)
+    assert r["neutral"] == ["ch_inv"]
+    assert firmen.dechow_f({**t, "ca": None}, v, w) is None          # Banken/Versicherer (kein Umlaufvermoegen): kein Wert
+    assert firmen.dechow_f({**t, "iss_debt": None}, v, w)["x"]["issue"] == 0.0

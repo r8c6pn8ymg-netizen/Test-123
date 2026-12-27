@@ -303,7 +303,9 @@ for (const d of ['firmen_us', 'kurse_us', 'firmen_eu', 'kurse_eu', 'insider_us']
           const bt = await p.evaluate(() => document.querySelectorAll('#fiSig .sig-bt tbody tr').length);
           const RBd = SIGD.rueckblick;
           const sollBt = 1 + 3 + (RBd.branche ? 1 + Object.keys(RBd.branche).length : 0) + Object.keys(RBd.regeln).length + Object.keys(RBd.einzel).length + Object.keys(RBd.kombis).length
-            + (RBd.modelle ? 1 + Object.keys(RBd.modelle).length : 0) + (RBd.lang ? 1 + Object.keys(RBd.lang.varianten).length : 0);
+            + (RBd.modelle ? 1 + Object.keys(RBd.modelle).length : 0) + (RBd.lang ? 1 + Object.keys(RBd.lang.varianten).length : 0)
+            + (RBd.wert && Object.keys(RBd.wert).length ? 1 + Object.keys(RBd.wert).length : 0)
+            + (RBd.betrug && Object.keys(RBd.betrug).length ? 1 + Object.keys(RBd.betrug).length + (RBd.betrug_vergleich ? 3 : 0) : 0);
           if (bt !== sollBt) errs.push(`Kaufen/Verkaufen: Rückblick-Tabelle ${bt} statt ${sollBt} Zeilen`);
           // NEU5 Fama-French: Gruppen Faktormodell und Insider, Modelle im Rueckblick, Erklaerungsgrad, Faktormodell-Block je Aktie
           ['Faktormodell', 'Insider'].forEach(g => { if (!SIGD.gruppen.includes(g)) errs.push(`Kaufen/Verkaufen: Gruppe ${g} fehlt`); });
@@ -323,6 +325,17 @@ for (const d of ['firmen_us', 'kurse_us', 'firmen_eu', 'kurse_eu', 'insider_us']
             const xf = SIGD.jetzt.firmen[t0].ff;
             if (!ffb) errs.push(`Faktormodell-Block für ${t0} fehlt`);
             else if (xf && (ffb.tabs < 3 || ffb.fak !== 7 || !ffb.txt.includes('Eigenkapitalkosten') || !ffb.txt.includes(String(Math.round(xf.r2[2])) + ' %'))) errs.push(`Faktormodell-Block ${t0} unvollständig (${ffb.tabs} Tabellen, ${ffb.fak} Faktorzeilen)`);
+            // Wertschoepfung und Substanz: Aussagen, Jahrestabellen ohne NaN, Werte wie in der Datei
+            const WV = SIGD.wert && SIGD.wert[t0];
+            const wb = await p.evaluate(() => { const s = document.querySelector('#fiWert'); return s ? { txt: s.textContent, li: s.querySelectorAll('.wt-aus li').length, rows: [...s.querySelectorAll('table.wt-t tbody tr')].length, svg: s.querySelectorAll('svg rect').length } : null; });
+            if (!SIGD.wert || Object.keys(SIGD.wert).length < 300) errs.push(`Wertschöpfung: nur ${SIGD.wert ? Object.keys(SIGD.wert).length : 0} Firmen mit Jahreswerten`);
+            else if (!wb) errs.push(`Wertschöpfungs-Block für ${t0} fehlt`);
+            else if (/NaN|undefined/.test(wb.txt) || wb.li < 2 || !/Tobins Q/.test(wb.txt) || !/Buchwert/.test(wb.txt)) errs.push(`Wertschöpfungs-Block ${t0} unvollständig (${wb.li} Aussagen)`);
+            else if (WV && wb.rows < WV.j.length) errs.push(`Wertschöpfungs-Tabellen ${t0}: ${wb.rows} Zeilen für ${WV.j.length} Jahre`);
+            if (SIGD.rueckblick && (!SIGD.rueckblick.wert || Object.keys(SIGD.rueckblick.wert).length < 3)) errs.push('Rückblick Wertschöpfung (EVA, Q, Substanz, Liquidation) fehlt');
+            const BV = SIGD.rueckblick && SIGD.rueckblick.betrug_vergleich;
+            if (SIGD.rueckblick && (!BV || !SIGD.rueckblick.betrug || Object.keys(SIGD.rueckblick.betrug).length < 2)) errs.push('Rückblick Bilanzqualität (Accruals, Dechow) fehlt');
+
             if (xf) {   // Zerlegung: tatsaechliche Ueberrendite = Summe der Faktorbeitraege + Alpha (Rundung 0,3 Pp)
               const sz = xf.z.reduce((a, b) => a + b, 0) + xf.a;
               if (Math.abs(sz - xf.ist) > 0.3) errs.push(`Faktormodell ${t0}: Zerlegung ${sz.toFixed(1)} ≠ Ist ${xf.ist}`);
@@ -444,6 +457,10 @@ for (const d of ['firmen_us', 'kurse_us', 'firmen_eu', 'kurse_eu', 'insider_us']
             const rec = JSON.parse(fs.readFileSync(ROOT + `output/firmen/${f0.c}.json`, 'utf8')).firms.find(x => x.t === t);
             await p.fill('#fiSearch', t); await p.dispatchEvent('#fiSearch', 'change'); await p.waitForTimeout(700);
             const labs = await p.evaluate(() => Object.fromEntries([...document.querySelectorAll('#fiCharts section[data-k]')].map(s => [s.dataset.k, (s.querySelector('.fi-st') || {}).textContent || ''])));
+            if (t === 'AAPL') {   // Bilanzqualitaet: Accruals nach Sloan und Dechow F-Score als Kennzahl-Charts mit Linie
+              const bq = await p.evaluate(() => ['acc', 'dscore'].map(k => !!document.querySelector(`#fiCharts section[data-k="${k}"] svg path[d^="M"]`)));
+              if (bq.includes(false)) errs.push(`Kennzahl-Charts Accruals/Dechow fehlen für AAPL (${bq})`);
+            }
             for (const [k, txt] of Object.entries(labs)) {
               if (kind[k] === 'jahr') continue;
               const now = rec.now && rec.now[k] != null, mt = rec.meta && rec.meta[k], ok = now && (!mt || mt.st === 'ok');
