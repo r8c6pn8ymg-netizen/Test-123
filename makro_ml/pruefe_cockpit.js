@@ -161,6 +161,33 @@ for (const d of ['firmen_us', 'kurse_us', 'firmen_eu', 'kurse_eu', 'insider_us']
         for (const k of ['infl', 'rate', 'sent', 'trade', 'core', 'unr', 'ind'])
           if (MK.charts[k].series[cnId[k] || 'CNY'] && !(await p.evaluate(k2 => !!document.querySelector(`#mdCharts section[data-key="${k2}"] .mdc[data-id="CNY"]`), k)))
             errs.push(`Makrodaten: China fehlt in der Länderauswahl von ${k}`);
+        // Dienstleistungspreise, Arbeitsmarkt, neue Stellen, Löhne: vorhanden, nach Kerninflation bzw. Arbeitslosenquote,
+        // genug Länder, China bei den Dienstleistungspreisen, Euroraum mit Tariflöhnen
+        const NEU4 = { svc: 8, jobs: 8, neu: 8, wage: 7 };
+        for (const [k, nmin] of Object.entries(NEU4)) {
+          const ch = MK.charts[k], ids = ch ? Object.keys(ch.series) : [];
+          const land = new Set(ids.map(i => i.split('_')[0]));
+          if (!ch) errs.push(`Makrodaten: Grafik ${k} fehlt`);
+          else if (land.size < nmin) errs.push(`Makrodaten: ${ch.title} nur ${land.size} Länder (${[...land].join(',')})`);
+        }
+        if (exp.indexOf('svc') !== exp.indexOf('core') + 1) errs.push('Makrodaten: Dienstleistungspreise stehen nicht nach der Kerninflation');
+        if (exp.slice(exp.indexOf('unr') + 1, exp.indexOf('unr') + 4).join() !== 'jobs,neu,wage') errs.push('Makrodaten: Arbeitsmarkt/neue Stellen/Löhne stehen nicht nach der Arbeitslosenquote');
+        if (MK.charts.svc && !MK.charts.svc.series.CNY) errs.push('Makrodaten: China-Dienstleistungspreise (NBS) fehlen');
+        if (MK.charts.wage && !MK.charts.wage.series.EUR_neg) errs.push('Makrodaten: Tariflöhne Euroraum fehlen');
+        if (!/Zinswende-Signal 2-jährige Rendite/.test(await p.evaluate(() => (document.querySelector('#mdCharts section[data-key="yld"] .note') || {}).textContent || '')))
+          errs.push('Makrodaten: Zinswende-Signal (2-jährige Rendite gegen 12-Monats-Hoch) fehlt bei den Renditen');
+        for (const k of ['svc', 'jobs', 'neu', 'wage']) {
+          const last = MK.charts[k] ? Object.values(MK.charts[k].series).map(x => x.d[x.d.length - 1]).sort().pop() : '';
+          if (MK.charts[k] && last < new Date(Date.now() - 200 * 864e5).toISOString().slice(0, 7)) errs.push(`Makrodaten: ${k} neuester Wert ${last} zu alt`);
+        }
+        if (MK.charts.jobs) {
+          const nJ = () => p.evaluate(() => document.querySelectorAll('#md_jobs svg path[d^="M"]').length);
+          const j0 = await nJ();
+          await p.click('#mdCharts section[data-key="jobs"] .seg[data-ctl="ten"] button[data-v="vac"]'); await p.waitForTimeout(250);
+          const j1 = await nJ();
+          await p.click('#mdCharts section[data-key="jobs"] .seg[data-ctl="ten"] button[data-v="vac"]'); await p.waitForTimeout(250);
+          if (!(j1 > 0 && j1 < j0) || (await nJ()) !== j0) errs.push(`Makrodaten: Auswahl Beschäftigte/Offene Stellen wirkt nicht (${j0} → ${j1})`);
+        }
         const nTr = () => p.evaluate(() => document.querySelectorAll('#md_trade svg path[d^="M"]').length);
         const t0 = await nTr();
         await p.click('#mdCharts section[data-key="trade"] .seg[data-ctl="ten"] button[data-v="m"]'); await p.waitForTimeout(250);

@@ -15,6 +15,7 @@ from __future__ import annotations
 import io
 import json
 import math
+import re
 import sys
 import zipfile
 from pathlib import Path
@@ -125,6 +126,64 @@ CHARTS = {
                        "China: städtische Arbeitslosenquote (Umfrage) aus den monatlichen Pressemitteilungen des "
                        "Statistikamts NBS, ab 12/2021; der Januar fehlt (das NBS berichtet Januar und Februar gemeinsam und nennt "
                        "dabei nur den Februar)"),
+    "svc": dict(title="Dienstleistungspreise (Inflation der Dienstleistungen)", unit="% ggü. Vorjahr",
+                explain="Wie stark die Preise für Dienstleistungen gegenüber dem Vorjahr steigen – Miete, Versicherungen, "
+                        "Friseur, Restaurants, Reparaturen, Reisen, Gesundheit. Dienstleistungen hängen vor allem an Löhnen "
+                        "und reagieren langsam; Notenbanken sehen an ihnen, ob sich die Inflation festgesetzt hat. Beispiel: "
+                        "Gesamtinflation 2 %, Dienstleistungen 4 % – Waren werden billiger, aber der Lohndruck ist noch da, "
+                        "die Notenbank senkt die Zinsen eher zögerlich. Lässt der Preisanstieg bei Dienstleistungen nach, "
+                        "gilt das als eines der wichtigsten Signale für Zinssenkungen.",
+                source="USA FRED (CPI Services, CUSR0000SAS), Euroraum und Deutschland EZB (HICP Dienstleistungen), "
+                       "Kanada Statistics Canada (CPI Services, Tabelle 18-10-0004), Großbritannien, Schweiz, Australien und "
+                       "Neuseeland OECD (nationaler CPI, Dienstleistungen; Australien und Neuseeland bis zur Umstellung "
+                       "vierteljährlich; Schweiz bei der OECD derzeit nur bis 12/2025), China Statistikamt NBS (monatliche CPI-Mitteilung, „服务价格“, ab 12/2021), Japan Statistikamt über "
+                       "e-Stat (CPI nach Waren und Dienstleistungen, „サービス“, ggü. Vorjahresmonat)",
+                suffix=" %"),
+    "jobs": dict(title="Arbeitsmarkt: Beschäftigte und offene Stellen", unit="% ggü. Vorjahr",
+                 explain="Beschäftigte: Wie viele Menschen mehr (oder weniger) als vor einem Jahr Arbeit haben. Offene "
+                         "Stellen: wie viele Arbeitsplätze Firmen ausgeschrieben haben bzw. bei der Arbeitsagentur gemeldet "
+                         "sind. Gibt es weniger offene Stellen, stellen Firmen vorsichtiger ein und die Löhne steigen meist "
+                         "langsamer – ein Signal für sinkenden Preisdruck und damit für Zinssenkungen. Beispiel: offene "
+                         "Stellen −15 % ggü. Vorjahr, Beschäftigte +0,5 %: Der Arbeitsmarkt kühlt ab, ist aber noch stabil.",
+                 source="Beschäftigte: USA FRED (Lohnlisten außerhalb der Landwirtschaft, PAYEMS), Euroraum und "
+                        "Deutschland Eurostat (Erwerbstätige, Volkswirtschaftliche Gesamtrechnung, quartalsweise), Kanada "
+                        "Statistics Canada (Arbeitskräfteerhebung), übrige OECD (Erwerbstätige laut Arbeitskräfteerhebung, "
+                        "saisonbereinigt; Schweiz, Großbritannien und Neuseeland quartalsweise). Offene Stellen: USA FRED (JOLTS, JTSJOL), Deutschland, Schweiz und Australien OECD "
+                        "(bei der Arbeitsagentur gemeldete bzw. erhobene offene "
+                        "Stellen; Schweiz: Vorjahresvergleich 07/2018–12/2020 leer, weil die Stellenmeldepflicht die "
+                        "gemeldeten Stellen sprunghaft erhöhte), Großbritannien ONS (Vacancies, "
+                        "AP2Y, gleitender 3-Monats-Durchschnitt), Kanada Statistics Canada (Tabelle 14-10-0371), Japan Arbeitsministerium über e-Stat (offene Stellen "
+                        "bei der Arbeitsvermittlung, 有効求人数, einschl. Teilzeit, saisonbereinigt)",
+                 suffix=" %",
+                 multi=dict(name="Reihe", opts=["emp", "vac"], def_=["emp", "vac"],
+                            labels={"emp": "Beschäftigte", "vac": "Offene Stellen"}, dash={"emp": "", "vac": "7 3"})),
+    "neu": dict(title="Neue Arbeitsplätze je Monat", unit="Tsd. Beschäftigte mehr als im Vormonat",
+                explain="Um wie viele tausend Menschen die Zahl der Beschäftigten gegenüber dem Vormonat gestiegen ist – "
+                        "in den USA die bekannte Zahl aus dem monatlichen Arbeitsmarktbericht (Non-Farm Payrolls). Bei "
+                        "Ländern mit Quartalswerten steht der Durchschnitt je Monat (Veränderung zum Vorquartal ÷ 3). "
+                        "Beispiel: USA +50 heißt 50.000 neue Stellen im Monat; zuletzt waren rund 100.000 bis 150.000 nötig, "
+                        "damit die Arbeitslosigkeit nicht steigt. Werden es deutlich weniger, kühlt der Arbeitsmarkt ab. "
+                        "Länder sind wegen ihrer Größe nur untereinander im Trend vergleichbar, nicht in der Höhe.",
+                source="USA FRED (PAYEMS), Kanada Statistics Canada (Arbeitskräfteerhebung, Tabelle 14-10-0287), "
+                       "Euroraum und Deutschland Eurostat (Erwerbstätige, quartalsweise), übrige OECD (Arbeitskräfteerhebung, "
+                       "saisonbereinigt)",
+                suffix=""),
+    "wage": dict(title="Lohnwachstum: Verdienste und Tariflöhne", unit="% ggü. Vorjahr",
+                 explain="Wie stark die Löhne gegenüber dem Vorjahr steigen. Verdienste: tatsächlich gezahlte "
+                         "Stundenlöhne bzw. Wochenverdienste. Tariflöhne: in Tarifverträgen vereinbarte Löhne – sie zeigen, "
+                         "womit Firmen in den nächsten Monaten rechnen müssen. Steigen die Löhne deutlich schneller als "
+                         "Inflation plus Produktivität (grob über 3–3,5 %), drücken sie vor allem die Dienstleistungspreise "
+                         "nach oben; steigen sie langsamer, ist das ein Signal für Zinssenkungen. Beispiel: Löhne +4 %, "
+                         "Inflation 2 % – die Kaufkraft wächst um rund 2 %.",
+                 source="Verdienste: USA FRED (durchschnittlicher Stundenlohn, CES0500000003), Großbritannien ONS "
+                        "(Average Weekly Earnings, Gesamtwirtschaft, 3-Monats-Durchschnitt, KAC3), Kanada Statistics Canada "
+                        "(durchschnittlicher Stundenlohn, Tabelle 14-10-0063), Australien RBA/ABS (Lohnpreisindex, "
+                        "quartalsweise), Euroraum, Deutschland, Japan und Neuseeland OECD (Stundenverdienste "
+                        "Privatwirtschaft; Euroraum, Deutschland und Neuseeland quartalsweise). Tariflöhne: Euroraum EZB "
+                        "(Indikator der Tarifverdienste, monatlich)",
+                 suffix=" %",
+                 multi=dict(name="Reihe", opts=["ear", "neg"], def_=["ear", "neg"],
+                            labels={"ear": "Verdienste", "neg": "Tariflöhne"}, dash={"ear": "", "neg": "7 3"})),
     "ca": dict(title="Leistungsbilanz", unit="% des BIP",
                explain="Die Leistungsbilanz zeigt, ob ein Land mit dem Ausland mehr einnimmt (Exporte, Zinsen und Gewinne aus "
                        "dem Ausland) als es ausgibt. Beispiel: Schweiz rund +9 % – das Ausland muss für Schweizer Waren und "
@@ -349,7 +408,8 @@ def load_ratings(path: Path = RATINGS_FILE) -> tuple[str, list[dict]]:
 
 
 # Reihenfolge der Grafiken im Cockpit
-ORDER = ["infl", "core", "rate", "real", "yld", "spread", "curve", "bip", "gdp", "unr", "ca", "debt", "cmd",
+ORDER = ["infl", "core", "svc", "rate", "real", "yld", "spread", "curve", "bip", "gdp", "unr", "jobs", "neu", "wage",
+         "ca", "debt", "cmd",
          "retail", "sent", "ind", "trade", "credit", "lend", "geld", "cape", "buffett"]
 # Rohstoffe: id, Name, FRED-ID (IWF), wichtig fuer, Farbe, standardmaessig an
 COMMODITIES = [
@@ -596,6 +656,17 @@ GAPS = {
                     "Euroraum gibt es seit 2012 keine amtliche Reihe mehr",
     ("buffett", "EUR"): "Die Weltbank führt den Börsenwert des Euroraums nur bis 2018; Deutschland steht einzeln da",
     ("lend", "andere"): "Bankumfragen zur Kreditnachfrage frei abrufbar nur für USA (Fed) und Euroraum (EZB)",
+    ("jobs", "vac"): "Offene Stellen: Euroraum – Eurostat veröffentlicht für den Euroraum nur die Quote offener "
+                     "Stellen, keine Zahl (und nach Ende 2025 vorerst keine neuen Werte); Neuseeland – keine amtliche "
+                     "Zählung offener Stellen; China – keine Monatsreihe",
+    ("jobs", "CNY"): "Das Statistikamt NBS veröffentlicht keine monatliche oder vierteljährliche Beschäftigtenzahl, nur "
+                     "die jährliche Zahl neu geschaffener Stellen in Städten",
+    ("neu", "CNY"): "Keine monatliche oder vierteljährliche Beschäftigtenzahl des Statistikamts NBS",
+    ("wage", "CHF"): "Der Schweizer Lohnindex des BFS erscheint nur jährlich; die OECD führt keine Monats- oder "
+                     "Quartalswerte",
+    ("wage", "CNY"): "Das Statistikamt NBS veröffentlicht Durchschnittslöhne nur jährlich",
+    ("wage", "neg"): "Tariflöhne: frei abrufbar nur für den Euroraum (EZB). Die Bundesbank-Datenbank liefert die "
+                     "deutschen Tarifverdienste nicht aus (Werte gesperrt), Destatis sperrt automatische Abrufe",
 }
 
 
@@ -691,6 +762,235 @@ def load_konjunktur(put, missing: list, refresh: bool) -> None:
     put("lend", "USD_hh", lambda: ds.fred("SUBLPDHMDENQ", refresh))
     put("lend", "EUR_nfc", lambda: ds.ecb("BLS", "Q.U2.ALL.O.E.Z.B3.ZZ.D.WFNET", refresh))
     put("lend", "EUR_hh", lambda: ds.ecb("BLS", "Q.U2.ALL.Z.H.H.B3.ZZ.D.WFNET", refresh))
+
+
+# --- Dienstleistungspreise, Arbeitsmarkt, Löhne ---------------------------------------------------------------------
+UA = "Mozilla/5.0 (compatible; makro-ml-cockpit)"
+
+
+def _fetch(name: str, url: str, refresh: bool, check, data: bytes | None = None, ctype: str | None = None) -> bytes:
+    """Abruf mit Zwischenspeicher (20 Std.) und letztem Stand als Rückgriff; check(raw) prüft die Antwort."""
+    import time
+    import urllib.request
+    path = ds.CACHE / name
+    if path.exists() and not refresh and time.time() - path.stat().st_mtime < 20 * 3600:
+        return path.read_bytes()
+    try:
+        h = {"User-Agent": UA, **({"Content-Type": ctype} if ctype else {})}
+        raw = urllib.request.urlopen(urllib.request.Request(url, data=data, headers=h), timeout=120).read()
+        if not check(raw):
+            raise ValueError(f"Unerwartete Antwort von {url[:60]}")
+        path.with_suffix(".tmp").write_bytes(raw)
+        path.with_suffix(".tmp").replace(path)
+        return raw
+    except Exception as e:
+        if path.exists():
+            ds.note_fallback(path, e)
+            return path.read_bytes()
+        raise
+
+
+def statcan(vec: int, refresh: bool) -> pd.Series:
+    """Statistics Canada (Web Data Service): eine Reihe (Vektor), Monatswerte, Index = Monatsanfang."""
+    raw = _fetch(f"statcan_v{vec}.json", "https://www150.statcan.gc.ca/t1/wds/rest/getDataFromVectorsAndLatestNPeriods",
+                 refresh, lambda r: b'"SUCCESS"' in r[:300],
+                 data=json.dumps([{"vectorId": vec, "latestN": 1200}]).encode(), ctype="application/json")
+    pts = json.loads(raw)[0]["object"]["vectorDataPoint"]
+    s = pd.Series({pd.Timestamp(p["refPer"][:7] + "-01"): p["value"] for p in pts if p.get("value") is not None},
+                  dtype=float)
+    return s.sort_index()
+
+
+def ons(cdid: str, topic: str, dataset: str, refresh: bool) -> pd.Series:
+    """ONS-Zeitreihe (CSV-Download der Zeitreihenseite), Monatswerte („2026 OCT“)."""
+    url = f"https://www.ons.gov.uk/generator?format=csv&uri=/{topic}/timeseries/{cdid.lower()}/{dataset}"
+    raw = _fetch(f"ons_{cdid.lower()}.csv", url, refresh, lambda r: b'"CDID"' in r[:400]).decode("utf-8-sig", "ignore")
+    out = {}
+    for ln in raw.splitlines():
+        m = re.match(r'"(\d{4}) ([A-Z]{3})","(-?[\d.]+)"', ln)
+        if m:
+            out[pd.Timestamp(f"{m.group(1)}-{m.group(2).title()}-01")] = float(m.group(3))
+    return pd.Series(out, dtype=float).sort_index()
+
+
+def eurostat(dataset: str, params: str, refresh: bool) -> pd.Series:
+    """Eurostat-Statistik-API (JSON-stat), genau eine Reihe; Quartale als Quartalsanfang."""
+    url = f"https://ec.europa.eu/eurostat/api/dissemination/statistics/1.0/data/{dataset}?{params}"
+    safe = re.sub(r"[^A-Za-z0-9]+", "_", params)
+    raw = _fetch(f"eurostat_{dataset}_{safe}.json", url, refresh, lambda r: b'"value"' in r)
+    d = json.loads(raw)
+    tix = d["dimension"]["time"]["category"]["index"]
+    pos = {v: k for k, v in tix.items()}
+    s = pd.Series({_period_index(pd.Series([pos[int(i)]]))[0]: v for i, v in d["value"].items() if int(i) in pos},
+                  dtype=float)
+    return s.sort_index()
+
+
+ESTAT = "https://www.e-stat.go.jp"
+# Statistikamt (CPI, Langzeitreihen 2025er Basis, monatlich) und Arbeitsministerium (Arbeitsvermittlung, neueste Tabellen)
+ESTAT_CPI = ESTAT + ("/stat-search/files?tstat=000001243876&toukei=00200573&cycle=0&tclass1=000001243880"
+                     "&tclass2=000001243881&tclass3=000001243883&tclass4=000001243886&layout=datalist&page=1&tclass5val=0")
+ESTAT_JOB = ESTAT + ("/stat-search/files?page=1&toukei=00450222&tstat=000001020327&cycle=1&tclass1=000001251977"
+                     "&layout=datalist&tclass2val=0")
+
+
+def estat_links(page: str) -> dict[str, str]:
+    """Dateiliste einer e-Stat-Seite: Tabellentitel -> Download-Adresse (die Kennungen wechseln mit jeder Ausgabe)."""
+    import html as _h
+    out = {}
+    for m in re.finditer(r'/stat-search/file-download\?statInfId=(\d+)&(?:amp;)?fileKind=(\d)', page):
+        seg = re.sub(r"(\s*\|\s*)+", "|", re.sub(r"\s+", " ", _h.unescape(re.sub(r"<[^>]+>", "|", page[max(0, m.start() - 2500):m.start()]))))
+        t = re.findall(r"表番号\|[^|]+\|([^|]+)\|調査年月", seg)
+        if t and t[-1] not in out:
+            out[t[-1]] = f"{ESTAT}/stat-search/file-download?statInfId={m.group(1)}&fileKind={m.group(2)}"
+    return out
+
+
+def estat_file(liste: str, titel: str, name: str, refresh: bool) -> bytes:
+    """Datei der e-Stat-Liste laden, deren Tabellentitel mit titel beginnt (Zwischenspeicher wie _fetch)."""
+    import time
+    path = ds.CACHE / name
+    if path.exists() and not refresh and time.time() - path.stat().st_mtime < 20 * 3600:
+        return path.read_bytes()
+    try:
+        import hashlib
+        key = hashlib.md5(liste.encode()).hexdigest()[:10]
+        page = _fetch(f"estat_liste_{key}.html", liste, True, lambda r: b"statInfId" in r).decode("utf-8", "ignore")
+        url = next((u for t, u in estat_links(page).items() if t.startswith(titel)), None)
+        if not url:
+            raise ValueError(f"e-Stat: Tabelle {titel} nicht in der Liste")
+    except Exception as e:
+        if path.exists():
+            ds.note_fallback(path, e)
+            return path.read_bytes()
+        raise
+    return _fetch(name, url, True, lambda r: len(r) > 1000 and r[:1] != b"<")
+
+
+def estat_cpi_services(refresh: bool) -> pd.Series:
+    """Japan: Dienstleistungen (Code 0220) im CPI, % ggü. Vorjahresmonat, aus der Langzeitreihe des Statistikamts."""
+    raw = estat_file(ESTAT_CPI, "財・サービス分類指数 前年同月比", "estat_cpi_gs_yoy.csv", refresh)
+    rows = [r.split(",") for r in raw.decode("cp932", "ignore").splitlines()]
+    codes = next(r for r in rows if r and r[0].startswith("類・品目符号"))
+    j = codes.index("0220")
+    out = {pd.Timestamp(f"{r[0][:4]}-{r[0][4:6]}-01"): float(r[j]) for r in rows
+           if r and re.fullmatch(r"\d{6}", r[0]) and len(r) > j and r[j].strip() not in ("", "-")}
+    return pd.Series(out, dtype=float).sort_index()
+
+
+def estat_job_openings(refresh: bool) -> pd.Series:
+    """Japan: offene Stellen bei der Arbeitsvermittlung (有効求人数, einschl. Teilzeit, saisonbereinigt), Monatswerte."""
+    raw = estat_file(ESTAT_JOB, "有効求人数（実数、季節調整値）", "estat_yukokyujin.xlsx", refresh)
+    d = pd.read_excel(io.BytesIO(raw), sheet_name=0, header=None)
+    kind, mon = d.iloc[2].astype(str).tolist(), d.iloc[3].astype(str).tolist()
+    zen = str.maketrans("０１２３４５６７８９", "0123456789")
+    cols = {i: int(re.match(r"(\d+)月", mon[i].translate(zen)).group(1)) for i in range(len(mon))
+            if kind[i] == "季節調整値" and re.fullmatch(r"\d+月", mon[i].translate(zen))}
+    out = {}
+    for _, r in d.iterrows():
+        y = re.match(r"(\d{4})年", str(r[0]))
+        if not y:
+            continue
+        for i, m in cols.items():
+            v = pd.to_numeric(r[i], errors="coerce")
+            if pd.notna(v):
+                out[pd.Timestamp(int(y.group(1)), m, 1)] = float(v)
+    return pd.Series(out, dtype=float).sort_index()
+
+
+def per_month(s: pd.Series | None, scale: float = 1.0) -> pd.Series | None:
+    """Veränderung ggü. dem Vorwert je Monat (Quartalswerte: Veränderung ÷ 3). Hat eine Reihe einen durchgehenden
+    Monatsteil (mind. 24 Monate), gilt nur dieser (kein Sprung am Übergang von Quartals- zu Monatswerten)."""
+    if s is None:
+        return None
+    s = s.dropna().sort_index() * scale
+    if len(s) < 3:
+        return None
+    gap = pd.Series((s.index.year * 12 + s.index.month).values, index=s.index).diff()
+    run = 0
+    for i in range(len(gap) - 1, 0, -1):
+        if gap.iloc[i] != 1:
+            break
+        run += 1
+    if run >= 24:
+        s, gap = s.iloc[-run - 1:], gap.iloc[-run - 1:]
+    return (s.diff() / gap).dropna()
+
+
+# Schweiz: Stellenmeldepflicht ab 07/2018 (Schwelle 8 % Arbeitslosigkeit), ab 01/2020 Schwelle 5 % -> gemeldete offene
+# Stellen springen; der Vorjahresvergleich über diese Umstellungen bleibt leer
+CH_MELDEPFLICHT = ("2018-07-01", "2020-12-01")
+
+
+def load_arbeit(put, missing: list, refresh: bool) -> None:
+    """Grafiken Dienstleistungspreise, Beschäftigte/offene Stellen, neue Arbeitsplätze je Monat, Löhne."""
+    def get(name, fn):
+        try:
+            return fn()
+        except Exception as e:
+            missing.append(f"{name} ({type(e).__name__})")
+            return {}
+    oc = lambda *c: "+".join(OECD_CC[x] if x != "EUR" else "EA20" for x in c)   # noqa: E731
+    svc = get("svc:OECD", lambda: oecd("OECD.SDD.TPS,DSD_PRICES@DF_PRICES_ALL,1.0",
+                                       f"{oc('GBP', 'CHF', 'AUD', 'NZD')}..N.CPI.PA.SERV.N.GY", "oecd_svc_cpi.csv", refresh))
+    emp = get("jobs:OECD", lambda: oecd("OECD.SDD.TPS,DSD_LFS@DF_IALFS_INDIC,1.0",
+                                        f"{oc('JPY', 'GBP', 'CHF', 'AUD', 'NZD')}.EMP.PS._Z.Y._T.Y_GE15._Z.",
+                                        "oecd_emp.csv", refresh))
+    vac = get("jobs:OECD offene Stellen", lambda: oecd("OECD.SDD.TPS,DSD_OLAB@DF_OIALAB_INDIC,1.1",
+                                                       f"{oc('DEU', 'CHF', 'AUD')}.VAC_U.PS._Z.N.S1.", "oecd_vac.csv", refresh))
+    ear = get("wage:OECD", lambda: oecd("OECD.SDD.TPS,DSD_EAR@DF_HOU_EAR,1.0",
+                                        f"{oc('EUR', 'JPY', 'NZD', 'DEU')}.EAR.IX.Y._Z.S1D.", "oecd_ear.csv", refresh))
+    # Euroraum und Deutschland: Erwerbstätige der Volkswirtschaftlichen Gesamtrechnung (die deutsche Reihe der
+    # Arbeitskräfteerhebung bei der OECD hat Brüche durch Umstellungen des Mikrozensus, z. B. 2021 rund −1,5 Mio.)
+    ea_emp = get("jobs:EUR", lambda: eurostat("namq_10_pe", "geo=EA20&unit=THS_PER&s_adj=SCA&na_item=EMP_DC", refresh))
+    de_emp = get("jobs:DEU", lambda: eurostat("namq_10_pe", "geo=DE&unit=THS_PER&s_adj=SCA&na_item=EMP_DC", refresh))
+    # Dienstleistungspreise
+    put("svc", "USD", lambda: yoy(monthly_end(ds.fred("CUSR0000SAS", refresh))))
+    put("svc", "EUR", lambda: monthly_end(ds.ecb("HICP", "M.U2.N.SERV00.4D0.ANR", refresh)))
+    put("svc", "DEU", lambda: monthly_end(ds.ecb("HICP", "M.DE.N.SERV00.4D0.ANR", refresh)))
+    put("svc", "CAD", lambda: yoy(statcan(41691230, refresh)))
+    for cid in ("GBP", "CHF", "AUD", "NZD"):
+        put("svc", cid, lambda: svc.get(OECD_CC[cid]))
+    put("svc", "CNY", lambda: nbs_cn(refresh)["svc"])
+    put("svc", "JPY", lambda: estat_cpi_services(refresh))
+    # Beschäftigte, offene Stellen, neue Arbeitsplätze
+    payems = None
+    try:
+        payems = monthly_end(ds.fred("PAYEMS", refresh))
+    except Exception as e:
+        missing.append(f"jobs:USD ({type(e).__name__})")
+    can = get("jobs:CAD", lambda: statcan(2062811, refresh))
+    lev = {"USD": payems, "EUR": ea_emp if len(ea_emp) else None, "DEU": de_emp if len(de_emp) else None,
+           "CAD": can if len(can) else None, **{c: emp.get(OECD_CC[c]) for c in ("JPY", "GBP", "CHF", "AUD", "NZD")}}
+    for cid, x in lev.items():
+        if x is None:
+            missing.append(f"jobs:{cid}_emp")
+            continue
+        put("jobs", f"{cid}_emp", lambda: yoy(x))
+        put("neu", cid, lambda: per_month(x))
+    put("jobs", "USD_vac", lambda: yoy(monthly_end(ds.fred("JTSJOL", refresh))))
+    for cid in ("DEU", "CHF", "AUD"):
+        put("jobs", f"{cid}_vac", lambda: (ohne_bruch(yoy(vac["CHE"]), *CH_MELDEPFLICHT) if cid == "CHF"
+                                           else yoy(vac[OECD_CC[cid]])) if OECD_CC[cid] in vac else None)
+    put("jobs", "GBP_vac", lambda: yoy(ons("AP2Y", "employmentandlabourmarket/peopleinwork/employmentandemployeetypes",
+                                           "lms", refresh)))
+    put("jobs", "CAD_vac", lambda: yoy(statcan(1212389364, refresh)))
+    put("jobs", "JPY_vac", lambda: yoy(estat_job_openings(refresh)))
+    # Löhne
+    put("wage", "USD_ear", lambda: yoy(monthly_end(ds.fred("CES0500000003", refresh))))
+    put("wage", "GBP_ear", lambda: ons("KAC3", "employmentandlabourmarket/peopleinwork/earningsandworkinghours", "lms",
+                                       refresh))
+    put("wage", "CAD_ear", lambda: yoy(statcan(2132579, refresh)))
+
+    def wpi_au():
+        s = rba_tab("h4", {"w": "GWPIYP"}, refresh)["w"]
+        s.index = s.index.to_period("Q").start_time      # Quartalsende -> Quartalsanfang wie die übrigen Quartalsreihen
+        return s
+    put("wage", "AUD_ear", wpi_au)
+    for cid in ("EUR", "JPY", "NZD", "DEU"):
+        code = "EA20" if cid == "EUR" else OECD_CC[cid]
+        put("wage", f"{cid}_ear", lambda: yoy(ear[code]) if code in ear else None)
+    put("wage", "EUR_neg", lambda: monthly_end(ds.ecb("INW", "M.U2.N.INWR.000000.4F0.GY.IX", refresh)))
 
 
 # --- Geldmengen je Land ---------------------------------------------------------------------------------------------
@@ -1045,6 +1345,7 @@ def load(refresh: bool) -> tuple[dict, list]:
         put("ca", cid, lambda: ca.get(code) if code in ca else ca.get("EA20") if cid == "EUR" else None)
         put("debt", cid, lambda: bis_debt(BIS_TC[cid], refresh))
     load_konjunktur(put, missing, refresh)
+    load_arbeit(put, missing, refresh)
     load_geld(put, missing, refresh)
     load_bip(put, missing)
     # Shiller-KGV des S&P 500 (Yale); Quelle nicht erreichbar -> letzter Stand bleibt, als veraltet gemeldet
@@ -1232,6 +1533,28 @@ def previous_series(chart: str, sid: str) -> pd.Series | None:
         return None
 
 
+def zwei_jahre_hoch(yld: dict, names: dict) -> str:
+    """Zinswende-Signal je Land: 2-jährige Rendite im letzten Monat gegen das Hoch der 12 Monate davor
+    (Monatswerte; ein neues Hoch heißt, der Markt erwartet eher steigende Leitzinsen)."""
+    teile = []
+    for cid, *_ in COUNTRIES:
+        s = yld.get(f"{cid}_2")
+        if s is None or len(s.dropna()) < 13:
+            continue
+        s = s.dropna()
+        jetzt, vor = s.iloc[-1], s.iloc[-13:-1]
+        hoch_m = vor.idxmax()
+        f = lambda v: f"{v:.2f}".replace(".", ",")   # noqa: E731
+        txt = ("neues 12-Monats-Hoch" if jetzt > vor.max() + 0.005
+               else "am 12-Monats-Hoch" if jetzt >= vor.max() - 0.005
+               else f"{f(vor.max() - jetzt)} Pp unter dem Hoch von {f(vor.max())} % ({hoch_m:%m/%Y})")
+        teile.append(f"{names.get(cid, cid)} {f(jetzt)} % ({s.index[-1]:%m/%Y}): {txt}")
+    if not teile:
+        return ""
+    return ("Zinswende-Signal 2-jährige Rendite (Monatsdurchschnitt bzw. Monatsende gegen das Hoch der 12 Monate "
+            "davor; kein neues Hoch = der Markt preist keine weiteren Zinserhöhungen ein): " + " · ".join(teile))
+
+
 def pack(s: pd.Series) -> dict:
     vals = [None if not math.isfinite(v) else round(float(v), 3) for v in s.values]
     return {"d": [d.strftime("%Y-%m") for d in s.index], "v": vals}
@@ -1256,6 +1579,7 @@ def main(refresh: bool = True) -> dict:
         out["charts"][k]["source"] = out["charts"][k]["source"].rstrip(". ") + (f". Entfernt als Fehlwert der Quelle: {names.get(sid.split('_')[0], sid)} "
                                        + ", ".join(pd.Timestamp(t).strftime("%m/%Y") for t in when)
                                        + " (Sprung über 40 % und sofort zurück; die Lücke bleibt leer).")
+    out["charts"]["yld"]["hinweis"] = zwei_jahre_hoch(data["yld"], names)
     if "USD" in data["cape"]:   # Vergleichslinien (Durchschnitt, Hoch 1929, Rekord)
         out["charts"]["cape"]["refs"] = cape_refs(data["cape"]["USD"])
     if "USD" in data["buffett"]:

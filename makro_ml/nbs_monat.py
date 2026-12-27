@@ -9,6 +9,8 @@ Dezember 2021 in der Liste https://www.stats.gov.cn/sj/zxfb/ steht. Gelesen werd
   core    „扣除食品和能源价格后的核心 CPI 同比上涨 X%“        Kerninflation, % ggü. Vorjahr (nur echte Monatswerte;
           Quartals- und Mehrmonatsdurchschnitte bleiben leer)
   retail  „M 月份，社会消费品零售总额 … 同比增长 X%“          Einzelhandelsumsätze, NOMINAL (nicht preisbereinigt)
+  svc     „JJJJ年M月份，全国居民消费价格同比 … 其中，… 服务价格上涨 X%“  Dienstleistungspreise im CPI, % ggü. Vorjahr
+          (aus der monatlichen CPI-Mitteilung „…居民消费价格…“, auch für Januar)
 
 Januar und Februar meldet das NBS zusammen („1—2 月份“); dieser Wert steht beim Februar, der Januar bleibt leer.
 Bereits gelesene Mitteilungen werden gespeichert (cache/nbs_monat.json) und nicht erneut geladen. Solange kein
@@ -28,7 +30,7 @@ from data_sources import CACHE, note_fallback
 LIST = "https://www.stats.gov.cn/sj/zxfb/"
 UA = "Mozilla/5.0 (compatible; makro-ml-cockpit)"
 PATH = CACHE / "nbs_monat.json"
-KOMPLETT = CACHE / "nbs_monat_komplett"   # erst nach einem ganz durchgelaufenen Listendurchgang angelegt
+KOMPLETT = CACHE / "nbs_monat_komplett2"  # erst nach einem ganz durchgelaufenen Listendurchgang angelegt (2: mit CPI-Mitteilungen)
 VERSION = 2          # Leser geändert -> gespeicherte Mitteilungen werden neu geladen und gelesen
 SKIP = ("统计公报", "生产总值", "收入", "产能", "文化", "三新", "普查", "核算", "数字经济", "海洋", "农业", "新动能")
 JF = r"1[—\-－~～]2月份"
@@ -61,9 +63,21 @@ def parse_list(page: str) -> dict[str, str]:
     out = {}
     for href, title in re.findall(r'<a[^>]+href="([^"]*/t\d{8}_\d+\.html)"[^>]*>(.*?)</a>', page, flags=re.S):
         t = re.sub(r"<[^>]+>|\s+", "", html.unescape(title))
-        if "经济" in t and not any(w in t for w in SKIP):
+        if ("经济" in t and not any(w in t for w in SKIP)) or "居民消费价格" in t:
             out[re.sub(r"^\./", LIST, href)] = t
     return out
+
+
+def parse_cpi(page: str, url: str = "") -> dict | None:
+    """CPI-Mitteilung -> {ref, released, svc}: Dienstleistungspreise ggü. Vorjahr aus dem ersten Satz
+    „JJJJ年M月份，全国居民消费价格同比…。其中，…服务价格上涨X%“. None, wenn der Satz fehlt."""
+    x = _plain(page)
+    m = re.search(r"(\d{4})年(\d{1,2})月份，全国居民消费价格同比" + NUM + r"。其中，[^。]*?服务价格" + NUM, x)
+    if not m:
+        return None
+    d = re.search(r"/t(\d{4})(\d{2})(\d{2})_", url)
+    rel = f"{d.group(1)}-{d.group(2)}-{d.group(3)}" if d else f"{m.group(1)}-{int(m.group(2)):02d}-28"
+    return dict(ref=f"{m.group(1)}-{int(m.group(2)):02d}", released=rel, svc=_val(m.group(5), m.group(6)))
 
 
 def parse_release(page: str) -> dict | None:
@@ -134,7 +148,11 @@ def update(max_pages: int = 80, full: bool = False) -> dict:
     def read(u: str) -> None:
         nonlocal failed
         try:
-            store[u] = {**(parse_release(_get(u)) or {}), "v": VERSION}
+            page = _get(u)
+            r = parse_release(page)
+            if not r or all(r.get(k) is None for k in ("prod", "unr", "core", "retail")):
+                r = parse_cpi(page, u) or r     # CPI-Mitteilung (kein Monatsbericht der Volkswirtschaft)
+            store[u] = {**(r or {}), "v": VERSION}
         except Exception:
             store[u] = {**store.get(u, {}), "v": store.get(u, {}).get("v", 0)}   # bleibt veraltet -> nächster Lauf
             failed += 1
@@ -171,7 +189,7 @@ def series(store: dict) -> dict[str, pd.Series]:
     # nur mit dem aktuellen Leser gelesene Mitteilungen (ältere Stände können den Monat anders zugeordnet haben)
     recs = sorted((r for r in store.values() if r.get("ref") and r.get("v") == VERSION), key=lambda r: r["released"])
     out = {}
-    for k in ("prod", "unr", "core", "retail"):
+    for k in ("prod", "unr", "core", "retail", "svc"):
         d = {pd.Period(r["ref"], "M").to_timestamp(): r[k] for r in recs if r.get(k) is not None}
         s = pd.Series(d, dtype=float).sort_index()
         if len(s):          # fehlende Monate als Lücke (NaN), damit die Linie dort abbricht statt zu überbrücken

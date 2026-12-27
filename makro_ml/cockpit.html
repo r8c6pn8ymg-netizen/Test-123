@@ -3029,7 +3029,7 @@ window.mdChartsView = async function (cfg) {
         ${ch.now ? `<div class="md-now">${Object.entries(ch.now).map(([id, n]) => `<div><span style="color:${COLOR[id] || C('accent')}">&#9679;</span> <b>${esc(short(id))}</b>: ${nf(n.v)}${esc(ch.suffix || '')} <span class="dim">(Stand ${esc(n.d.split('-').reverse().join('.'))})</span>${n.rank == null ? '' : ` – höher als <b>${nf(n.rank, 0)} %</b> aller Werte seit ${esc(n.seit.slice(0, 4))}`} <span class="dim">· Spanne ${nf(n.min)} bis ${nf(n.max)}${esc(ch.suffix || '')}</span>${n.extra ? ` <span class="dim">· ${esc(n.extra)}</span>` : ''}</div>`).join('')}</div>` : ''}
         ${ch.next && Object.keys(ch.next).length ? `<div class="md-next"><b>Nächste Termine</b> <span class="dim">(deutsche Zeit)</span>${Object.entries(ch.next).map(([id, xs]) => `<div><span style="color:${COLOR[id] || C('accent')}">&#9679;</span> <b>${esc(short(id))}</b>: ${xs.map(x => `${esc(x.d.split('-').reverse().join('.'))}${x.t ? ' ' + esc(x.t) + ' Uhr' : ''} ${esc(x.lab)} <span class="dim">(${esc(x.src)})</span>`).join(' · ')}</div>`).join('')}</div>` : ''}
         <div class="md-explain"><b>Was heißt das?</b> ${esc(ch.explain)}</div>
-        <div class="note">Quelle: ${esc(ch.source)} · Neuester Wert: ${esc(ends)}${(ch.gaps || []).length ? `<br>Ohne Daten: ${ch.gaps.map(esc).join(' · ')}` : ''}</div>
+        <div class="note">Quelle: ${esc(ch.source)} · Neuester Wert: ${esc(ends)}${(ch.gaps || []).length ? `<br>Ohne Daten: ${ch.gaps.map(esc).join(' · ')}` : ''}${ch.hinweis ? `<br><b>${esc(ch.hinweis.split(':')[0])}:</b>${esc(ch.hinweis.slice(ch.hinweis.indexOf(':') + 1))}` : ''}</div>
       </div></section>`;
   }).join('');
   // Bedienung je Grafik
