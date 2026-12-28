@@ -332,6 +332,8 @@ for (const d of ['firmen_us', 'kurse_us', 'firmen_eu', 'kurse_eu', 'insider_us']
             else if (!wb) errs.push(`Wertschöpfungs-Block für ${t0} fehlt`);
             else if (/NaN|undefined/.test(wb.txt) || wb.li < 2 || !/Tobins Q/.test(wb.txt) || !/Buchwert/.test(wb.txt)) errs.push(`Wertschöpfungs-Block ${t0} unvollständig (${wb.li} Aussagen)`);
             else if (WV && wb.rows < WV.j.length) errs.push(`Wertschöpfungs-Tabellen ${t0}: ${wb.rows} Zeilen für ${WV.j.length} Jahre`);
+            else if (WV && WV.jetzt && WV.jetzt.px != null && WV.bv_ps.some(v => v != null) && WV.tbv_ps.some(v => v != null) && !/Wert-Treppe je Aktie/.test(wb.txt)) errs.push(`Wertschöpfungs-Block ${t0}: Wert-Treppe fehlt`);
+            else if (!/Die vier Werte im Vergleich/.test(wb.txt) || !/Was steht im Buchwert/.test(wb.txt)) errs.push(`Wertschöpfungs-Block ${t0}: Erklärung Buch/Substanz/Liquidation/Q fehlt`);
             if (SIGD.rueckblick && (!SIGD.rueckblick.wert || Object.keys(SIGD.rueckblick.wert).length < 3)) errs.push('Rückblick Wertschöpfung (EVA, Q, Substanz, Liquidation) fehlt');
             const BV = SIGD.rueckblick && SIGD.rueckblick.betrug_vergleich;
             if (SIGD.rueckblick && (!BV || !SIGD.rueckblick.betrug || Object.keys(SIGD.rueckblick.betrug).length < 2)) errs.push('Rückblick Bilanzqualität (Accruals, Dechow) fehlt');
