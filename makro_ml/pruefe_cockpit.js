@@ -335,6 +335,27 @@ for (const d of ['firmen_us', 'kurse_us', 'firmen_eu', 'kurse_eu', 'insider_us']
             else if (WV && WV.jetzt && WV.jetzt.px != null && WV.bv_ps.some(v => v != null) && WV.tbv_ps.some(v => v != null) && !/Wert-Treppe je Aktie/.test(wb.txt)) errs.push(`Wertschöpfungs-Block ${t0}: Wert-Treppe fehlt`);
             else if (!/Die vier Werte im Vergleich/.test(wb.txt) || !/Was steht im Buchwert/.test(wb.txt)) errs.push(`Wertschöpfungs-Block ${t0}: Erklärung Buch/Substanz/Liquidation/Q fehlt`);
             if (SIGD.rueckblick && (!SIGD.rueckblick.wert || Object.keys(SIGD.rueckblick.wert).length < 3)) errs.push('Rückblick Wertschöpfung (EVA, Q, Substanz, Liquidation) fehlt');
+            // Diskontierungsmodelle: Block da, Rechner (JavaScript) ergibt dieselben Werte wie Python, "Mehr Risiko" senkt den Wert
+            const BWd = SIGD.bew && SIGD.bew[t0];
+            if (!SIGD.bew || Object.keys(SIGD.bew).length < 300) errs.push(`Diskontierungsmodelle: nur ${SIGD.bew ? Object.keys(SIGD.bew).length : 0} Firmen`);
+            const lies = () => p.evaluate(() => { const s = document.querySelector('#fiBew'); if (!s) return null; const o = {};
+              s.querySelectorAll('#bwOut tbody tr').forEach(r => { const b = r.cells[1] && r.cells[1].querySelector('b'); o[r.cells[0].textContent.trim()] = b ? +b.textContent.replace(/\./g, '').replace(',', '.') : null; });
+              return { txt: s.textContent, o }; });
+            const bw = await lies();
+            if (!bw) errs.push(`Diskontierungs-Block für ${t0} fehlt`);
+            else if (/NaN|undefined|Infinity/.test(bw.txt)) errs.push(`Diskontierungs-Block ${t0}: NaN/undefined im Text`);
+            else if (BWd) {
+              const art = BWd.ke.capm != null ? 'capm' : 'ff', F = BWd.fcff && BWd.fcff[art];
+              const nah = (a, b) => a != null && b != null && Math.abs(a / b - 1) < 0.02;
+              if (!/Invers-DCF/.test(bw.txt) || !/Schritt für Schritt/.test(bw.txt) || !/Was rechnen diese Modelle/.test(bw.txt)) errs.push(`Diskontierungs-Block ${t0}: Invers-DCF, WACC-Herleitung oder Erklärung fehlt`);
+              if (F && F.drei != null && !nah(bw.o['FCFF dreiphasig'], F.drei)) errs.push(`Rechner ${t0}: dreiphasig ${bw.o['FCFF dreiphasig']} (JavaScript) statt ${F.drei} (Python)`);
+              if (BWd.ri && BWd.ri[art] != null && !nah(bw.o['Residualgewinn'], BWd.ri[art])) errs.push(`Rechner ${t0}: Residualgewinn ${bw.o['Residualgewinn']} statt ${BWd.ri[art]}`);
+              if (F && F.drei != null) {
+                await p.click('#bwMehr'); const b2 = await lies();
+                if (!(b2.o['FCFF dreiphasig'] < bw.o['FCFF dreiphasig'])) errs.push(`Rechner ${t0}: "Mehr Risiko" senkt den Wert nicht (${bw.o['FCFF dreiphasig']} → ${b2.o['FCFF dreiphasig']})`);
+                await p.click('#bwReset');
+              }
+            }
             const BV = SIGD.rueckblick && SIGD.rueckblick.betrug_vergleich;
             if (SIGD.rueckblick && (!BV || !SIGD.rueckblick.betrug || Object.keys(SIGD.rueckblick.betrug).length < 2)) errs.push('Rückblick Bilanzqualität (Accruals, Dechow) fehlt');
 

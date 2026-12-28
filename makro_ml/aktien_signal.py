@@ -858,6 +858,139 @@ def wert_ausgabe(panel: pd.DataFrame) -> dict:
     return out
 
 
+# 10-jaehrige Staatsanleihe je Kurswaehrung (FRED; USD taeglich, sonst OECD-Monatswerte) als risikoloser Zins der
+# Diskontierungsmodelle; HKD (an den US-Dollar gebunden) mit der US-Rendite
+RF_REIHE = {"USD": "DGS10", "EUR": "IRLTLT01DEM156N", "GBP": "IRLTLT01GBM156N", "CHF": "IRLTLT01CHM156N",
+            "JPY": "IRLTLT01JPM156N", "SEK": "IRLTLT01SEM156N", "DKK": "IRLTLT01DKM156N", "NOK": "IRLTLT01NOM156N",
+            "HKD": "DGS10"}
+_RF: dict = {}
+
+
+def risikoloser_zins(cur: str) -> tuple[float, str, str] | None:
+    """(Rendite %, Datum, FRED-Reihe) der juengsten Beobachtung oder None."""
+    sid = RF_REIHE.get(cur)
+    if not sid:
+        return None
+    if sid not in _RF:
+        try:
+            import data_sources as ds
+            s = ds.fred(sid).dropna()
+            _RF[sid] = (float(s.iloc[-1]), str(s.index[-1].date()), sid) if len(s) else None
+        except Exception as e:
+            print(f"  ! risikoloser Zins {sid} nicht verfuegbar: {type(e).__name__}")
+            _RF[sid] = None
+    return _RF[sid]
+
+
+def bewertung_eingaben(x: dict, row: pd.Series, y: pd.DataFrame, rf: tuple | None = None) -> dict | None:
+    """Eingaben der Diskontierungsmodelle (bewertung.modelle) aus dem juengsten Geschaeftsjahr der Firmendatei und dem
+    Kurs von heute. Mrd. in Berichtswaehrung, je Aktie in Kurswaehrung (nur wenn beide passen, Waehrungsprobe wie EVA).
+    FCFF-Basis = NOPAT des letzten Jahres x (1 - Reinvestitionsquote); Reinvestitionsquote = Summe (NOPAT - FCFF) /
+    Summe NOPAT der letzten bis zu 3 Jahre mit FCFF (glaettet schwankende Investitionen und Working Capital), mindestens 0.
+    Wachstum Phase 1 = Mittel aus Umsatzwachstum 3 Jahre p. a. und fundamentalem Wachstum (Reinvestitionsquote x ROIC),
+    begrenzt auf bewertung.G_SPANNE. Dividendenwachstum = Wachstum der Dividende je Aktie p. a. (bis zu 5 Jahre).
+    Banken und Versicherungen ohne operatives Ergebnis: Stichtag = letzter Buchwert, nur Netto-Verfahren."""
+    import bewertung as bw
+    m = x.get("m") or {}
+    if y.empty or not (y["passt"].iloc[-1] > 0):
+        return None
+    rg = fm.region(x["t"], us_firma(x))
+    if rf is None:     # sonst vorgegeben (Rueckblick: Zins des damaligen Monats)
+        rf = risikoloser_zins(rg[1]) if rg else None
+    js = {k: _jahresreihe(m.get(k)) for k in ("nopat", "fcff", "fcf", "da", "capex", "nwc", "rev", "shares", "debt",
+                                               "cash", "sec", "nci", "pref", "int", "tax_r", "ebit", "dps", "payout",
+                                               "roe", "roic", "bv_ps")}
+    nop = js["nopat"].dropna()
+    basis = nop if len(nop) else js["bv_ps"].dropna()        # Banken ohne operatives Ergebnis: nur Netto-Verfahren
+    if basis.empty:
+        return None
+    e = basis.index[-1]
+    def am(k):          # Wert zum letzten Geschaeftsjahresende (sonst keiner - keine Mischung verschiedener Stichtage)
+        s = js[k]
+        return float(s.loc[e]) if e in s.index and pd.notna(s.loc[e]) else None
+    def zuletzt(k):     # juengster Wert bis zum Stichtag, hoechstens ein Geschaeftsjahr aelter
+        s = js[k].loc[:e].dropna()
+        return float(s.iloc[-1]) if len(s) and (e - s.index[-1]).days <= 400 else None
+    f3 = pd.concat([js["nopat"], js["fcff"]], axis=1, keys=["n", "f"]).dropna().loc[:e].tail(3)
+    rr = None
+    if len(f3) and f3["n"].sum() > 0:
+        rr = max(float((f3["n"] - f3["f"]).sum() / f3["n"].sum()), 0.0)
+    nopat0 = float(nop.iloc[-1]) if len(nop) else None
+    fcff0 = nopat0 * (1 - rr) if rr is not None and nopat0 is not None else None
+    dps = js["dps"].loc[:e].dropna()
+    g_div = None          # Dividendenwachstum je Aktie p. a. ueber bis zu 5 Jahre (mindestens 3)
+    if len(dps) >= 4 and dps.iloc[-1] > 0:
+        a = dps.iloc[-6:] if len(dps) >= 6 else dps
+        jahre = (a.index[-1] - a.index[0]).days / 365.25
+        if a.iloc[0] > 0 and jahre >= 2.7:
+            g_div = ((a.iloc[-1] / a.iloc[0]) ** (1 / jahre) - 1) * 100
+    rev = js["rev"].dropna()
+    g_rev = None
+    if len(rev) >= 4 and rev.iloc[-1] > 0 and rev.iloc[-4] > 0 and 2.7 * 365 <= (rev.index[-1] - rev.index[-4]).days <= 3.3 * 365:
+        g_rev = ((rev.iloc[-1] / rev.iloc[-4]) ** (1 / 3) - 1) * 100
+    roic = zuletzt("roic")
+    g_fund = rr * roic if rr is not None and roic is not None else None
+    gs = [g for g in (g_rev, g_fund) if g is not None and math.isfinite(g)]
+    g1 = float(np.clip(np.mean(gs), *bw.G_SPANNE)) if gs else None
+    debt = am("debt")
+    dm = js["debt"].loc[:e].tail(2).mean() if len(js["debt"].loc[:e]) else None
+    intr = am("int")
+    kd_ist = intr / dm * 100 if intr is not None and dm is not None and dm > 0 else None
+    pe = _monatsreihe(m.get("pe")).dropna()
+    fpe = _jahresreihe(m.get("fpe")).dropna()
+    px = float(row["px"]) if pd.notna(row.get("px")) and row["px"] > 0 else None
+    B = {"px": px, "sh": am("shares"), "debt": debt, "cash": am("cash"), "sec": am("sec"), "nci": am("nci"),
+         "pref": am("pref"), "nopat": nopat0, "ebit": am("ebit"), "int": intr, "kd_ist": kd_ist, "tax": am("tax_r"),
+         "roic": roic, "rr": rr * 100 if rr is not None else None, "fcff0": fcff0, "g_rev": g_rev, "g_fund": g_fund,
+         "g1": g1, "rf": rf[0] if rf else None, "beta_roh": float(row["ff_beta"]) if pd.notna(row.get("ff_beta")) else None,
+         "ke_ff": float(row["ff_er"]) if pd.notna(row.get("ff_er")) else None, "dps": am("dps"), "g_div": g_div,
+         "payout": am("payout"), "roe": zuletzt("roe"), "bv": am("bv_ps"),
+         "pe": float(pe.iloc[-1]) if len(pe) else None, "fpe": float(fpe.iloc[-1]) if len(fpe) else None,
+         "fin": bool(row.get("sek") == FINANZ_SEKTOR), "fy": str(e.date()), "cur": rg[1] if rg else None,
+         "rf_d": rf[1] if rf else None, "rf_q": rf[2] if rf else None}
+    return B
+
+
+def bewertung_ausgabe(panel: pd.DataFrame, firmen: list[dict]) -> dict:
+    """Je Firma die Diskontierungsmodelle (bewertung.py) fuer die Seite: Eingaben (in), Jahrestabelle FCFF gegenueber
+    gemeldetem Free Cashflow (j) und Ergebnisse. Nur Anzeige - geht nicht in Rangfolge oder Rueckblick ein."""
+    import bewertung as bw
+    letzter = panel["monat"].max()
+    p = panel[panel["monat"] == letzter].drop_duplicates("t", keep="last").set_index("t")
+    out = {}
+    def r(v, n=4):
+        return None if v is None or not isinstance(v, (int, float)) or not math.isfinite(v) else round(float(v), n)
+    for x in firmen:
+        t = x["t"]
+        if t not in p.index or t not in _WERT:
+            continue
+        try:
+            B = bewertung_eingaben(x, p.loc[t], _WERT[t])
+            if B is None:
+                continue
+            res = bw.modelle(B)
+        except Exception as e:
+            _WERT_FEHLER.append(f"{t} (Bewertung): {type(e).__name__} {e}")
+            continue
+        m = x.get("m") or {}
+        tab = pd.concat({k: _jahresreihe(m.get(k)) for k in ("nopat", "da", "capex", "nwc", "fcff", "fcf", "ocf")},
+                        axis=1, sort=True).dropna(how="all").tail(6)
+        tab["dnwc"] = tab["nwc"].diff()
+        tab = tab.tail(5)
+        out[t] = {"in": {k: (r(v) if not isinstance(v, (bool, str)) and v is not None else v) for k, v in B.items()},
+                  "j": {"d": [str(i.date()) for i in tab.index],
+                        **{k: [r(v, 3) for v in tab[k]] for k in ("nopat", "da", "capex", "dnwc", "fcff", "fcf", "ocf")}},
+                  **res}
+    return out
+
+
+def bewertung_parameter() -> dict:
+    import bewertung as bw
+    return {"mrp": bw.MRP, "ge": bw.G_EWIG, "n1": bw.N1, "n2": bw.N2, "h": bw.H_JAHRE, "ri": bw.RI_JAHRE,
+            "g_spanne": list(bw.G_SPANNE), "phase": [bw.PHASE_WACHSTUM, bw.PHASE_REIFE], "kd_spanne": list(bw.KD_SPANNE),
+            "rating": [[a, b, c, d] for a, b, c, d in bw.RATING[:-1]], "rf": {k: v for k, v in _RF.items() if v}}
+
+
 def einordnung(panel: pd.DataFrame, gruppen: list[str], firmen: list[dict]) -> dict:
     """Je Firma: Gesamtwert (0-100) mit der ausgewaehlten Kombination im juengsten Monat, Einordnung und Gruende."""
     letzter = panel["monat"].max()
@@ -948,6 +1081,7 @@ def main(out: Path = OUT, ziel: Path | None = None) -> int:
             "parameter": {"verzug_monate": VERZOEGERT_MONATE, "kosten_seite": KOSTEN_SEITE, "leihe_jahr": LEIHE_JAHR,
                           "anteil": ANTEIL, "min_firmen": MIN_FIRMEN},
             "rueckblick": rb, "jetzt": jetzt, "hist": historie(panel, gruppen), "wert": wert_ausgabe(panel),
+            "bew": bewertung_ausgabe(panel, firmen), "bew_param": bewertung_parameter(),
             "wert_faktoren": {k: {"lab": v[2], "unit": v[3], "dir": v[1]} for k, v in {**WERT_FAKTOREN, **BETRUG_FAKTOREN}.items()}}
     import data_sources as ds
     (ziel or out / "aktien_signal.json").write_text(ds.to_json(data), encoding="utf-8")
@@ -997,7 +1131,8 @@ def main_us(out: Path = OUT, ziel: Path | None = None) -> int:
                 "parameter": {"verzug_monate": VERZOEGERT_MONATE, "kosten_seite": KOSTEN_SEITE, "leihe_jahr": LEIHE_JAHR,
                               "anteil": ANTEIL, "min_firmen": MIN_FIRMEN},
                 "universum": "alle US-Aktien", "rueckblick": rb, "jetzt": jetzt, "hist": historie(panel, gruppen),
-                "wert": wert_ausgabe(panel),
+                "wert": wert_ausgabe(panel), "bew": bewertung_ausgabe(panel, firmen),
+                "bew_param": bewertung_parameter(),
                 "wert_faktoren": {k: {"lab": v[2], "unit": v[3], "dir": v[1]} for k, v in WERT_FAKTOREN.items()}}
     finally:
         g.update(vorher)
@@ -1034,7 +1169,7 @@ def main_eu(out: Path = OUT, ziel: Path | None = None) -> int:
             "regeln_text": {k: v[0] for k, v in REGELN.items()},
             "parameter": {"verzug_monate": VERZOEGERT_MONATE, "anteil": ANTEIL, "min_firmen": MIN_FIRMEN},
             "universum": "Europa", "rueckblick": None, "jetzt": jetzt, "hist": historie(panel, gruppen),
-            "wert": wert_ausgabe(panel),
+            "wert": wert_ausgabe(panel), "bew": bewertung_ausgabe(panel, firmen), "bew_param": bewertung_parameter(),
             "wert_faktoren": {k: {"lab": v[2], "unit": v[3], "dir": v[1]} for k, v in WERT_FAKTOREN.items()}}
     import data_sources as ds
     (ziel or out / "aktien_signal_eu.json").write_text(ds.to_json(data), encoding="utf-8")

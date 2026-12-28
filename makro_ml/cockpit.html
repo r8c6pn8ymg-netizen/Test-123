@@ -58,6 +58,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, label.chk:focus
 .panel > .ph { padding: 12px 16px; border-bottom: 1px solid var(--line); font-weight: 600; font-size: 13px; color: var(--fg-2);
   display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
 .panel > .pb { padding: 14px 16px; display: grid; gap: 12px; min-width: 0; }
+#fiBew .pb > *, #bwOut > * { min-width: 0; }
 .eyebrow { font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
 .grid2 { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 14px; }
 .grid2b { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; }
@@ -2094,6 +2095,178 @@ window.renderFirmen = async function () {
       <p class="note">Rückblick: Regression je Monat nur mit den 60 Monaten davor. Ein Alpha aus der Vergangenheit ist keine Vorhersage. Keine Anlageberatung.</p>
     </div></section>`;
   }
+  // Diskontierungsmodelle je Aktie (aktien_signal.py bewertung_ausgabe, Formeln wie bewertung.py) und Rechner
+  const BW = {
+    ok: (...v) => v.every(x => x != null && isFinite(x)),
+    mehr(cf0, r, g1, n1, n2, ge) {      // n1 Jahre g1, n2 Jahre linear auf ge, dann ewige Rente (Raten in %)
+      if (!BW.ok(cf0, r, g1, ge) || r <= ge) return null;
+      r /= 100; g1 /= 100; ge /= 100; let w = 0, cf = cf0;
+      for (let j = 1; j <= n1 + n2; j++) { const g = j <= n1 ? g1 : g1 + (ge - g1) * (j - n1) / n2; cf *= 1 + g; w += cf / (1 + r) ** j; }
+      return w + cf * (1 + ge) / (r - ge) / (1 + r) ** (n1 + n2);
+    },
+    tv(cf0, r, g1, n1, n2, ge) {
+      const ges = BW.mehr(cf0, r, g1, n1, n2, ge); if (ges == null || ges <= 0) return null;
+      let cf = cf0; const a = g1 / 100, e = ge / 100;
+      for (let j = 1; j <= n1 + n2; j++) cf *= 1 + (j <= n1 ? a : a + (e - a) * (j - n1) / n2);
+      return cf * (1 + e) / (r / 100 - e) / (1 + r / 100) ** (n1 + n2) / ges * 100;
+    },
+    jeAktie(ev, I) { if (ev == null || !(I.sh > 0)) return null; return (ev - (I.debt || 0) + (I.cash || 0) + (I.sec || 0) - (I.nci || 0) - (I.pref || 0)) / I.sh; },
+    wacc(e, d, ke, kd, t) { if (!BW.ok(e, ke, kd, t) || e <= 0) return null; d = BW.ok(d) ? Math.max(d, 0) : 0; return (e * ke + d * kd * (1 - t / 100)) / (e + d); },
+    bisekt(f, lo, hi) {
+      let flo = f(lo); const fhi = f(hi); if (flo == null || fhi == null || flo * fhi > 0) return null;
+      for (let i = 0; i < 80; i++) { const mid = (lo + hi) / 2, fm = f(mid); if (fm == null) return null; if ((fm > 0) === (flo > 0)) { lo = mid; flo = fm; } else hi = mid; }
+      return (lo + hi) / 2;
+    },
+    h(d0, r, gs, gl, h) { if (!BW.ok(d0, r, gs, gl) || r <= gl) return null; r /= 100; gs /= 100; gl /= 100; return d0 * (1 + gl) / (r - gl) + d0 * h * (gs - gl) / (r - gl); },
+    ri(bv0, roe0, ke, b, n) {
+      if (!BW.ok(bv0, roe0, ke, b) || bv0 <= 0) return null; const k = ke / 100; roe0 /= 100; let w = bv0, bv = bv0;
+      for (let t = 1; t <= n; t++) { const roe = roe0 + (k - roe0) * t / n; w += (roe - k) * bv / (1 + k) ** t; bv *= 1 + b * roe; }
+      return w;
+    },
+  };
+  // Ein Satz Annahmen P -> Kapitalkosten und Werte je Aktie (Standard-P = Python-Rechnung, pruefe_cockpit vergleicht)
+  function bewRechne(I, B, P) {
+    const mcap = I.px * I.sh, ke = P.ke, w = BW.wacc(mcap, I.debt, ke, P.kd != null ? P.kd : ke, P.tax), ge = P.ge;
+    const o = { ke, wacc: w, ge };
+    if (w != null && !I.fin && P.fcff0 > 0 && w > ge + 0.5) {
+      const n = [P.n1, P.n2];
+      o.ein = BW.jeAktie(BW.mehr(P.fcff0, w, ge, 0, 0, ge), I);
+      o.zwei = BW.jeAktie(BW.mehr(P.fcff0, w, P.g1, n[0] + n[1], 0, ge), I);
+      o.drei = BW.jeAktie(BW.mehr(P.fcff0, w, P.g1, n[0], n[1], ge), I);
+      o.tv = BW.tv(P.fcff0, w, P.g1, n[0], n[1], ge);
+      o.inv_g = BW.bisekt(g => { const v = BW.jeAktie(BW.mehr(P.fcff0, w, g, n[0], n[1], ge), I); return v == null ? null : v - I.px; }, -50, 150);
+      o.inv_r = BW.bisekt(r => { const v = BW.jeAktie(BW.mehr(P.fcff0, r, P.g1, n[0], n[1], ge), I); return v == null ? null : v - I.px; }, ge + 0.05, 60);
+    }
+    if (I.dps > 0 && ke > ge + 0.5) {
+      const gs = B.g_dps != null ? B.g_dps : ge;
+      o.ddm = { gordon: BW.mehr(I.dps, ke, ge, 0, 0, ge), zwei: BW.mehr(I.dps, ke, gs, P.n1 + P.n2, 0, ge), h: BW.h(I.dps, ke, gs, ge, P.h),
+        ke_impl: I.px > 0 ? (I.dps * (1 + ge / 100) / I.px + ge / 100) * 100 : null };
+    }
+    const b = I.payout != null && I.payout >= 0 && I.payout <= 100 ? 1 - I.payout / 100 : 1;
+    o.ri = BW.ok(I.bv, I.roe) ? BW.ri(I.bv, I.roe, ke, b, P.ri) : null;
+    return o;
+  }
+  function bewStandard(SIG, B, art) {
+    const I = B.in, Q = SIG.bew_param;
+    return { ke: B.ke[art], kd: B.kd, tax: B.tax, ge: B.ge, fcff0: I.fcff0, g1: I.g1 != null ? I.g1 : B.ge, n1: Q.n1, n2: Q.n2, h: Q.h, ri: Q.ri,
+      rf: I.rf, mrp: B.mrp, beta: B.beta };
+  }
+  function bewBox(SIG, t) {
+    const B = SIG.bew && SIG.bew[t], Q = SIG.bew_param;
+    const kopf = `<section class="panel" id="fiBew"><div class="ph"><span>Diskontierungsmodelle: DCF (Free Cashflow to the Firm), Dividenden, Residualgewinn – mit Rechner</span>`;
+    if (!B || !Q) return `${kopf}</div><div class="pb"><p class="note">Keine Rechnung möglich: Geschäftsjahr ohne Gewinn nach Steuern auf das operative Ergebnis (NOPAT), Kurs- und Berichtswährung passen nicht zusammen (z. B. ADR) oder Kennzahlen fehlen.</p></div></section>`;
+    const I = B.in, cur = I.cur || '', pz = v => v == null ? '–' : `${v > 0 ? '+' : ''}${nf(v, 1)} %`, p1 = v => v == null ? '–' : nf(v, 1) + ' %';
+    const mrd = v => v == null ? '–' : nf(v, Math.abs(v) >= 100 ? 0 : Math.abs(v) >= 10 ? 1 : 2);
+    const ab = v => v == null || !(I.px > 0) ? '' : ` <span class="dim">(Kurs ${pz((I.px / v - 1) * 100)})</span>`;
+    const ws = v => v == null ? '–' : `<b>${nf(v, 2)}</b>${ab(v)}`;
+    const F = B.fcff || {}, D = B.ddm || {}, RI = B.ri || {};
+    const passt = { einphasig: 'ein', zweiphasig: 'zwei', dreiphasig: 'drei' }[B.phase];
+    const grund = B.g1 == null ? 'kein Wachstum ableitbar – ewige Rente mit ' + nf(B.ge, 1) + ' %'
+      : B.phase === 'dreiphasig' ? `über ${nf(Q.phase[0], 0)} % Wachstum (Faustregel für Wachstumsfirmen mit Markteintrittsbarrieren): dreiphasig – ${Q.n1} Jahre Wachstum, ${Q.n2} Jahre linearer Übergang, dann ewige Rente`
+      : B.phase === 'einphasig' ? `höchstens ${nf(Q.phase[1], 0)} % Wachstum (reife Firma im Gleichgewicht): einphasig nach Gordon – ewige Rente`
+      : `zwischen ${nf(Q.phase[1], 0)} und ${nf(Q.phase[0], 0)} % Wachstum: zweiphasig – ${Q.n1 + Q.n2} Jahre Wachstum, dann ewige Rente; einphasig zum Vergleich`;
+    const zeile = (name, k, sub, markiert) => `<tr${markiert ? ' style="font-weight:600"' : ''}><td style="text-align:left">${name}${markiert ? ' ✓' : ''}${sub ? `<br><span class="dim" style="font-weight:400">${sub}</span>` : ''}</td><td>${ws(k('capm'))}</td><td>${ws(k('ff'))}</td></tr>`;
+    const fehltF = I.fin ? 'Banken und Versicherungen: Schulden gehören zum Geschäft, ein Free Cashflow to the Firm ist dort nicht sinnvoll – Dividenden- und Residualgewinnmodell unten.' : !(I.fcff0 > 0) ? 'FCFF-Basis nicht positiv (Reinvestitionen höher als der operative Gewinn nach Steuern) – kein FCFF-Wert.' : '';
+    const ff = SIG.jetzt.firmen[t] && SIG.jetzt.firmen[t].ff;
+    const tab = `<div class="scroll-x"><table class="rc" style="min-width:0"><thead><tr><th style="text-align:left">Modell (Wert je Aktie, ${esc(cur)})</th><th title="Eigenkapitalkosten nach CAPM: risikoloser Zins + Beta × Marktrisikoprämie">mit CAPM</th><th title="Eigenkapitalkosten aus dem Fama-French-5-Modell (Kasten oben)">mit Fama-French 5</th></tr></thead><tbody>
+      <tr><td colspan="3" style="text-align:left" class="dim">Brutto-Verfahren (Entity): Free Cashflow to the Firm, abgezinst mit dem WACC</td></tr>
+      ${fehltF ? `<tr><td colspan="3" style="text-align:left;white-space:normal" class="dim">${fehltF}</td></tr>` : `
+      ${zeile('Einphasig (Gordon)', k => F[k] && F[k].ein, `FCFF wächst ewig mit ${nf(B.ge, 1)} %`, passt === 'ein')}
+      ${zeile('Zweiphasig', k => F[k] && F[k].zwei, `${Q.n1 + Q.n2} Jahre ${p1(B.g1)}, dann ${nf(B.ge, 1)} %`, passt === 'zwei')}
+      ${zeile('Dreiphasig', k => F[k] && F[k].drei, `${Q.n1} J. ${p1(B.g1)}, ${Q.n2} J. Übergang, dann ${nf(B.ge, 1)} % · ewige Rente ${F.capm && F.capm.tv != null ? nf(F.capm.tv, 0) + ' % des Werts' : ''}`, passt === 'drei')}`}
+      <tr><td colspan="3" style="text-align:left" class="dim">Netto-Verfahren (Equity): Zahlungen an die Aktionäre, abgezinst mit den Eigenkapitalkosten</td></tr>
+      ${I.dps > 0 ? `${zeile('Dividenden: Gordon', k => D[k] && D[k].gordon, `Dividende ${nf(I.dps, 2)} wächst ewig mit ${nf(B.ge, 1)} %`)}
+      ${zeile('Dividenden: zweiphasig', k => D[k] && D[k].zwei, `${Q.n1 + Q.n2} Jahre ${p1(B.g_dps)} (${B.g_dps != null ? 'Wachstum der Dividende je Aktie der letzten Jahre' : 'keine Dividendenhistorie – ewiges Wachstum'}), dann ${nf(B.ge, 1)} %`)}
+      ${zeile('Dividenden: H-Modell', k => D[k] && D[k].h, `Wachstum fällt in ${2 * Q.h} Jahren linear von ${p1(B.g_dps)} auf ${nf(B.ge, 1)} % (Fuller/Hsia)`)}` : `<tr><td colspan="3" style="text-align:left" class="dim">Keine Dividende – Dividendenmodelle entfallen (Wachstumsfirmen schütten oft nichts aus).</td></tr>`}
+      ${zeile('Residualgewinn', k => RI[k], `Buchwert ${nf(I.bv, 2)} + Barwert der Gewinne über den Eigenkapitalkosten; Rendite ${p1(I.roe)} sinkt in ${Q.ri} Jahren auf die Kapitalkosten`)}
+      ${ff && ff.dcf != null ? `<tr><td style="text-align:left">Bisheriger DCF (Free Cashflow je Aktie)<br><span class="dim">gemeldeter FCF, Fama-French-Kosten – fließt in die Rangfolge ein</span></td><td>–</td><td>${ws(ff.dcf)}</td></tr>` : ''}
+      </tbody></table></div>`;
+    // Invers-DCF
+    const fc = F.capm || F.ff, kgv = B.kgv || {};
+    const inv = fc ? `<div class="info-t" style="margin-top:10px">Invers-DCF: Was steckt im Kurs?</div>
+      <p class="note">Rückwärts gerechnet: Beim Kurs von <b>${nf(I.px, 2)}</b> und WACC ${p1(B.wacc.capm != null ? B.wacc.capm : B.wacc.ff)} muss der Free Cashflow ${Q.n1} Jahre lang um <b>${p1(fc.inv_g)}</b> pro Jahr wachsen (danach ${Q.n2} Jahre Übergang auf ${nf(B.ge, 1)} %), damit das dreiphasige Modell genau den Kurs ergibt.
+      Zum Vergleich: Wir rechnen mit ${p1(B.g1)}${I.g_rev != null ? `, der Umsatz wuchs in 3 Jahren ${p1(I.g_rev)} p. a.` : ''}${I.g_fund != null ? `, fundamental (Reinvestitionsquote ${p1(I.rr)} × ROIC ${p1(I.roic)}) ${p1(I.g_fund)}` : ''}${kgv.eps_g != null ? `, die Analysten erwarten für die nächsten 12 Monate ${pz(kgv.eps_g)} beim Gewinn je Aktie` : ''}.
+      ${fc.inv_g != null && B.g1 != null ? (fc.inv_g > B.g1 + 2 ? '<b>Der Kurs setzt mehr Wachstum voraus als unsere Annahme</b> – er ist nur gerechtfertigt, wenn die Firma schneller wächst als bisher abgeleitet.' : fc.inv_g < B.g1 - 2 ? '<b>Der Kurs setzt weniger Wachstum voraus als unsere Annahme</b> – der Markt ist skeptischer als die bisherigen Zahlen.' : 'Kurs und unsere Annahme liegen nah beieinander.') : ''}
+      Andersherum: Mit unserem Wachstum entspricht der Kurs einer Rendite (Kapitalkosten) von ${p1(fc.inv_r)} pro Jahr – das ist die Verzinsung, die ein Käufer zum heutigen Kurs erwarten kann, wenn die Annahmen eintreffen.</p>` : '';
+    // FCFF-Schema
+    const J = B.j || { d: [] };
+    const jt = J.d.length ? `<div class="scroll-x"><table class="rc" style="min-width:0"><thead><tr><th style="text-align:left">Mrd. ${esc(cur)}</th>${J.d.map(d => `<th>${esc(d.slice(0, 4))}</th>`).join('')}</tr></thead><tbody>
+      ${[['NOPAT = EBIT × (1 − Steuer)', 'nopat', 1], ['+ Abschreibungen', 'da', 1], ['− Investitionen (Capex)', 'capex', -1], ['− Zunahme Working Capital', 'dnwc', -1]].map(([l, k, s]) => `<tr><td style="text-align:left">${l}</td>${J[k].map(v => `<td>${mrd(v == null ? null : s * v)}</td>`).join('')}</tr>`).join('')}
+      <tr style="font-weight:600"><td style="text-align:left">= FCFF (selbst gerechnet)</td>${J.fcff.map(v => `<td>${mrd(v)}</td>`).join('')}</tr>
+      <tr><td style="text-align:left" class="dim">Gemeldet: operativer Cashflow − Capex</td>${J.fcf.map(v => `<td class="dim">${mrd(v)}</td>`).join('')}</tr></tbody></table></div>` : '';
+    const schema = `<div class="info-t" style="margin-top:10px">FCFF-Bewertung im Überblick – selbst aus dem Abschluss gerechnet</div>
+      <p class="note">FCFF = EBIT × (1 − Steuersatz) + Abschreibungen − Investitionen in Sachanlagen − Zunahme des operativen Working Capital (Umlaufvermögen ohne Kasse und Wertpapiere minus kurzfristige Verbindlichkeiten ohne Finanzschulden). Firmenkäufe zählen nicht mit. So sind wir unabhängig davon, ob und wie eine Firma ihren Free Cashflow angibt.</p>
+      ${jt}
+      <p class="note">Unterschied zur gemeldeten Zahl: Der operative Cashflow ist <i>nach</i> Zinsen gerechnet (FCFF davor), enthält aktienbasierte Vergütung als zahlungsunwirksam (beim FCFF ist sie über das EBIT ein Aufwand) und kann Steuer-Sondereffekte enthalten. Gemeldet ≈ FCFF heißt: die Zahlen sind stimmig.
+      Bewertungsbasis: NOPAT ${mrd(I.nopat)} × (1 − Reinvestitionsquote ${p1(I.rr)}) = <b>${mrd(I.fcff0)} Mrd.</b> – die Quote ist der Anteil des NOPAT, der in den letzten bis zu 3 Jahren wieder investiert wurde (glättet Ausreißer einzelner Jahre).</p>`;
+    // WACC-Herleitung
+    const E = B.mcap, Dq = B.d_quote;
+    const waccTxt = `<div class="info-t" style="margin-top:10px">Kapitalkosten (WACC) Schritt für Schritt</div>
+      <p class="note"><b>Eigenkapitalkosten nach CAPM</b> = risikoloser Zins ${p1(I.rf)} (10-jährige Staatsanleihe ${esc(cur)}${I.rf_d ? ', Stand ' + esc(I.rf_d.split('-').reverse().join('.')) : ''}) + angepasstes Beta ${nf(B.beta, 2)} × Marktrisikoprämie ${p1(B.mrp)} = <b>${p1(B.ke.capm)}</b>. Angepasst heißt ⅔ × Beta der letzten 60 Monate (${nf(I.beta_roh, 2)}) + ⅓ × 1, weil gemessene Betas stark schwanken und sich langfristig 1 nähern${B.ke_roh != null ? `; mit dem ungeglätteten Beta (so rechnet z. B. GuruFocus) wären es ${p1(B.ke_roh)}` : ''}. Alternativ <b>Fama-French 5</b> (Kasten oben, mehrere Risikoprämien): <b>${p1(B.ke.ff)}</b>.<br>
+      <b>Fremdkapitalkosten</b> ${B.kd_ist != null ? `= Zinsaufwand ÷ Finanzschulden = <b>${p1(B.kd_ist)}</b>` : B.kd != null ? `= risikoloser Zins + Aufschlag des synthetischen Ratings = <b>${p1(B.kd)}</b>` : '<b>nicht ableitbar</b> (kein Zinsaufwand gemeldet) – das Fremdkapital wird vorsichtig mit den Eigenkapitalkosten angesetzt'}${B.rating ? ` (Zinsdeckung EBIT ÷ Zinsen ${B.icr != null ? nf(B.icr, 1) + '×' : 'ohne Zinsen'} → Rating ${esc(B.rating)}, Aufschlag ${p1(B.spread)}${B.kd_syn != null && B.kd_ist != null ? `; nach Rating wären es ${p1(B.kd_syn)}` : ''})` : ''}, nach Steuern × (1 − ${p1(B.tax)}) – Zinsen mindern die Steuer (Tax Shield).<br>
+      <b>Gewichte</b> (Marktwert Eigenkapital ${mrd(E)} Mrd., Buchwert Finanzschulden ${mrd(I.debt)} Mrd.): Fremdkapital ${p1(Dq)}, Eigenkapital ${p1(100 - (Dq || 0))}.<br>
+      <b>WACC</b> = EK-Quote × r<sub>EK</sub> + FK-Quote × r<sub>FK</sub> × (1 − Steuer) = <b>${p1(B.wacc.capm)}</b> mit CAPM bzw. <b>${p1(B.wacc.ff)}</b> mit Fama-French 5.
+      ${I.roic != null ? `Rendite auf das eingesetzte Kapital (ROIC) ${p1(I.roic)} → <b>Spread ROIC − WACC ${pz(I.roic - (B.wacc.capm != null ? B.wacc.capm : B.wacc.ff))}</b>: ${I.roic > (B.wacc.capm != null ? B.wacc.capm : B.wacc.ff) ? 'die Firma verdient mehr als ihre Kapitalkosten und schafft Wert' : 'die Firma verdient weniger als ihre Kapitalkosten'} (EVA-Kasten unten).` : ''}<br>
+      <b>Vom Unternehmenswert zum Wert je Aktie:</b> Unternehmenswert − Finanzschulden ${mrd(I.debt)} + Kasse ${mrd(I.cash)} + kurzfristige Wertpapiere ${mrd(I.sec)} − Anteile Dritter ${mrd(I.nci)} − Vorzugsaktien ${mrd(I.pref)} = Eigenkapitalwert, geteilt durch ${mrd(I.sh)} Mrd. Aktien.</p>`;
+    const kgvTxt = kgv.fwd != null || kgv.ttm != null ? `<div class="info-t" style="margin-top:10px">Erwartetes KGV (Forward, nächste 12 Monate)</div>
+      <p class="note">KGV der letzten 12 Monate <b>${kgv.ttm != null ? nf(kgv.ttm, 1) : '–'}</b>, erwartetes KGV mit den Gewinnschätzungen der Analysten <b>${kgv.fwd != null ? nf(kgv.fwd, 1) : '–'}</b>${kgv.eps_g != null ? ` – die Schätzung liegt ${pz(kgv.eps_g)} über dem Gewinn der letzten 12 Monate` : ''}. Bei Wachstumsfirmen ist das erwartete KGV meist deutlich niedriger als das vergangene.</p>` : '';
+    // Rechner
+    const P0 = bewStandard(SIG, B, B.ke.capm != null ? 'capm' : 'ff');
+    const fld = (id, lab, v, st = '0.1') => `<div class="fld"><label for="bw_${id}">${lab}</label><input type="number" id="bw_${id}" step="${st}" value="${v == null ? '' : Math.round(v * 100) / 100}"></div>`;
+    const rechner = `<div class="info-t" style="margin-top:10px">Rechner: eigene Annahmen</div>
+      <p class="note">Ändere die Annahmen – alle Werte werden sofort neu gerechnet. „Mehr Risiko“ erhöht die Marktrisikoprämie um 1 %-Punkt (höhere Eigenkapitalkosten, niedrigerer Wert), „weniger Risiko“ senkt sie.</p>
+      <div class="filters" id="bwIn">
+        <div class="fld"><label for="bw_q">Eigenkapitalkosten</label><select id="bw_q"><option value="capm">CAPM</option><option value="ff"${B.ke.capm == null ? ' selected' : ''}>Fama-French 5</option><option value="eigen">eigener Wert</option></select></div>
+        ${fld('rf', 'Risikoloser Zins %', P0.rf)}${fld('mrp', 'Marktrisikoprämie %', P0.mrp)}${fld('beta', 'Beta (angepasst)', P0.beta, '0.05')}${fld('ke', 'Eigenkapitalkosten %', P0.ke)}
+        ${fld('kd', 'Fremdkapitalkosten %', P0.kd)}${fld('tax', 'Steuersatz %', P0.tax, '1')}${fld('fcff0', 'FCFF-Basis Mrd.', P0.fcff0, 'any')}
+        ${fld('g1', 'Wachstum Phase 1 %', P0.g1, '0.5')}${fld('n1', 'Jahre Wachstum', P0.n1, '1')}${fld('n2', 'Jahre Übergang', P0.n2, '1')}${fld('ge', 'Ewiges Wachstum %', P0.ge, '0.25')}
+      </div>
+      <div class="chips" style="margin-top:8px"><button type="button" class="linkbtn" id="bwMehr">Mehr Risiko (+1 %-Punkt)</button><button type="button" class="linkbtn" id="bwWeniger">Weniger Risiko (−1 %-Punkt)</button><button type="button" class="linkbtn" id="bwReset">Zurücksetzen</button></div>
+      <div id="bwOut" style="margin-top:8px"></div>`;
+    const erkl = `<details style="margin-top:8px"><summary>Was rechnen diese Modelle – und wann passt welches?</summary>
+      <p class="note"><b>Grundidee:</b> Ein Unternehmen ist so viel wert wie alle künftigen Zahlungen, die es abwirft, auf heute abgezinst. Abgezinst wird mit der Rendite, die Anleger für dieses Risiko verlangen (Kapitalkosten) – Geld heute ist mehr wert als Geld morgen, und unsicheres Geld weniger als sicheres.</p>
+      <p class="note"><b>Brutto-Verfahren (Entity, FCFF):</b> bewertet erst das ganze Unternehmen mit dem Free Cashflow, der allen Geldgebern zusteht, abgezinst mit dem gewichteten Kapitalkostensatz (WACC). Danach zieht man die Schulden ab. Normalfall der Praxis, weil die Cashflows unabhängig von der Finanzierung geschätzt werden können.<br>
+      <b>Netto-Verfahren (Equity):</b> bewertet direkt das Eigenkapital mit den Zahlungen an die Aktionäre (Dividenden, Free Cashflow to Equity), abgezinst mit den Eigenkapitalkosten. Gut für reife Firmen mit stetiger Ausschüttung und für Banken.<br>
+      <b>Residualgewinn:</b> Buchwert plus Barwert der Gewinne, die über den Eigenkapitalkosten liegen. Verdient eine Firma genau ihre Kapitalkosten, ist sie ihren Buchwert wert.</p>
+      <p class="note"><b>Phasen:</b> Konstantes ewiges Wachstum (einphasig, Gordon) passt nur für reife Firmen, die etwa mit der Wirtschaft wachsen. Wachstumsfirmen verlieren ihren Vorsprung mit der Zeit, weil Wettbewerber kommen – daher zwei- oder dreiphasig: erst hohes Wachstum, dann (dreiphasig: allmählicher) Übergang zur Reife. In der Reifephase gilt: Rendite = Kapitalkosten, zusätzliche Investitionen schaffen keinen Wert mehr. Die Auswahl hier folgt der Faustregel: über ${nf(Q.phase[0], 0)} % Wachstum dreiphasig, bis ${nf(Q.phase[1], 0)} % einphasig, dazwischen zweiphasig. Das passende Modell ist mit ✓ markiert.</p>
+      <p class="note"><b>Invers-DCF</b> dreht die Frage um: Statt einen Wert zu errechnen, sucht es das Wachstum (oder die Rendite), das der Börsenkurs bereits unterstellt. Das ist oft ehrlicher, weil man nur noch beurteilen muss, ob dieses Wachstum realistisch ist.</p>
+      <p class="note"><b>Grenzen:</b> Kleine Änderungen bei Kapitalkosten und ewigem Wachstum verändern den Wert stark (siehe Tabelle im Rechner) – oft steckt mehr als die Hälfte des Werts in der ewigen Rente. Die Marktrisikoprämie ${p1(Q.mrp)} ist eine Annahme (Langfriststudien: Aktien brachten gegenüber Staatsanleihen rund 3–5 % mehr pro Jahr, in Deutschland 1900–2010 geometrisch 5,4 %; GuruFocus nimmt 6 %). Das Beta stammt aus 60 Monatsrenditen. Schulden stehen zum Buchwert, Pensionsrückstellungen und Leasing sind nicht abgezogen. Werte sind eine Rechnung mit Annahmen, keine Vorhersage und keine Anlageberatung. Diese Modelle fließen nicht in die Rangfolge Kaufen/Verkaufen ein.</p></details>`;
+    return `${kopf}<span class="eyebrow">Geschäftsjahr bis ${esc((I.fy || '').split('-').reverse().join('.'))}</span></div><div class="pb">
+      <p class="note">Wachstum für die erste Phase: <b>${p1(B.g1)}</b> pro Jahr (Mittel aus Umsatzwachstum der letzten 3 Jahre ${p1(I.g_rev)} und fundamentalem Wachstum ${p1(I.g_fund)}, begrenzt auf ${nf(Q.g_spanne[0], 0)} bis +${nf(Q.g_spanne[1], 0)} %) → ${grund}. Kurs heute <b>${nf(I.px, 2)}</b> ${esc(cur)}.</p>
+      ${tab}${inv}${schema}${waccTxt}${kgvTxt}${rechner}${erkl}</div></section>`;
+  }
+  function bewBind(SIG, t) {
+    const B = SIG.bew && SIG.bew[t], out = $('#bwOut');
+    if (!B || !out) return;
+    const I = B.in, v = id => { const x = parseFloat($('#bw_' + id).value); return isFinite(x) ? x : null; };
+    const p1 = x => x == null ? '–' : nf(x, 1) + ' %', pz = x => x == null ? '–' : `${x > 0 ? '+' : ''}${nf(x, 1)} %`;
+    const ws = x => x == null ? '–' : `<b>${nf(x, 2)}</b> <span class="dim">(Kurs ${pz((I.px / x - 1) * 100)})</span>`;
+    const lese = () => {
+      const q = $('#bw_q').value, rf = v('rf'), mrp = v('mrp'), beta = v('beta');
+      let ke = q === 'capm' && BW.ok(rf, mrp, beta) ? Math.min(Math.max(rf + beta * mrp, rf + 1), 30) : q === 'ff' ? B.ke.ff : v('ke');
+      if (q !== 'eigen' && ke != null) $('#bw_ke').value = Math.round(ke * 100) / 100;
+      return { ke, kd: v('kd'), tax: v('tax') ?? 25, ge: v('ge') ?? B.ge, fcff0: v('fcff0'), g1: v('g1') ?? B.ge, n1: Math.max(0, Math.round(v('n1') ?? 5)),
+        n2: Math.max(0, Math.round(v('n2') ?? 5)), h: SIG.bew_param.h, ri: SIG.bew_param.ri };
+    };
+    const zeigen = () => {
+      const P = lese(), o = bewRechne(I, B, P);
+      const sens = o.wacc != null && !I.fin && P.fcff0 > 0 ? `<div class="scroll-x"><table class="rc" style="min-width:0"><thead><tr><th style="text-align:left">Dreiphasig: WACC ↓ / ewiges Wachstum →</th>${[-1, 0, 1].map(d => `<th>${p1(P.ge + d)}</th>`).join('')}</tr></thead><tbody>
+        ${[-2, -1, 0, 1, 2].map(d => `<tr${d === 0 ? ' style="font-weight:600"' : ''}><td style="text-align:left">${p1(o.wacc + d)}</td>${[-1, 0, 1].map(e => { const w = o.wacc + d, g = P.ge + e; const x = w > g + 0.5 ? BW.jeAktie(BW.mehr(P.fcff0, w, P.g1, P.n1, P.n2, g), I) : null; return `<td>${x == null ? '–' : nf(x, 2)}</td>`; }).join('')}</tr>`).join('')}</tbody></table></div>` : '';
+      out.innerHTML = `<p class="note">Eigenkapitalkosten <b>${p1(o.ke)}</b> · WACC <b>${p1(o.wacc)}</b></p>
+        <div class="scroll-x"><table class="rc" style="min-width:0"><tbody>
+        ${I.fin || !(P.fcff0 > 0) ? '' : `<tr><td style="text-align:left">FCFF einphasig</td><td>${ws(o.ein)}</td></tr><tr><td style="text-align:left">FCFF zweiphasig</td><td>${ws(o.zwei)}</td></tr><tr><td style="text-align:left">FCFF dreiphasig</td><td>${ws(o.drei)}</td></tr>
+        <tr><td style="text-align:left">Invers: Kurs bedeutet Wachstum</td><td>${p1(o.inv_g)} p. a.</td></tr><tr><td style="text-align:left">Invers: Kurs bedeutet Rendite</td><td>${p1(o.inv_r)} p. a.</td></tr>`}
+        ${o.ddm ? `<tr><td style="text-align:left">Dividenden Gordon / H-Modell</td><td>${ws(o.ddm.gordon)} / ${ws(o.ddm.h)}</td></tr><tr><td style="text-align:left">Kurs bedeutet Eigenkapitalrendite (Dividendenrendite + Wachstum)</td><td>${p1(o.ddm.ke_impl)}</td></tr>` : ''}
+        <tr><td style="text-align:left">Residualgewinn</td><td>${ws(o.ri)}</td></tr></tbody></table></div>${sens}`;
+    };
+    $('#bwIn').addEventListener('input', zeigen);
+    $('#bwIn').addEventListener('change', zeigen);
+    const risiko = d => { const m = v('mrp'); if (m != null) $('#bw_mrp').value = Math.round((m + d) * 100) / 100; if ($('#bw_q').value !== 'capm') $('#bw_q').value = 'capm'; zeigen(); };
+    $('#bwMehr').addEventListener('click', () => risiko(1));
+    $('#bwWeniger').addEventListener('click', () => risiko(-1));
+    $('#bwReset').addEventListener('click', () => { const box = $('#fiBew'); if (box) { box.outerHTML = bewBox(SIG, t); bewBind(SIG, t); } });
+    zeigen();
+  }
   // Wertschoepfung und Substanz je Aktie: EVA, MVA, Tobins Q, Buch-, Substanz- und Liquidationswert (aktien_signal.py wert_ausgabe)
   function wertBox(SIG, t) {
     const W = SIG.wert && SIG.wert[t];
@@ -2198,7 +2371,8 @@ window.renderFirmen = async function () {
       ${regeln ? `<div class="info-t" style="margin-top:10px">Standardschwellen</div><ul class="sig-why">${regeln}</ul>` : ''}
       <details style="margin-top:8px"><summary>Alle ${why.length} Kennzahlen mit Rang</summary><ul class="sig-why">${[...why].sort((a, b) => b.p - a.p).map(li).join('')}</ul></details>
       <p class="note" style="margin-top:8px">${RB ? `Rückblick (Prüfphase ${jahr(GP.von)}–${jahr(GP.bis)}): Die Kaufliste dieser Rangfolge lag ${pa(GP.long_minus_markt)} pro Jahr gegenüber dem Durchschnitt${RB.belastbar.includes(RB.gesamt) ? '.' : ' – nicht verlässlich vom Zufall zu unterscheiden.'}` : 'Rangfolge gegenüber allen europäischen Firmen der Auswahl; kein Rückblick möglich (Yahoo-Zahlen nur rund 5 Jahre).'} Einordnung, keine Vorhersage und keine Anlageberatung.</p>
-    </div></section>${ffBox(SIG, x)}${wertBox(SIG, t)}`;
+    </div></section>${ffBox(SIG, x)}${bewBox(SIG, t)}${wertBox(SIG, t)}`;
+    bewBind(SIG, t);
   }
   renderSig();
   $('#fiIdx').addEventListener('change', e => { SELI = e.target.value; store.set('idx', SELI); fillIdx(); renderSig(); renderFairAll(); if (CUR && CUR.t) document.querySelectorAll('#fiFairAll tr.fi-row').forEach(tr => tr.classList.toggle('sel', tr.dataset.t === CUR.t)); });

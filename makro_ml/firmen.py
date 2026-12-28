@@ -2146,6 +2146,33 @@ def wertschoepfung_jahre(f: dict, col, eq: pd.Series, assets: pd.Series, ca: pd.
             "bv_ps": eq / sh, "tbv_ps": tbv / sh, "ncav_ps": (ca - np.fmax(liab, assets - eq)) / sh}
 
 
+def fcff_jahre(f: dict, col, idx: pd.DatetimeIndex, ca: pd.Series, cl: pd.Series, nopat: pd.Series, div: pd.Series,
+               shares: pd.Series) -> dict:
+    """Free Cashflow to the Firm selbst aus dem Abschluss (Brutto-/Entity-Verfahren): fcff = NOPAT + Abschreibungen
+    - Investitionen in Sachanlagen - Zunahme des operativen Working Capital (ohne Firmenkaeufe). Operatives Working
+    Capital nwc = (Umlaufvermoegen - Kasse - kurzfristige Wertpapiere) - (kurzfristige Verbindlichkeiten - kurzfristige
+    Finanzschulden); fehlt ein Posten zum Stichtag, bleibt nwc (und damit fcff) leer. Kurzfristige Finanzschulden =
+    DebtCurrent, sonst faelliger Teil langfristiger Schulden + kurzfristige Kredite (bzw. Commercial Paper).
+    Dazu fuer die Bruecke vom Unternehmenswert zum Eigenkapitalwert: Wertpapiere, Anteile Dritter, Vorzugsaktien;
+    dps = gezahlte Dividenden / Aktien (heutige Split-Basis). Alles in Mrd. (Waehrung der Posten) bzw. je Aktie."""
+    def stich(key: str) -> pd.Series:
+        return pd.Series([_at(f, "b_" + key, e) for e in idx], index=idx, dtype=float)
+    def opt(key: str) -> pd.Series:
+        return pd.Series([_optional(f, "b_" + key, e)[0] for e in idx], index=idx, dtype=float)
+    cur = stich(DEBT_CUR)
+    teil = stich("LongTermDebtCurrent").fillna(0) + stich(ST_BOR).fillna(stich(ST_CP)).fillna(0)
+    cd = cur.fillna(teil)
+    sec = opt("sec")
+    nwc = (ca - col("cash") - sec) - (cl - cd)
+    da_, capex = col("da"), col("capex")
+    gap = pd.Series(idx, index=idx).diff().dt.days
+    d_nwc = nwc.diff().where(gap.between(330, 400))
+    fcff = nopat + da_ - capex - d_nwc
+    sh = shares.where(shares > 0)
+    return {"da": da_ / 1e9, "capex": capex / 1e9, "ocf": col("ocf") / 1e9, "nwc": nwc / 1e9, "fcff": fcff / 1e9,
+            "sec": sec / 1e9, "nci": opt("nci") / 1e9, "pref": opt("pref") / 1e9, "dps": div / sh}
+
+
 def compute(f: dict, close: pd.Series, splits: pd.Series, cpi: pd.Series | None = None, ctx: dict | None = None) -> dict:
     """Kennzahlen einer Firma (Jahresgrafiken, Bewertung je Monat, heutige Werte mit Status). ctx: Angaben aus dem
     juengsten Bericht (Deckblatt, Bilanzzeilen, Finanzierungssparte, Gattungen) und heutiger Kurs - siehe main."""
@@ -2195,6 +2222,7 @@ def compute(f: dict, close: pd.Series, splits: pd.Series, cpi: pd.Series | None 
     yearly["rev_g"] = yearly["rev_g"].where(~_basisbruch(rev, ni))
     yearly["div"] = div / 1e9
     yearly.update(wertschoepfung_jahre(f, col, eq, assets, ca, debt, ebit, ni, shares))
+    yearly.update(fcff_jahre(f, col, idx, ca, cl, yearly["nopat"] * 1e9, div, shares))
     out = {}
     for k, s_ in yearly.items():
         s_ = s_.replace([np.inf, -np.inf], np.nan).dropna()
