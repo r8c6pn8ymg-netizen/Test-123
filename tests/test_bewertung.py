@@ -33,7 +33,44 @@ def test_zwei_und_dreiphasig_wie_einzeln_abgezinst():
         w += c / 1.09 ** j
     drei = w + c * 1.02 / 0.07 / 1.09 ** 10
     assert bw.mehrphasen(cf, r, g1, 5, 5, ge) == pytest.approx(drei)
-    assert 0 < bw.tv_anteil(cf, r, g1, 5, 5, ge) < 100
+
+
+def test_planung_reife_quote():
+    # NOPAT 10, Quote 40 %, WACC 9 %, 5 Jahre 15 %, 5 Jahre Uebergang auf 2 %: Quote naehert sich 2/9
+    p = bw.planung(10.0, 40.0, 9.0, 15.0, 5, 5, 2.0)
+    rT = 2 / 9 * 100
+    assert p["rr_T"] == pytest.approx(rT)
+    assert p["rows"][4]["rr"] == pytest.approx(40.0) and p["rows"][9]["rr"] == pytest.approx(rT)
+    nop, w = 10.0, 0.0
+    for j in range(1, 11):
+        g = 0.15 if j <= 5 else 0.15 + (0.02 - 0.15) * (j - 5) / 5
+        q = 0.40 if j <= 5 else 0.40 + (rT / 100 - 0.40) * (j - 5) / 5
+        nop *= 1 + g
+        w += nop * (1 - q) / 1.09 ** j
+    tv = nop * 1.02 * (1 - rT / 100) / 0.07
+    assert p["tv"] == pytest.approx(tv)
+    assert p["ev"] == pytest.approx(w + tv / 1.09 ** 10)
+    assert sum(r["pv"] for r in p["rows"]) + p["tv_pv"] == pytest.approx(p["ev"])
+    # Reife: Rendite neuer Investitionen = WACC -> ewige Rente = NOPAT im Folgejahr / WACC (Wachstum ohne Wert)
+    assert p["tv"] == pytest.approx(nop * 1.02 / 0.09)
+    assert bw.wert_ev("ein", 10.0, 40.0, 9.0, 15.0, 2.0) == pytest.approx(6 * 1.02 / 0.07)
+
+
+def test_beta_hamada_und_ff():
+    bu = bw.beta_unlevered(1.2, 50, 100, 20)
+    assert bu == pytest.approx(1.2 / 1.4)
+    assert bw.beta_relevered(bu, 50, 100, 20) == pytest.approx(1.2)
+    k, sonst = bw.ke_ff(4.0, 5.0, {"Mkt-RF": 1.1, "SMB": 0.2, "HML": -0.5, "RMW": 0.3, "CMA": 0.0}, [7, 2, 4, 3, 3])
+    assert sonst == pytest.approx(0.2 * 2 - 0.5 * 4 + 0.3 * 3)
+    assert k == pytest.approx(4 + 1.1 * 5 + sonst)
+    assert bw.ke_ff(4.0, 5.0, None, [7, 2, 4, 3, 3]) == (None, None)
+
+
+def test_marktpraemie_invers():
+    erp = bw.marktpraemie(4.0, 8.0, 4.5)
+    r = erp + 4.5
+    assert bw.mehrphasen(0.04, r, 8.0, 1, 9, 2.5) == pytest.approx(1.0, abs=1e-6)
+    assert bw.marktpraemie(-1.0, 8.0, 4.5) is None
 
 
 def test_h_modell():
@@ -60,32 +97,45 @@ def test_wacc_und_rating():
 def test_bruecke_und_invers():
     B = {"px": 50.0, "sh": 2.0, "debt": 30.0, "cash": 10.0, "sec": 5.0, "nci": 1.0, "pref": 0.0}
     assert bw.je_aktie(116.0, B) == pytest.approx((116 - 30 + 10 + 5 - 1) / 2)
-    ev = bw.mehrphasen(4.0, 9.0, 12.0, 5, 5, 2.5)
+    B.update(lease=4.0, pens=2.0, tax=25.0)
+    assert bw.je_aktie(116.0, B) == pytest.approx((116 - 30 - 4 - 1.5 + 10 + 5 - 1) / 2)
+    assert bw.je_aktie(116.0, B, False) == pytest.approx((116 - 30 + 10 + 5 - 1) / 2)
+    ev = bw.wert_ev("drei", 6.0, 30.0, 9.0, 12.0, 2.5)
     B["px"] = bw.je_aktie(ev, B)
-    assert bw.invers_g(B["px"], B, 4.0, 9.0, 2.5) == pytest.approx(12.0, abs=1e-6)
-    assert bw.invers_r(B["px"], B, 4.0, 12.0, 2.5) == pytest.approx(9.0, abs=1e-6)
+    assert bw.invers_g(B["px"], B, 6.0, 30.0, 9.0, 2.5) == pytest.approx(12.0, abs=1e-6)
+    assert bw.invers_r(B["px"], B, 6.0, 30.0, 12.0, 2.5) == pytest.approx(9.0, abs=1e-6)
 
 
 def test_modelle_gesamt():
     B = {"px": 100.0, "sh": 1.0, "debt": 20.0, "cash": 5.0, "sec": 0.0, "nci": 0.0, "pref": 0.0, "ebit": 10.0,
-         "int": 1.0, "kd_ist": 5.0, "tax": 20.0, "fcff0": 5.0, "g1": 12.0, "rf": 4.0, "beta_roh": 1.3, "g_div": 6.0, "ke_ff": 9.0,
-         "dps": 2.0, "payout": 40.0, "roe": 15.0, "bv": 40.0, "pe": 20.0, "fpe": 16.0, "fin": False}
+         "int": 1.0, "kd_ist": 5.0, "tax": 20.0, "nopat": 8.0, "rr": 37.5, "g1": 12.0, "rf": 4.0, "beta_roh": 1.3,
+         "g_div": 6.0, "dps": 2.0, "payout": 40.0, "roe": 15.0, "bv": 40.0, "pe": 20.0, "fpe": 16.0, "fin": False,
+         "erp": 5.0, "erp_markt": "SPX", "ff_b": {"Mkt-RF": 1.1, "SMB": 0.0, "HML": 0.0, "RMW": 0.0, "CMA": 0.0},
+         "ff_lam": [7, 2, 4, 3, 3], "lease": 10.0, "pens": 5.0}
     r = bw.modelle(B)
-    assert r["beta"] == pytest.approx(2 / 3 * 1.3 + 1 / 3, abs=1e-3)
-    assert r["ke"]["capm"] == pytest.approx(4 + r["beta"] * bw.MRP, abs=0.01)
-    assert r["ke_roh"] == pytest.approx(4 + 1.3 * bw.MRP)
-    assert r["wacc"]["capm"] == pytest.approx((100 * r["ke"]["capm"] + 20 * 5 * 0.8) / 120, abs=0.01)
+    assert r["mrp"] == 5.0 and r["erp_quelle"] == "SPX"
+    assert r["ke"]["ff"] == pytest.approx(4 + 1.1 * 5)
+    assert r["beta_quelle"] == "aktie" and r["beta"] == pytest.approx(2 / 3 * 1.3 + 1 / 3, abs=1e-3)
+    assert r["ke"]["capm"] == pytest.approx(4 + r["beta"] * 5, abs=0.01)
+    D = 20 + 10 + 5 * 0.8
+    assert r["debt_mit"] == pytest.approx(D)
+    assert r["wacc"]["ff"] == pytest.approx((100 * r["ke"]["ff"] + D * 5 * 0.8) / (100 + D), abs=0.01)
+    assert r["lease_zins"] == pytest.approx(10 * 0.05 * 0.8)
+    assert r["fcff0"] == pytest.approx((8 + 0.4) * 0.625, abs=1e-4)
     assert r["phase"] == "dreiphasig"
-    assert r["fcff"]["capm"]["drei"] > r["fcff"]["capm"]["ein"]
+    assert r["fcff"]["ff"]["drei"] > r["fcff"]["ff"]["ein"]
+    assert r["fcff"]["ff"]["drei"] == pytest.approx(bw.je_aktie(bw.wert_ev("drei", 8.4, 37.5, r["wacc"]["ff"], 12.0, 2.5), B),
+                                                    rel=0.002)   # WACC im Ergebnis auf 2 Stellen gerundet
+    assert bw.modelle({**B, "erp": 15.0})["mrp"] == bw.MRP          # unplausible Praemie -> Ersatzwert
+    assert bw.modelle({**B, "beta_branche": 0.9})["ke"]["capm"] == pytest.approx(4 + 0.9 * 5)
     assert r["g_dps"] == pytest.approx(6.0)
-    assert r["ddm"]["capm"]["zwei"] == pytest.approx(bw.mehrphasen(2.0, r["ke"]["capm"], 6.0, 10, 0, 2.5), rel=1e-3)
+    assert r["ddm"]["ff"]["zwei"] == pytest.approx(bw.mehrphasen(2.0, r["ke"]["ff"], 6.0, 10, 0, 2.5), rel=1e-3)
     assert bw.modelle({**B, "g_div": 40.0})["g_dps"] == bw.G_DIV_SPANNE[1]
-    assert r["ddm"]["capm"]["gordon"] == pytest.approx(2 * 1.025 / ((r["ke"]["capm"] - 2.5) / 100), rel=1e-3)
     assert r["kgv"]["eps_g"] == pytest.approx(25.0)
     assert r["rating"] == "AAA"                       # Zinsdeckung 10
     fin = bw.modelle({**B, "fin": True})
-    assert fin["fcff"]["capm"] is None and fin["ddm"]["capm"] is not None   # Banken: kein FCFF, aber Dividenden
-    assert bw.modelle({**B, "dps": 0.0})["ddm"]["capm"] is None
+    assert fin["fcff"]["ff"] is None and fin["ddm"]["ff"] is not None   # Banken: kein FCFF, aber Dividenden
+    assert bw.modelle({**B, "dps": 0.0})["ddm"]["ff"] is None
     assert bw.phase(2.0) == "einphasig" and bw.phase(6.0) == "zweiphasig"
 
 

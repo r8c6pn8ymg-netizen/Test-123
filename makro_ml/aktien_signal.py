@@ -899,7 +899,7 @@ def bewertung_eingaben(x: dict, row: pd.Series, y: pd.DataFrame, rf: tuple | Non
         rf = risikoloser_zins(rg[1]) if rg else None
     js = {k: _jahresreihe(m.get(k)) for k in ("nopat", "fcff", "fcf", "da", "capex", "nwc", "rev", "shares", "debt",
                                                "cash", "sec", "nci", "pref", "int", "tax_r", "ebit", "dps", "payout",
-                                               "roe", "roic", "bv_ps")}
+                                               "roe", "roic", "bv_ps", "lease", "pens")}
     nop = js["nopat"].dropna()
     basis = nop if len(nop) else js["bv_ps"].dropna()        # Banken ohne operatives Ergebnis: nur Netto-Verfahren
     if basis.empty:
@@ -947,17 +947,93 @@ def bewertung_eingaben(x: dict, row: pd.Series, y: pd.DataFrame, rf: tuple | Non
          "payout": am("payout"), "roe": zuletzt("roe"), "bv": am("bv_ps"),
          "pe": float(pe.iloc[-1]) if len(pe) else None, "fpe": float(fpe.iloc[-1]) if len(fpe) else None,
          "fin": bool(row.get("sek") == FINANZ_SEKTOR), "fy": str(e.date()), "cur": rg[1] if rg else None,
-         "rf_d": rf[1] if rf else None, "rf_q": rf[2] if rf else None}
+         "rf_d": rf[1] if rf else None, "rf_q": rf[2] if rf else None,
+         "lease": zuletzt("lease"), "pens": zuletzt("pens"),
+         "ff_b": {k: float(row[f"ff_b_{k}"]) for k in fm.FAKTOREN if pd.notna(row.get(f"ff_b_{k}"))} or None,
+         "ff_reg": row.get("ff_reg") if isinstance(row.get("ff_reg"), str) else (rg[0] if rg else None),
+         "sek": row.get("sek")}
     return B
 
 
-def bewertung_ausgabe(panel: pd.DataFrame, firmen: list[dict]) -> dict:
+# Marktpraemie je Markt: Index, dessen Firmen die Praemie liefern, und Waehrung des risikolosen Zinses
+PRAEMIE_INDEX = {"SPX": "USD", "DAX": "EUR", "SX5E": "EUR", "N225": "JPY", "HSI": "HKD"}
+PRAEMIE_G1 = (-10.0, 25.0)   # Gewinnwachstum der Indexfirmen in den naechsten 12 Monaten laut Analysten, % (Grenzen)
+_PRAEMIEN: dict = {}
+
+
+def marktpraemien(firmen: list[dict]) -> dict:
+    """Implizite Marktrisikopraemie je Index aus den Kursen von heute (bewertung.marktpraemie): Free-Cashflow-Rendite
+    des Index = boersenwertgewichtetes Mittel der Free-Cashflow-Renditen (ohne Banken und Versicherungen),
+    Wachstum im ersten Jahr = erwartetes Gewinnwachstum der naechsten 12 Monate laut Analysten (Summe der Gewinne zum
+    erwarteten KGV / Summe zum KGV der letzten 12 Monate - 1, begrenzt), dann 9 Jahre Uebergang und ewige Rente."""
+    import bewertung as bw
+    out = {}
+    for ix, cur in PRAEMIE_INDEX.items():
+        w = y = e0 = e1 = 0.0
+        n = 0
+        for x in firmen:
+            if ix not in (x.get("x") or []) or x.get("s") == FINANZ_SEKTOR or not (x.get("mcap") or 0) > 0:
+                continue
+            m = x.get("m") or {}
+            fy, pe, fpe = (_monatsreihe(m.get(k)).dropna() if k != "fpe" else _jahresreihe(m.get(k)).dropna()
+                           for k in ("fcf_y", "pe", "fpe"))
+            if not len(fy):
+                continue
+            mc = float(x["mcap"])
+            w += mc
+            y += mc * float(fy.iloc[-1])
+            n += 1
+            if len(pe) and len(fpe) and pe.iloc[-1] > 0 and fpe.iloc[-1] > 0:
+                e0 += mc / float(pe.iloc[-1])
+                e1 += mc / float(fpe.iloc[-1])
+        rf = risikoloser_zins(cur)
+        if n < 10 or not w or not rf:
+            continue
+        fcf_r = y / w
+        g1 = float(np.clip((e1 / e0 - 1) * 100, *PRAEMIE_G1)) if e0 > 0 else bw.G_EWIG
+        erp = bw.marktpraemie(fcf_r, g1, rf[0])
+        out[ix] = {"erp": round(erp, 2) if erp is not None else None, "fcf_r": round(fcf_r, 2), "g1": round(g1, 1),
+                   "rf": rf[0], "n": n, "cur": cur}
+    return out
+
+
+def markt_fuer(t: str, cur: str | None, x: dict) -> str | None:
+    """Index, dessen Marktpraemie fuer die Firma gilt: deutsche Firmen DAX, uebriger Euroraum und andere europaeische
+    Waehrungen Euro Stoxx 50 (Naeherung), USA S&P 500, Japan Nikkei 225, Hongkong Hang Seng."""
+    if t.endswith(".DE") or "DAX" in (x.get("x") or []):
+        return "DAX"
+    return {"USD": "SPX", "EUR": "SX5E", "JPY": "N225", "HKD": "HSI"}.get(cur or "", "SX5E" if cur else None)
+
+
+def branchen_betas(BB: dict) -> dict:
+    """Median der Betas ohne Verschuldung je Branche (mindestens 5 Firmen); Banken/Versicherungen: Median der Betas."""
+    import bewertung as bw
+    je: dict = {}
+    for B in BB.values():
+        if not bw.ok(B.get("beta_roh")) or not B.get("sek"):
+            continue
+        mc = B["px"] * B["sh"] if bw.ok(B.get("px"), B.get("sh")) else None
+        t = B["tax"] if bw.ok(B.get("tax")) else bw.STEUER_ERSATZ
+        bu = B["beta_roh"] if B.get("fin") else bw.beta_unlevered(B["beta_roh"], bw.schulden(B), mc, t) if mc else None
+        if bu is not None:
+            je.setdefault(B["sek"], []).append(bu)
+    return {k: (float(np.median(v)), len(v)) for k, v in je.items() if len(v) >= 5}
+
+
+def bewertung_ausgabe(panel: pd.DataFrame, firmen: list[dict], haupt: list[dict] | None = None) -> dict:
     """Je Firma die Diskontierungsmodelle (bewertung.py) fuer die Seite: Eingaben (in), Jahrestabelle FCFF gegenueber
-    gemeldetem Free Cashflow (j) und Ergebnisse. Nur Anzeige - geht nicht in Rangfolge oder Rueckblick ein."""
+    gemeldetem Free Cashflow (j) und Ergebnisse. Nur Anzeige - geht nicht in Rangfolge oder Rueckblick ein.
+    haupt: Firmen der 7 Indizes fuer die Marktpraemien (Standard: firmen)."""
     import bewertung as bw
     letzter = panel["monat"].max()
     p = panel[panel["monat"] == letzter].drop_duplicates("t", keep="last").set_index("t")
-    out = {}
+    if not _PRAEMIEN:
+        try:
+            _PRAEMIEN.update(marktpraemien(haupt if haupt is not None else firmen))
+        except Exception as e:
+            _WERT_FEHLER.append(f"Marktpraemien: {type(e).__name__} {e}")
+    lam = {}
+    out, BB, X = {}, {}, {}
     def r(v, n=4):
         return None if v is None or not isinstance(v, (int, float)) or not math.isfinite(v) else round(float(v), n)
     for x in firmen:
@@ -966,8 +1042,30 @@ def bewertung_ausgabe(panel: pd.DataFrame, firmen: list[dict]) -> dict:
             continue
         try:
             B = bewertung_eingaben(x, p.loc[t], _WERT[t])
-            if B is None:
-                continue
+        except Exception as e:
+            _WERT_FEHLER.append(f"{t} (Bewertung): {type(e).__name__} {e}")
+            continue
+        if B is None:
+            continue
+        mk = markt_fuer(t, B.get("cur"), x)
+        P = _PRAEMIEN.get(mk) if mk else None
+        B["erp"], B["erp_markt"] = (P["erp"], mk) if P and P.get("erp") is not None else (None, None)
+        reg = B.get("ff_reg")
+        if reg and reg not in lam:
+            f = ff_faktoren(reg)
+            lam[reg] = [float(v) for v in fm.praemien(f).iloc[-1] * 1200] if f is not None else None
+        B["ff_lam"] = lam.get(reg) if reg else None
+        BB[t], X[t] = B, x
+    bb = branchen_betas(BB)
+    for t, B in BB.items():
+        x = X[t]
+        mc = B["px"] * B["sh"] if bw.ok(B.get("px"), B.get("sh")) else None
+        tx = B["tax"] if bw.ok(B.get("tax")) else bw.STEUER_ERSATZ
+        if B.get("sek") in bb and mc:
+            bu, nb = bb[B["sek"]]
+            B["beta_u"], B["beta_n"] = bu, nb
+            B["beta_branche"] = bu if B.get("fin") else bw.beta_relevered(bu, bw.schulden(B), mc, tx)
+        try:
             res = bw.modelle(B)
         except Exception as e:
             _WERT_FEHLER.append(f"{t} (Bewertung): {type(e).__name__} {e}")
@@ -977,7 +1075,13 @@ def bewertung_ausgabe(panel: pd.DataFrame, firmen: list[dict]) -> dict:
                         axis=1, sort=True).dropna(how="all").tail(6)
         tab["dnwc"] = tab["nwc"].diff()
         tab = tab.tail(5)
-        out[t] = {"in": {k: (r(v) if not isinstance(v, (bool, str)) and v is not None else v) for k, v in B.items()},
+        def rin(v):
+            if isinstance(v, dict):
+                return {k: r(w) for k, w in v.items()}
+            if isinstance(v, list):
+                return [r(w) for w in v]
+            return r(v) if not isinstance(v, (bool, str)) and v is not None else v
+        out[t] = {"in": {k: rin(v) for k, v in B.items()},
                   "j": {"d": [str(i.date()) for i in tab.index],
                         **{k: [r(v, 3) for v in tab[k]] for k in ("nopat", "da", "capex", "dnwc", "fcff", "fcf", "ocf")}},
                   **res}
@@ -988,7 +1092,8 @@ def bewertung_parameter() -> dict:
     import bewertung as bw
     return {"mrp": bw.MRP, "ge": bw.G_EWIG, "n1": bw.N1, "n2": bw.N2, "h": bw.H_JAHRE, "ri": bw.RI_JAHRE,
             "g_spanne": list(bw.G_SPANNE), "phase": [bw.PHASE_WACHSTUM, bw.PHASE_REIFE], "kd_spanne": list(bw.KD_SPANNE),
-            "rating": [[a, b, c, d] for a, b, c, d in bw.RATING[:-1]], "rf": {k: v for k, v in _RF.items() if v}}
+            "rating": [[a, b, c, d] for a, b, c, d in bw.RATING[:-1]], "rf": {k: v for k, v in _RF.items() if v},
+            "praemien": dict(_PRAEMIEN), "erp_spanne": list(bw.ERP_SPANNE), "faktoren": bw.FF_FAKTOREN}
 
 
 def einordnung(panel: pd.DataFrame, gruppen: list[str], firmen: list[dict]) -> dict:
@@ -1146,6 +1251,14 @@ def main_us(out: Path = OUT, ziel: Path | None = None) -> int:
     return 0
 
 
+def _haupt_firmen(out: Path) -> list[dict]:
+    """Firmen der 7 Indizes (output/firmen) - Grundlage der Marktpraemien auch fuer Europa."""
+    firmen = []
+    for f in sorted((out / "firmen").glob("*.json")):
+        firmen += json.loads(f.read_text())["firms"]
+    return firmen
+
+
 def main_eu(out: Path = OUT, ziel: Path | None = None) -> int:
     """Europaeische Aktien (alle_eu.py, output/firmen_eu): Rangfolge im juengsten Monat gegenueber allen europaeischen
     Firmen der Auswahl, ohne Rueckblick - die Yahoo-Zahlen reichen nur rund 5 Jahre zurueck (Lern- und Pruefphase
@@ -1169,7 +1282,7 @@ def main_eu(out: Path = OUT, ziel: Path | None = None) -> int:
             "regeln_text": {k: v[0] for k, v in REGELN.items()},
             "parameter": {"verzug_monate": VERZOEGERT_MONATE, "anteil": ANTEIL, "min_firmen": MIN_FIRMEN},
             "universum": "Europa", "rueckblick": None, "jetzt": jetzt, "hist": historie(panel, gruppen),
-            "wert": wert_ausgabe(panel), "bew": bewertung_ausgabe(panel, firmen), "bew_param": bewertung_parameter(),
+            "wert": wert_ausgabe(panel), "bew": bewertung_ausgabe(panel, firmen, _haupt_firmen(out)), "bew_param": bewertung_parameter(),
             "wert_faktoren": {k: {"lab": v[2], "unit": v[3], "dir": v[1]} for k, v in WERT_FAKTOREN.items()}}
     import data_sources as ds
     (ziel or out / "aktien_signal_eu.json").write_text(ds.to_json(data), encoding="utf-8")

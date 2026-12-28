@@ -119,7 +119,13 @@ DEBT_AMBIG = ["NotesAndLoansPayable", "ConvertibleNotesPayable", "ConvertibleNot
 BAL_TAGS = [DEBT_ALL, DEBT_CUR, ST_BOR, ST_CP, *[t for f in DEBT_FAM.values() for t in f], *DEBT_AMBIG]
 EV_TAGS = {"cash": INST["cash"], "nci": ["MinorityInterest"], "pref": ["PreferredStockValue"],
            "sec": ["MarketableSecuritiesCurrent", "ShortTermInvestments", "AvailableForSaleSecuritiesDebtSecuritiesCurrent"],
-           "oplease": ["OperatingLeaseLiability"], "finlease": ["FinanceLeaseLiability"]}
+           "oplease": ["OperatingLeaseLiability"], "finlease": ["FinanceLeaseLiability"],
+           # Diskontierungsmodelle (seit 28.12.2026, ohne neue Zwischenspeicher-Version: kommen mit der naechsten
+           # Aktualisierung einer Firmendatei, bis dahin fehlt der Schluessel und der Wert bleibt leer statt 0)
+           "oplease_nc": ["OperatingLeaseLiabilityNoncurrent"], "oplease_c": ["OperatingLeaseLiabilityCurrent"],
+           "pens_fs": ["DefinedBenefitPlanFundedStatusOfPlan"],
+           "pens_bil": ["PensionAndOtherPostretirementDefinedBenefitPlansLiabilitiesNoncurrent",
+                        "DefinedBenefitPensionPlanLiabilitiesNoncurrent"]}
 # Aktiengattungen mit anderem Verhaeltnis als 1:1 (kuratiert, mit Quelle): EPS je Aktie der Gattung "eps_per",
 # 1 Aktie dieser Gattung = "ratio" gehandelte Aktien
 CLASS_RATIO = {"BRK.B": {"eps_per": "BRK.A", "ratio": 1500.0,
@@ -2153,7 +2159,9 @@ def fcff_jahre(f: dict, col, idx: pd.DatetimeIndex, ca: pd.Series, cl: pd.Series
     Capital nwc = (Umlaufvermoegen - Kasse - kurzfristige Wertpapiere) - (kurzfristige Verbindlichkeiten - kurzfristige
     Finanzschulden); fehlt ein Posten zum Stichtag, bleibt nwc (und damit fcff) leer. Kurzfristige Finanzschulden =
     DebtCurrent, sonst faelliger Teil langfristiger Schulden + kurzfristige Kredite (bzw. Commercial Paper).
-    Dazu fuer die Bruecke vom Unternehmenswert zum Eigenkapitalwert: Wertpapiere, Anteile Dritter, Vorzugsaktien;
+    Dazu fuer die Bruecke vom Unternehmenswert zum Eigenkapitalwert: Wertpapiere, Anteile Dritter, Vorzugsaktien,
+    operative Leasingverbindlichkeiten (lease) und Pensionsunterdeckung vor Steuern (pens; leer, solange die Posten
+    fuer die Firma noch nicht geladen sind);
     dps = gezahlte Dividenden / Aktien (heutige Split-Basis). Alles in Mrd. (Waehrung der Posten) bzw. je Aktie."""
     def stich(key: str) -> pd.Series:
         return pd.Series([_at(f, "b_" + key, e) for e in idx], index=idx, dtype=float)
@@ -2169,8 +2177,21 @@ def fcff_jahre(f: dict, col, idx: pd.DatetimeIndex, ca: pd.Series, cl: pd.Series
     d_nwc = nwc.diff().where(gap.between(330, 400))
     fcff = nopat + da_ - capex - d_nwc
     sh = shares.where(shares > 0)
+    # Leasing (operativ, nach US-GAAP nicht in den Finanzschulden): gesamt, sonst langfristig + kurzfristig
+    lease = stich("oplease").fillna(stich("oplease_nc") + stich("oplease_c").fillna(0))
+    if "b_oplease_nc" in f:   # neue Posten geladen: in +-400 Tagen weder Gesamt- noch langfristiger Posten = kein Leasing
+        lease = lease.where(lease.notna() | ~(opt("oplease").eq(0) & opt("oplease_nc").eq(0)), 0.0)
+    # Pensionen: Unterdeckung = negativer Ausfinanzierungsstatus, sonst Pensionsrueckstellung der Bilanz; Ueberdeckung -> 0
+    if "b_pens_fs" in f:
+        fs, bil = stich("pens_fs"), stich("pens_bil")
+        pens = (-fs).clip(lower=0).fillna(bil)
+        nie = opt("pens_fs").eq(0) & opt("pens_bil").eq(0)     # weder Status noch Rueckstellung je gemeldet
+        pens = pens.where(pens.notna() | ~nie, 0.0)
+    else:
+        pens = pd.Series(np.nan, index=idx)
     return {"da": da_ / 1e9, "capex": capex / 1e9, "ocf": col("ocf") / 1e9, "nwc": nwc / 1e9, "fcff": fcff / 1e9,
-            "sec": sec / 1e9, "nci": opt("nci") / 1e9, "pref": opt("pref") / 1e9, "dps": div / sh}
+            "sec": sec / 1e9, "nci": opt("nci") / 1e9, "pref": opt("pref") / 1e9, "dps": div / sh,
+            "lease": lease / 1e9, "pens": pens / 1e9}
 
 
 def compute(f: dict, close: pd.Series, splits: pd.Series, cpi: pd.Series | None = None, ctx: dict | None = None) -> dict:

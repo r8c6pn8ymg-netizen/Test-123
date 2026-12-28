@@ -345,9 +345,9 @@ for (const d of ['firmen_us', 'kurse_us', 'firmen_eu', 'kurse_eu', 'insider_us']
             if (!bw) errs.push(`Diskontierungs-Block für ${t0} fehlt`);
             else if (/NaN|undefined|Infinity/.test(bw.txt)) errs.push(`Diskontierungs-Block ${t0}: NaN/undefined im Text`);
             else if (BWd) {
-              const art = BWd.ke.capm != null ? 'capm' : 'ff', F = BWd.fcff && BWd.fcff[art];
+              const art = BWd.ke.ff != null ? 'ff' : 'capm', F = BWd.fcff && BWd.fcff[art];
               const nah = (a, b) => a != null && b != null && Math.abs(a / b - 1) < 0.02;
-              if (!/Invers-DCF/.test(bw.txt) || !/Schritt für Schritt/.test(bw.txt) || !/Was rechnen diese Modelle/.test(bw.txt)) errs.push(`Diskontierungs-Block ${t0}: Invers-DCF, WACC-Herleitung oder Erklärung fehlt`);
+              if (!/Invers-DCF/.test(bw.txt) || !/Schritt für Schritt/.test(bw.txt) || !/Was rechnen diese Modelle/.test(bw.txt) || (F && F.drei != null && !/Jahresplanung/.test(bw.txt)) || !/Marktrisikoprämie/.test(bw.txt)) errs.push(`Diskontierungs-Block ${t0}: Invers-DCF, WACC-Herleitung oder Erklärung fehlt`);
               if (F && F.drei != null && !nah(bw.o['FCFF dreiphasig'], F.drei)) errs.push(`Rechner ${t0}: dreiphasig ${bw.o['FCFF dreiphasig']} (JavaScript) statt ${F.drei} (Python)`);
               if (BWd.ri && BWd.ri[art] != null && !nah(bw.o['Residualgewinn'], BWd.ri[art])) errs.push(`Rechner ${t0}: Residualgewinn ${bw.o['Residualgewinn']} statt ${BWd.ri[art]}`);
               if (F && F.drei != null) {
