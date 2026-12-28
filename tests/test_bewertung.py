@@ -163,3 +163,15 @@ def test_eingaben_reinvestition_und_wachstum():
     bank = {"t": "BANK", "m": {"bv_ps": s([40, 42, 44, 46]), "roe": s([12] * 4), "shares": s([1] * 4)}}
     Bb = asig.bewertung_eingaben(bank, pd.concat([row.drop("sek"), pd.Series({"sek": "Financials"})]), y)
     assert Bb["fin"] and Bb["fcff0"] is None and Bb["bv"] == 46   # Waehrung passt nicht
+
+
+def test_damodaran_land_und_jahre(monkeypatch):
+    asig._DAMO.clear()
+    asig._DAMO.update(erp_us=4.0, monat="2026-12-01", crp={"United States": 0.23, "Germany": 0.0, "Japan": 0.91}, stand_land="x")
+    assert asig.land_fuer("SAP.DE") == "Germany" and asig.land_fuer("AAPL") == "United States" and asig.land_fuer("7203.T") == "Japan"
+    # 12-Monats-Gewinn bis 30.9.2026, Geschaeftsjahr bis 30.9.2026 -> erwartetes KGV fuer 2028: 2 Jahre
+    x = {"fy": "2026-09-30", "meta": {"pe": {"d": "2026-09-30"}}}
+    assert asig._jahre_bis_fpe(x) == pytest.approx(2.0, abs=0.01)
+    assert asig._jahre_bis_fpe({"fy": "2026-09-30", "meta": {"pe": {"d": "2027-06-30"}}}) == pytest.approx(1.25, abs=0.01)
+    assert asig._jahre_bis_fpe({"fy": "2026-09-30"}) is None
+    asig._DAMO.clear()

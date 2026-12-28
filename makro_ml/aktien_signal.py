@@ -34,6 +34,7 @@ from __future__ import annotations
 import json
 import math
 import sys
+import time
 from datetime import datetime, timezone
 from itertools import combinations
 from pathlib import Path
@@ -961,6 +962,16 @@ PRAEMIE_G1 = (-10.0, 25.0)   # Gewinnwachstum der Indexfirmen in den naechsten 1
 _PRAEMIEN: dict = {}
 
 
+def _jahre_bis_fpe(x: dict) -> float | None:
+    """Jahre vom Stichtag des 12-Monats-Gewinns (KGV) bis zum Ende des Geschaeftsjahrs, fuer das das erwartete KGV gilt
+    (Yahoo '+1y' = zwei Geschaeftsjahre nach dem letzten Jahresabschluss)."""
+    d, fy = ((x.get("meta") or {}).get("pe") or {}).get("d"), x.get("fy")
+    if not d or not fy:
+        return None
+    h = ((pd.Timestamp(fy) + pd.DateOffset(years=2)) - pd.Timestamp(d)).days / 365.25
+    return h if 0.5 <= h <= 3 else None
+
+
 def marktpraemien(firmen: list[dict]) -> dict:
     """Implizite Marktrisikopraemie je Index aus den Kursen von heute (bewertung.marktpraemie): Free-Cashflow-Rendite
     des Index = boersenwertgewichtetes Mittel der Free-Cashflow-Renditen (ohne Banken und Versicherungen),
@@ -969,7 +980,7 @@ def marktpraemien(firmen: list[dict]) -> dict:
     import bewertung as bw
     out = {}
     for ix, cur in PRAEMIE_INDEX.items():
-        w = y = e0 = e1 = 0.0
+        w = y = e0 = e1 = hs = wh = 0.0
         n = 0
         for x in firmen:
             if ix not in (x.get("x") or []) or x.get("s") == FINANZ_SEKTOR or not (x.get("mcap") or 0) > 0:
@@ -983,18 +994,93 @@ def marktpraemien(firmen: list[dict]) -> dict:
             w += mc
             y += mc * float(fy.iloc[-1])
             n += 1
-            if len(pe) and len(fpe) and pe.iloc[-1] > 0 and fpe.iloc[-1] > 0:
+            h = _jahre_bis_fpe(x)
+            if len(pe) and len(fpe) and pe.iloc[-1] > 0 and fpe.iloc[-1] > 0 and h:
                 e0 += mc / float(pe.iloc[-1])
                 e1 += mc / float(fpe.iloc[-1])
+                hs += mc * h
+                wh += mc
         rf = risikoloser_zins(cur)
         if n < 10 or not w or not rf:
             continue
         fcf_r = y / w
-        g1 = float(np.clip((e1 / e0 - 1) * 100, *PRAEMIE_G1)) if e0 > 0 else bw.G_EWIG
+        # erwartetes KGV = naechstes Geschaeftsjahr nach dem laufenden ('+1y'), bis zu 2 Jahre nach dem letzten
+        # 12-Monats-Gewinn -> Wachstum auf ein Jahr umrechnen (Jahre = boersenwertgewichteter Abstand)
+        hj = hs / wh if wh else None
+        g1 = float(np.clip(((e1 / e0) ** (1 / hj) - 1) * 100, *PRAEMIE_G1)) if e0 > 0 and hj else bw.G_EWIG
         erp = bw.marktpraemie(fcf_r, g1, rf[0])
-        out[ix] = {"erp": round(erp, 2) if erp is not None else None, "fcf_r": round(fcf_r, 2), "g1": round(g1, 1),
+        out[ix] = {"erp": round(erp, 2) if erp is not None else None, "fcf_r": round(fcf_r, 2), "g1": round(g1, 1), "jahre": round(hj, 2) if hj else None,
                    "rf": rf[0], "n": n, "cur": cur}
     return out
+
+
+DAMODARAN = "https://pages.stern.nyu.edu/~adamodar"
+DAMODARAN_ERP = DAMODARAN + "/pc/implprem/ERPbymonth.xlsx"                         # monatlich, S&P 500
+DAMODARAN_LAND = DAMODARAN + "/New_Home_Page/datafile/ctryprem.html"               # jaehrlich (Januar), Laender
+# Endung des Tickers -> Land (Schreibweise wie bei Damodaran); ohne Endung: USA
+LAND_ENDUNG = {"": "United States", "DE": "Germany", "PA": "France", "L": "United Kingdom", "MI": "Italy", "MC": "Spain",
+               "AS": "Netherlands", "SW": "Switzerland", "ST": "Sweden", "CO": "Denmark", "OL": "Norway", "HE": "Finland",
+               "BR": "Belgium", "VI": "Austria", "LS": "Portugal", "IR": "Ireland", "WA": "Poland", "AT": "Greece",
+               "T": "Japan", "HK": "Hong Kong"}
+_DAMO: dict = {}
+
+
+def damodaran() -> dict:
+    """Marktrisikopraemie nach Damodaran (NYU Stern): implizite Praemie des S&P 500 zum Monatsanfang (Datei
+    ERPbymonth.xlsx, Spalte "ERP (T12m)", Invers-DCF mit Dividenden und Rueckkaeufen der letzten 12 Monate, 5 Jahre
+    Analystenwachstum, dann Wachstum = risikoloser Zins) und Laenderaufschlag je Land (ctryprem.html, Spalte "Country
+    Risk Premium": Ausfallaufschlag aus dem Moody's-Rating x Schwankung Aktien/Anleihen). Zwischenspeicher 7 bzw. 30
+    Tage; ist die Seite nicht erreichbar, gilt der gespeicherte Stand. Rueckgabe {} wenn nichts vorliegt."""
+    if _DAMO:
+        return _DAMO
+    import io
+
+    import data_sources as ds
+    h = {"User-Agent": "Mozilla/5.0 (compatible; makro-ml-cockpit)"}
+    try:
+        x = pd.read_excel(io.BytesIO(ds._cached("damodaran_erp_monat.xlsx", DAMODARAN_ERP, False, 24 * 7, h)),
+                          sheet_name="Historical ERP")
+        x = x[pd.to_datetime(x.iloc[:, 0], errors="coerce").notna()]
+        sp = next(c for c in x.columns if str(c).strip() == "ERP (T12m)")
+        v = pd.to_numeric(x[sp], errors="coerce")
+        i = v.last_valid_index()
+        _DAMO.update(erp_us=round(float(v[i]) * 100, 2), monat=str(pd.Timestamp(x.loc[i].iloc[0]).date()))
+    except Exception as e:
+        _WERT_FEHLER.append(f"Damodaran-Praemie: {type(e).__name__} {e}")
+    try:
+        path = ds.CACHE / "damodaran_laender.html"     # HTML-Seite: eigener Zwischenspeicher (ds._cached nimmt kein HTML)
+        if not path.exists() or time.time() - path.stat().st_mtime > 30 * 86400:
+            try:
+                neu = ds._download(DAMODARAN_LAND, headers=h)
+                if b"Country Risk" not in neu:
+                    raise ValueError("Laendertabelle fehlt")
+                ds._write(path, neu)
+            except Exception as e:
+                if not path.exists():
+                    raise
+                ds.note_fallback(path, e)
+        raw = path.read_bytes()
+        T = max(pd.read_html(io.StringIO(raw.decode("latin-1"))), key=lambda t: t.size)
+        crp = {}
+        for _, r in T.iterrows():
+            land, wert = str(r.iloc[0]).strip(), str(r.iloc[3]).strip()
+            if wert.endswith("%"):
+                try:
+                    crp[land] = float(wert.rstrip("%"))
+                except ValueError:
+                    pass
+        import re
+        st = re.search(r"updated:?\s*([A-Z][a-z]+ \d{1,2}, \d{4})", raw.decode("latin-1"))
+        if len(crp) > 100 and "United States" in crp:
+            _DAMO.update(crp=crp, stand_land=st.group(1) if st else None)
+    except Exception as e:
+        _WERT_FEHLER.append(f"Damodaran-Laender: {type(e).__name__} {e}")
+    return _DAMO
+
+
+def land_fuer(t: str) -> str | None:
+    """Land der Boerse nach der Endung des Tickers (z. B. SAP.DE -> Germany)."""
+    return LAND_ENDUNG.get(t.rsplit(".", 1)[1] if "." in t else "")
 
 
 def markt_fuer(t: str, cur: str | None, x: dict) -> str | None:
@@ -1049,7 +1135,14 @@ def bewertung_ausgabe(panel: pd.DataFrame, firmen: list[dict], haupt: list[dict]
             continue
         mk = markt_fuer(t, B.get("cur"), x)
         P = _PRAEMIEN.get(mk) if mk else None
-        B["erp"], B["erp_markt"] = (P["erp"], mk) if P and P.get("erp") is not None else (None, None)
+        land, Dm = land_fuer(t), damodaran()
+        if Dm.get("erp_us") is not None and Dm.get("crp") and land in Dm["crp"]:
+            # Hauptwert: US-Praemie nach Damodaran + Laenderaufschlag (Aufschlag der USA herausgerechnet)
+            B["crp"] = round(Dm["crp"][land] - Dm["crp"]["United States"], 2)
+            B["erp"], B["erp_markt"], B["land"] = round(Dm["erp_us"] + B["crp"], 2), "damodaran", land
+        else:   # Ersatz: eigene Indexrechnung
+            B["erp"], B["erp_markt"] = (P["erp"], mk) if P and P.get("erp") is not None else (None, None)
+        B["erp_index"], B["erp_index_markt"] = (P["erp"], mk) if P else (None, mk)
         reg = B.get("ff_reg")
         if reg and reg not in lam:
             f = ff_faktoren(reg)
@@ -1093,7 +1186,8 @@ def bewertung_parameter() -> dict:
     return {"mrp": bw.MRP, "ge": bw.G_EWIG, "n1": bw.N1, "n2": bw.N2, "h": bw.H_JAHRE, "ri": bw.RI_JAHRE,
             "g_spanne": list(bw.G_SPANNE), "phase": [bw.PHASE_WACHSTUM, bw.PHASE_REIFE], "kd_spanne": list(bw.KD_SPANNE),
             "rating": [[a, b, c, d] for a, b, c, d in bw.RATING[:-1]], "rf": {k: v for k, v in _RF.items() if v},
-            "praemien": dict(_PRAEMIEN), "erp_spanne": list(bw.ERP_SPANNE), "faktoren": bw.FF_FAKTOREN}
+            "praemien": dict(_PRAEMIEN), "damodaran": {k: v for k, v in _DAMO.items() if k != "crp"},
+            "laender": {v: _DAMO["crp"][v] for v in set(LAND_ENDUNG.values()) if v in _DAMO.get("crp", {})}, "erp_spanne": list(bw.ERP_SPANNE), "faktoren": bw.FF_FAKTOREN}
 
 
 def einordnung(panel: pd.DataFrame, gruppen: list[str], firmen: list[dict]) -> dict:
