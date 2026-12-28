@@ -210,13 +210,14 @@ def regression(r: pd.Series, f: pd.DataFrame, fenster: int = FENSTER, min_monate
         out[f"r2a_{name}"] = 1 - (1 - r2) * (n - 1) / np.where(n - k > 0, n - k, np.nan)
         if name == "ff5":
             sig2 = ssr / np.where(n - k > 0, n - k, np.nan)
-            inv00 = np.full(len(idx), np.nan)
+            dg = np.full((len(idx), k), np.nan)          # Diagonale von (X'X)^-1 -> Standardfehler je Koeffizient
             if det_ok.any():
-                inv00[det_ok] = np.linalg.inv(A[det_ok])[:, 0, 0]
+                dg[det_ok] = np.diagonal(np.linalg.inv(A[det_ok]), axis1=1, axis2=2)
             out["alpha"] = b[:, 0]
-            out["alpha_t"] = b[:, 0] / np.sqrt(sig2 * inv00)
+            out["alpha_t"] = b[:, 0] / np.sqrt(sig2 * dg[:, 0])
             for j, fk_ in enumerate(FAKTOREN):
                 out[f"b_{fk_}"] = b[:, 1 + j]
+                out[f"t_{fk_}"] = b[:, 1 + j] / np.sqrt(sig2 * dg[:, 1 + j])
         if name == "capm":
             out["beta_capm"] = b[:, 1]
     out["n"] = n

@@ -60,10 +60,17 @@ def test_beta_hamada_und_ff():
     bu = bw.beta_unlevered(1.2, 50, 100, 20)
     assert bu == pytest.approx(1.2 / 1.4)
     assert bw.beta_relevered(bu, 50, 100, 20) == pytest.approx(1.2)
-    k, sonst = bw.ke_ff(4.0, 5.0, {"Mkt-RF": 1.1, "SMB": 0.2, "HML": -0.5, "RMW": 0.3, "CMA": 0.0}, [7, 2, 4, 3, 3])
+    b = {"Mkt-RF": 1.1, "SMB": 0.2, "HML": -0.5, "RMW": 0.3, "CMA": 0.0}
+    k, sonst, teile = bw.ke_ff(4.0, 5.0, b, [7, 2, 4, 3, 3], anteil=1.0)          # ohne t-Werte: alle, volle Praemie
     assert sonst == pytest.approx(0.2 * 2 - 0.5 * 4 + 0.3 * 3)
     assert k == pytest.approx(4 + 1.1 * 5 + sonst)
-    assert bw.ke_ff(4.0, 5.0, None, [7, 2, 4, 3, 3]) == (None, None)
+    # Standard: nur |t| >= 2 und halbe Praemie; Markt zaehlt immer voll
+    t = {"Mkt-RF": 9.0, "SMB": 0.5, "HML": -2.5, "RMW": 1.9, "CMA": 3.0}
+    k, sonst, teile = bw.ke_ff(4.0, 5.0, b, [7, 2, 4, 3, 3], t)
+    assert teile["SMB"] is None and teile["RMW"] is None
+    assert teile["HML"] == pytest.approx(-0.5 * 4 * 0.5) and sonst == pytest.approx(-1.0)
+    assert k == pytest.approx(4 + 5.5 - 1.0)
+    assert bw.ke_ff(4.0, 5.0, None, [7, 2, 4, 3, 3]) == (None, None, {})
 
 
 def test_marktpraemie_invers():

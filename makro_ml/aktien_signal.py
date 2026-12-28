@@ -97,7 +97,8 @@ FAKTOREN = {
 }
 # Zusatzspalten je Firma und Monat fuer die Anzeige (keine Kennzahlen der Rangfolge)
 FF_SPALTEN = ["ff_r2_capm", "ff_r2_ff3", "ff_r2_ff5", "ff_r2a_capm", "ff_r2a_ff3", "ff_r2a_ff5", "ff_beta",
-              "ff_alpha_pa", "ff_n", "ff_ist"] + [f"ff_b_{k}" for k in fm.FAKTOREN] + [f"ff_z_{k}" for k in fm.FAKTOREN] + ["dcf"]
+              "ff_alpha_pa", "ff_n", "ff_ist"] + [f"ff_b_{k}" for k in fm.FAKTOREN] + [f"ff_z_{k}" for k in fm.FAKTOREN] + \
+    [f"ff_t_{k}" for k in fm.FAKTOREN] + ["dcf"]
 INSIDER_MONATE = 6
 GRUPPEN = list(dict.fromkeys(g for g, *_ in FAKTOREN.values()))
 # Wertschoepfung und Substanz (seit 27.12.2026): nur als einzelne Kennzahlen im Rueckblick getestet, NICHT in den
@@ -323,6 +324,7 @@ def _ff_spalten(d: pd.DataFrame, x: dict) -> None:
         d[f"ff_r2a_{m}"] = reg[f"r2a_{m}"]
     for k in fm.FAKTOREN:
         d[f"ff_b_{k}"] = reg[f"b_{k}"]
+        d[f"ff_t_{k}"] = reg[f"t_{k}"]
         d[f"ff_z_{k}"] = reg[f"b_{k}"] * reg[f"mittel_{k}"] * 1200      # Beitrag des Faktors, % p. a., Fenster
     d["ff_ist"] = reg["mittel_y"] * 1200                                 # tatsaechliche Ueberrendite, % p. a., Fenster
 
@@ -951,6 +953,7 @@ def bewertung_eingaben(x: dict, row: pd.Series, y: pd.DataFrame, rf: tuple | Non
          "rf_d": rf[1] if rf else None, "rf_q": rf[2] if rf else None,
          "lease": zuletzt("lease"), "pens": zuletzt("pens"),
          "ff_b": {k: float(row[f"ff_b_{k}"]) for k in fm.FAKTOREN if pd.notna(row.get(f"ff_b_{k}"))} or None,
+         "ff_t": {k: float(row[f"ff_t_{k}"]) for k in fm.FAKTOREN if pd.notna(row.get(f"ff_t_{k}"))} or None,
          "ff_reg": row.get("ff_reg") if isinstance(row.get("ff_reg"), str) else (rg[0] if rg else None),
          "sek": row.get("sek")}
     return B
@@ -1186,7 +1189,7 @@ def bewertung_parameter() -> dict:
     return {"mrp": bw.MRP, "ge": bw.G_EWIG, "n1": bw.N1, "n2": bw.N2, "h": bw.H_JAHRE, "ri": bw.RI_JAHRE,
             "g_spanne": list(bw.G_SPANNE), "phase": [bw.PHASE_WACHSTUM, bw.PHASE_REIFE], "kd_spanne": list(bw.KD_SPANNE),
             "rating": [[a, b, c, d] for a, b, c, d in bw.RATING[:-1]], "rf": {k: v for k, v in _RF.items() if v},
-            "praemien": dict(_PRAEMIEN), "damodaran": {k: v for k, v in _DAMO.items() if k != "crp"},
+            "praemien": dict(_PRAEMIEN), "ff_t_min": bw.FF_T_MIN, "ff_anteil": bw.FF_PRAEMIE_ANTEIL, "damodaran": {k: v for k, v in _DAMO.items() if k != "crp"},
             "laender": {v: _DAMO["crp"][v] for v in set(LAND_ENDUNG.values()) if v in _DAMO.get("crp", {})}, "erp_spanne": list(bw.ERP_SPANNE), "faktoren": bw.FF_FAKTOREN}
 
 

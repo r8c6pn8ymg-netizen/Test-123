@@ -204,13 +204,27 @@ def beta_relevered(bu: float, d: float, e: float, t: float) -> float | None:
     return bu * (1 + (1 - t / 100) * max(d, 0.0) / e)
 
 
-def ke_ff(rf: float, erp: float, b: dict | None, lam: list | None) -> tuple[float | None, float | None]:
-    """Fama-French 5 in der Waehrung der Zahlen: r_f + Markt-Beta x Marktpraemie + uebrige Faktoren (Ladung x Praemie).
-    Rueckgabe (r_EK begrenzt auf r_f + 1 bis 30 %, Beitrag der uebrigen vier Faktoren in %-Punkten)."""
+FF_T_MIN = 2.0              # uebrige Faktoren zaehlen nur mit belastbarer Ladung (|t| >= 2)
+FF_PRAEMIE_ANTEIL = 0.5     # ... und mit der halben historischen Praemie (nach Veroeffentlichung etwa halb so gross,
+                            # McLean/Pontiff 2016); die Marktpraemie zaehlt voll
+
+
+def ke_ff(rf: float, erp: float, b: dict | None, lam: list | None, t: dict | None = None,
+          t_min: float = FF_T_MIN, anteil: float = FF_PRAEMIE_ANTEIL) -> tuple[float | None, float | None, dict]:
+    """Fama-French 5 in der Waehrung der Zahlen: r_f + Markt-Beta x Marktpraemie + uebrige Faktoren
+    (Ladung x Praemie x anteil, nur Ladungen mit |t| >= t_min; ohne t-Werte zaehlen alle).
+    Rueckgabe (r_EK begrenzt auf r_f + 1 bis 30 %, Beitrag der uebrigen Faktoren in %-Punkten,
+    {Faktor: Beitrag oder None = nicht belastbar, nicht gezaehlt})."""
     if not ok(rf, erp) or not b or not lam or not ok(b.get("Mkt-RF")):
-        return None, None
-    sonst = sum(b[k] * lam[i] for i, k in enumerate(FF_FAKTOREN) if i > 0 and ok(b.get(k), lam[i]))
-    return min(max(rf + b["Mkt-RF"] * erp + sonst, rf + 1.0), 30.0), sonst
+        return None, None, {}
+    teile = {}
+    for i, k in enumerate(FF_FAKTOREN):
+        if i == 0 or not ok(b.get(k), lam[i]):
+            continue
+        tk = (t or {}).get(k)
+        teile[k] = b[k] * lam[i] * anteil if t is None or (ok(tk) and abs(tk) >= t_min) else None
+    sonst = sum(v for v in teile.values() if v is not None)
+    return min(max(rf + b["Mkt-RF"] * erp + sonst, rf + 1.0), 30.0), sonst, teile
 
 
 def phase(g1: float | None) -> str:
@@ -246,12 +260,12 @@ def modelle(B: dict) -> dict:
     out.update(icr=_r(icr, 1), rating=rt[0] if rt else None, spread=rt[1] if rt else None, kd_ist=_r(kd_ist),
                kd_syn=_r(kd_syn), kd=_r(kd))
     # Eigenkapitalkosten: Fama-French 5 (Haupt) und CAPM mit Branchen-Beta (Vergleich)
-    kff, sonst = ke_ff(rf, erp, B.get("ff_b"), B.get("ff_lam"))
+    kff, sonst, teile = ke_ff(rf, erp, B.get("ff_b"), B.get("ff_lam"), B.get("ff_t"))
     beta_b = B.get("beta_branche") if ok(B.get("beta_branche")) else beta_angepasst(B.get("beta_roh"))
     kc = min(max(rf + beta_b * erp, rf + 1.0), 30.0) if ok(rf, beta_b) else None
     ke = {"ff": kff, "capm": kc}
     out["ke"] = {k: _r(v) for k, v in ke.items()}
-    out.update(ff_sonst=_r(sonst), b_mkt=_r((B.get("ff_b") or {}).get("Mkt-RF"), 3), beta=_r(beta_b, 3),
+    out.update(ff_sonst=_r(sonst), ff_teile={k: _r(v) for k, v in teile.items()}, b_mkt=_r((B.get("ff_b") or {}).get("Mkt-RF"), 3), beta=_r(beta_b, 3),
                beta_quelle="branche" if ok(B.get("beta_branche")) else "aktie",
                beta_blume=_r(beta_angepasst(B.get("beta_roh")), 3))
     out["d_quote"] = _r(D / (mcap + D) * 100, 1) if ok(mcap) and D > 0 and mcap > 0 else 0.0
