@@ -432,6 +432,37 @@ for (const d of ['firmen_us', 'kurse_us', 'firmen_eu', 'kurse_eu', 'insider_us']
               errs.push(`Index ${ind.n}: ${got[0]}/${got[1]} Zeilen, ${got[3].slice(0, 20)} (Datei ${ind.count}, Mitglieder ${n})`);
             if (SE && got[4] < 2) errs.push(`Index ${ind.n}: Top 10 Kaufen/Verkaufen fehlt`);
           }
+          if (SE && SE.momentum) {   // Momentum Europa (seit 30.12.2026): eigener Knopf, Kaufliste, Rueckblick, Firmenansicht
+            const gross = [...EU.indices].sort((a, b) => b.count - a.count)[0];
+            await p.selectOption('#fiIdx', gross.id); await p.waitForTimeout(400);
+            await p.waitForSelector('#sigRang button[data-v="mo"]', { timeout: 15000 }).catch(() => {});
+            if (!(await p.$('#sigRang button[data-v="mo"]'))) errs.push('Europa: Knopf Momentum fehlt');
+            else {
+              const ueber0 = await p.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);   // Ueberstand vorher: die neue Ansicht darf ihn nicht vergroessern
+              await p.click('#sigRang button[data-v="mo"]'); await p.waitForTimeout(400);
+              const m = await p.evaluate(() => { const t = document.querySelectorAll('#fiSig .sig-grid table');
+                return { kauf: t[0] ? [...t[0].querySelectorAll('tr.fi-row')].map(r => r.dataset.t) : [], txt: (document.querySelector('#fiSig') || {}).textContent || '',
+                  zeilen: document.querySelectorAll('#fiSig .sig-bt tbody tr').length }; });
+              const J = SE.jetzt.firmen;
+              if (m.kauf.length < 10) errs.push(`Europa Momentum: nur ${m.kauf.length} Firmen in Top 10 Kaufen`);
+              if (m.kauf.some(t => !J[t] || !(J[t].mo_k >= 1))) errs.push('Europa Momentum: Top 10 Kaufen nicht aus der Kaufliste');
+              if (!m.txt.includes('Rückblick dieser Regel') || !m.txt.includes('Survivorship') || m.zeilen !== Object.keys(SE.momentum.test).length)
+                errs.push(`Europa Momentum: Rückblick unvollständig (${m.zeilen} Zeilen)`);
+              if (SE.momentum.french && !m.txt.includes('Kenneth French')) errs.push('Europa Momentum: Gegenprobe French fehlt');
+              const ueber = await p.evaluate(() => [document.documentElement.scrollWidth - window.innerWidth,
+                [...document.querySelectorAll('body *')].filter(e => e.getBoundingClientRect().right > window.innerWidth + 1 && !e.closest('.sig-bt, .tw, [style*="overflow"]')).slice(0, 3).map(e => `${e.tagName}#${e.id}.${e.className}`).join(' ')]);
+              if (ueber[0] > ueber0 + 1) errs.push(`Europa Momentum: Seite ${ueber[0]} px breiter als der Bildschirm, vorher ${ueber0} px (${ueber[1]})`);
+              else if (ueber0 > 1) console.log(`HINWEIS ${name}: Europa-Ansicht schon vor Momentum ${ueber0} px breiter als der Bildschirm (${ueber[1]})`);
+              if (m.kauf[0]) {
+                await p.click(`#fiSig tr.fi-row[data-t="${m.kauf[0]}"]`); await p.waitForTimeout(1200);
+                const one = await p.evaluate(() => (document.querySelector('#fiSigOne') || {}).textContent || '');
+                if (!one.includes('in der Momentum-Kaufliste')) errs.push(`Europa Momentum ${m.kauf[0]}: Hinweis in der Firmenansicht fehlt`);
+              }
+              await p.click('#sigRang button[data-v="s"]'); await p.waitForTimeout(300);   // Standard wieder herstellen
+              const std = await p.evaluate(() => (document.querySelector('#fiSig') || {}).textContent || '');
+              if (std.includes('Rückblick dieser Regel')) errs.push('Europa: Standard-Rangfolge zeigt noch den Momentum-Text');
+            }
+          }
           const mitK = EU.firms.filter(f => f.fy && f.mcap);
           const probe = [mitK.filter(f => /\.L$/.test(f.t)).sort((a, b) => b.mcap - a.mcap)[0], mitK.filter(f => /\.SW$/.test(f.t)).sort((a, b) => b.mcap - a.mcap)[0]].filter(Boolean);
           for (const f0 of probe) {

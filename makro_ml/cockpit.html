@@ -100,6 +100,7 @@ label.chk.off { opacity: .45; }
 .fi-list { max-height: 380px; overflow: auto; margin-top: 8px; border: 1px solid var(--line); border-radius: 8px; }
 .fi-list table.rc td, .fi-list table.rc th { white-space: nowrap; }
 .fi-list tr.fi-row { cursor: pointer; }
+#fiSig, #fiSigOne { min-width: 0; }   /* Grid-Element: breite Rueckblick-Tabellen scrollen in ihrem Kasten statt die Seite zu verbreitern */
 .sig-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr)); gap: 12px; margin-top: 12px; }
 .sig-grid > div { min-width: 0; } .sig-grid table.rc { width: 100%; }
 .sig-grid table.rc td, .sig-grid table.rc th { white-space: nowrap; } .sig-grid table.rc td:nth-child(3) { white-space: normal; } .sig-grid tr.fi-row { cursor: pointer; }
@@ -1944,7 +1945,8 @@ window.renderFirmen = async function () {
   let SIGRANG = store.get('sigrang', 's');
   const RANGTXT = { s: ['Alle Kennzahlen', 'Gesamtwert 0–100: Mittel der Ränge aller Kennzahlgruppen'],
     sf: ['Faktormodell (Fama-French + DCF)', 'Rang 0–100 aus Kurs gegenüber DCF-Wert (Free Cashflow, abgezinst mit den Eigenkapitalkosten aus Fama-French 5), erwarteter Rendite laut Faktorladungen und Alpha'],
-    sm: ['Gradient Boosting (ML)', 'Rang 0–100 der Vorhersage eines Gradient-Boosting-Modells (viele kleine Entscheidungsbäume) aus allen Kennzahlen, gelernt nur mit Vergangenheitsdaten'] };
+    sm: ['Gradient Boosting (ML)', 'Rang 0–100 der Vorhersage eines Gradient-Boosting-Modells (viele kleine Entscheidungsbäume) aus allen Kennzahlen, gelernt nur mit Vergangenheitsdaten'],
+    mo: ['Momentum (nur Europa)', 'Rang 0–100 der Kursentwicklung der letzten 12 Monate ohne den letzten Monat; Kaufliste = bestes Zehntel der letzten 3 Monate (jede Monatsliste 3 Monate gehalten), ohne Pennystocks'] };
   const FFLAB = { 'Mkt-RF': ['Markt', 'Aktienmarkt minus risikoloser Zins'], SMB: ['Größe', 'kleine minus große Firmen'], HML: ['Wert', 'billige (hoher Buchwert/Kurs) minus teure Firmen'],
     RMW: ['Profitab.', 'Profitabilität: profitable minus wenig profitable Firmen'], CMA: ['Investition', 'zurückhaltend minus stark investierende Firmen'] };
   const FFREG = { us: 'USA (Fama/French, alle US-Aktien)', europa: 'Europa (French, in US-$)', japan: 'Japan (French, in US-$)', asien: 'Asien-Pazifik ohne Japan (French, in US-$)' };
@@ -1962,6 +1964,21 @@ window.renderFirmen = async function () {
   // Einordnung fuer Firma t im gewaehlten Index: neue Indizes -> alle US-Aktien, sonst die bisherige (901 Firmen)
   const sigFuer = t => { if (byT[t] && byT[t].eu) return SIGE; const u = SIGU && SIGU.jetzt && SIGU.jetzt.firmen[t], a = SIG && SIG.jetzt && SIG.jetzt.firmen[t];
     return !ALT_IDX.has(SELI) ? (u ? SIGU : a ? SIG : SIGU) : (a ? SIG : u ? SIGU : SIG); };
+  // Momentum Europa (aktien_signal.py momentum_eu): feste Regel, Rueckblick in Zeitabschnitten, Gegenprobe French
+  function momText(SIG, IN) {
+    const M = SIG.momentum; if (!M) return '';
+    const R = M.regel, T = M.test || {}, F = M.french;
+    const zeile = (lab, v) => `<tr><td style="text-align:left">${esc(lab)}</td><td>${pa(v.kauf_minus_markt)} <span class="dim">(t ${tt(v.kauf_minus_markt)})</span></td><td>${v.kauf_minus_markt && v.kauf_minus_markt.max_dd != null ? nf(v.kauf_minus_markt.max_dd, 1) + ' %' : '–'}</td><td>${pa(v.ls)} <span class="dim">(t ${tt(v.ls)})</span></td></tr>`;
+    const fr = F ? Object.entries(F.phasen).map(([k, v]) => `${esc(k)} ${pa(v)} (t ${tt(v)})`).join(' · ') : '';
+    return `<p class="note" style="margin:8px 0 0"><b>Rangfolge Momentum (nur Europa):</b> ${esc(IN.n)} nach der Kursentwicklung der letzten 12 Monate ohne den letzten Monat, gegenüber allen ${nf(M.n, 0)} zulässigen europäischen Firmen. Top 10 Kaufen = Firmen der Kaufliste (bestes Zehntel in den letzten ${R.halten} Monaten, jede Monatsliste ${R.halten} Monate gehalten), zuerst die, die in allen ${R.halten} Monaten dabei waren. Nicht dabei: Kurs unter ${nf(R.px_min, 0)} oder Schwankung der letzten 12 Monate über ${nf(R.vola_max * 100, 0)} % pro Jahr. Gezeigt werden nur Firmen, die auch nach Kennzahlen eingeordnet sind (${nf(SIG.jetzt.n_mo, 0)} von ${nf(M.n, 0)}); der Rückblick rechnet mit allen zulässigen. Stand ${esc(M.monat.split('-').reverse().join('.'))}. Die Rangfolge nach allen Kennzahlen bleibt unverändert (Knopf „Alle Kennzahlen“).</p>
+      <details style="margin-top:8px" open><summary>Rückblick dieser Regel seit ${jahr(M.gesamt.von)} in getrennten Zeiträumen</summary>
+      <div class="sig-bt"><table class="rc" style="min-width:0"><thead><tr><th style="text-align:left">Zeitraum</th><th title="Kaufliste minus Durchschnitt aller zulässigen Firmen, nach Kosten, % pro Jahr">Kauf − Ø</th><th title="größter Rückstand der Kaufliste gegenüber dem Durchschnitt">größter Rückstand</th><th title="Kaufliste minus Verkaufsliste (schlechtestes Zehntel), nach Kosten und Leihgebühr">Kauf − Leerverkauf</th></tr></thead><tbody>
+      ${Object.entries(T).map(([k, v]) => zeile(k, v)).join('')}</tbody></table></div>
+      <p class="note">Regel vorab festgelegt und einmal geprüft (30.12.2026): Lern- und Prüfhälften über Kreuz, drei Blöcke und eine gleitende Auswahl, die jedes Jahr nur mit den Vorjahren entscheidet. Kosten ${nf(R.kosten_seite * 100, 1)} % je Kauf und Verkauf, Leihgebühr ${nf(R.leihe_jahr * 100, 0)} % pro Jahr, im Mittel ${nf(M.firmen_je_monat, 0)} Firmen je Monat, Umschlag ${nf(M.gesamt.umschlag, 0)} % je Monat.
+      <b>Grenzen:</b> Nur heute gelistete Firmen – frühere Gewinner, die danach pleitegingen oder von der Börse genommen wurden, fehlen (Survivorship Bias); das macht die Kaufliste zu gut, um wie viel, lässt sich mit diesen Daten nicht messen. Der Vorsprung kommt fast ganz von kleinen und mittleren Werten: Nur mit den heute 600 größten Firmen waren es 2015–2026 nur +1,8 % pro Jahr (t 0,8). Kleine Werte sind teurer und schwerer zu handeln. Momentum kann in Marktwenden stark einbrechen.
+      ${F ? `<b>Gegenprobe ohne Survivorship Bias</b> (Momentum-Faktor Europa der Kenneth French Data Library, Gewinner minus Verlierer, in US-$, bis ${esc(F.bis.split('-').reverse().join('.'))}): ${fr}.` : ''}
+      In den USA hat dieselbe Regel seit 2009 nicht funktioniert – deshalb gibt es diese Rangfolge nur für Europa. Die Liste ist eine Einordnung, keine Vorhersage.</p></details>`;
+  }
   function renderSig() {
     const box = $('#fiSig'); if (!box) return;
     const EU = /^EU/.test(SELI);
@@ -1970,10 +1987,10 @@ window.renderFirmen = async function () {
     const SIG = EU ? SIGE : ALT_IDX.has(SELI) ? SIG_ALT : SIGU;
     if (!SIG || !SIG.jetzt) { box.innerHTML = ALT_IDX.has(SELI) ? '' : `<div class="note">Kaufen / Verkaufen für ${EU ? 'europäische Aktien' : 'alle US-Aktien'} ist heute nicht verfügbar (Datei ${EU ? 'aktien_signal_eu.json' : 'aktien_signal_us.json'} fehlt). Kennzahlen, fairer Wert und Bilanz-Scores der Firmen stehen unten.</div>`; return; }
     const J = SIG.jetzt.firmen, RB = SIG.rueckblick, IN = INDS.find(i => i.id === SELI), P = SIG.parameter;
-    const hat = { s: true, sf: !!SIG.jetzt.n_sf, sm: !!SIG.jetzt.n_sm };
+    const hat = { s: true, sf: !!SIG.jetzt.n_sf, sm: !!SIG.jetzt.n_sm, mo: !!SIG.jetzt.n_mo };
     const RK = hat[SIGRANG] ? SIGRANG : 's';
     const L = Object.entries(J).filter(([t, v]) => byT[t] && inIdx(byT[t], SELI) && v[RK] != null).map(([t, v]) => ({ t, ...v }));
-    const top = [...L].sort((a, b) => b[RK] - a[RK]).slice(0, 10), flop = [...L].sort((a, b) => a[RK] - b[RK]).slice(0, 10);
+    const top = [...L].sort((a, b) => RK === 'mo' ? (b.mo_k - a.mo_k) || (b.mo - a.mo) : b[RK] - a[RK]).slice(0, 10), flop = [...L].sort((a, b) => a[RK] - b[RK]).slice(0, 10);
     const row = (x, i) => `<tr class="fi-row${SIGSEL === x.t ? ' sel' : ''}" data-t="${esc(x.t)}"><td>${i + 1}</td><td><b>${esc(x.t)}</b></td><td style="text-align:left">${esc(byT[x.t].n)}<br><span class="dim" style="font-size:11.5px">Aktie · ${esc(SIGSEK[byT[x.t].s] || byT[x.t].s || '')}</span></td><td>${nf(x[RK], 0)}</td></tr>`;   // Branche dazu: z. B. "Dow Inc." ist der Chemiekonzern, nicht der Dow-Jones-Index
     const tab = (titel, arr, col) => `<div><div class="info-t" style="color:${col};font-weight:600">${titel}</div><table class="rc" style="min-width:0"><thead><tr><th>#</th><th>Ticker</th><th style="text-align:left">Name</th><th title="${esc(RANGTXT[RK][1])}">Wert</th></tr></thead><tbody>${arr.map(row).join('')}</tbody></table></div>`;
     const seg = `<div class="seg" id="sigRang" data-ctl="sigrang" style="margin-bottom:8px">${Object.keys(RANGTXT).filter(k => hat[k]).map(k => `<button type="button" data-v="${k}" aria-pressed="${k === RK}" title="${esc(RANGTXT[k][1])}">${esc(RANGTXT[k][0])}</button>`).join('')}</div>`;
@@ -1981,8 +1998,8 @@ window.renderFirmen = async function () {
     const bindSeg = () => box.querySelectorAll('#sigRang button').forEach(b => b.addEventListener('click', () => { SIGRANG = b.dataset.v; store.set('sigrang', SIGRANG); renderSig(); }));
     if (!RB) {   // Europa: nur Rangfolge (Yahoo-Zahlen rund 5 Jahre - kein Rueckblick moeglich)
       box.innerHTML = `${seg}<div class="sig-grid">${tab('Top 10 Kaufen', top, 'var(--bull)')}${tab('Top 10 Verkaufen (Leerverkauf)', flop, 'var(--bear)')}</div>
-        <p class="note" style="margin:8px 0 0">${rangText}${esc(IN.n)}: Rangfolge nach allen Kennzahlgruppen gleich gewichtet (${SIG.gruppen.map(esc).join(', ')}) gegenüber allen ${nf(SIG.jetzt.n, 0)} bewerteten europäischen Firmen dieser Auswahl. Stand ${esc(SIG.jetzt.monat.split('-').reverse().join('.'))}. Antippen zeigt die Gründe.
-        <b>Kein Rückblick:</b> Die Zahlen von Yahoo reichen nur rund 5 Jahre zurück – zu kurz, um zu prüfen, ob die Rangfolge früher funktioniert hätte (für die US-Firmen ergab der Rückblick seit 2010 keine verlässliche Variante). Leerverkaufsquote und Insider-Daten gibt es für Europa nicht. Die Liste ist eine Einordnung, keine Vorhersage.</p>`;
+        ${RK === 'mo' ? momText(SIG, IN) : `<p class="note" style="margin:8px 0 0">${rangText}${esc(IN.n)}: Rangfolge nach allen Kennzahlgruppen gleich gewichtet (${SIG.gruppen.map(esc).join(', ')}) gegenüber allen ${nf(SIG.jetzt.n, 0)} bewerteten europäischen Firmen dieser Auswahl. Stand ${esc(SIG.jetzt.monat.split('-').reverse().join('.'))}. Antippen zeigt die Gründe.
+        <b>Kein Rückblick:</b> Die Zahlen von Yahoo reichen nur rund 5 Jahre zurück – zu kurz, um zu prüfen, ob die Rangfolge früher funktioniert hätte (für die US-Firmen ergab der Rückblick seit 2010 keine verlässliche Variante). Leerverkaufsquote und Insider-Daten gibt es für Europa nicht. Die Liste ist eine Einordnung, keine Vorhersage.</p>`}`;
       box.querySelectorAll('tr.fi-row').forEach(tr => tr.addEventListener('click', () => { select(tr.dataset.t); window.scrollTo({ top: $('#fiHead').offsetTop - 10, behavior: 'smooth' }); }));
       bindSeg();
       return;
@@ -2432,6 +2449,7 @@ window.renderFirmen = async function () {
         <div><div class="info-t" style="color:var(--bear);font-weight:600">Spricht dagegen</div>${minus.length ? `<ul class="sig-why">${minus.map(li).join('')}</ul>` : '<p class="note">Keine Kennzahl im schlechtesten Drittel.</p>'}</div>
       </div>
       ${regeln ? `<div class="info-t" style="margin-top:10px">Standardschwellen</div><ul class="sig-why">${regeln}</ul>` : ''}
+      ${SIG.momentum ? `<p class="note" style="margin-top:8px"><b>Momentum (nur Europa):</b> ${x.mo != null ? `Rang <b>${nf(x.mo, 0)}</b> von 100 nach der Kursentwicklung 12 Monate ohne den letzten Monat – ${x.mo_k ? `<b style="color:var(--bull)">in der Momentum-Kaufliste</b> (in ${x.mo_k} der letzten ${SIG.momentum.regel.halten} Monatslisten)` : 'nicht in der Momentum-Kaufliste'}. Oben „Momentum (nur Europa)“ wählen für Liste und Rückblick.` : 'nicht in der Momentum-Rangfolge (Kurs unter 1, Schwankung über 100 % pro Jahr oder zu kurze Kurshistorie).'}</p>` : ''}
       <details style="margin-top:8px"><summary>Alle ${why.length} Kennzahlen mit Rang</summary><ul class="sig-why">${[...why].sort((a, b) => b.p - a.p).map(li).join('')}</ul></details>
       <p class="note" style="margin-top:8px">${RB ? `Rückblick (Prüfphase ${jahr(GP.von)}–${jahr(GP.bis)}): Die Kaufliste dieser Rangfolge lag ${pa(GP.long_minus_markt)} pro Jahr gegenüber dem Durchschnitt${RB.belastbar.includes(RB.gesamt) ? '.' : ' – nicht verlässlich vom Zufall zu unterscheiden.'}` : 'Rangfolge gegenüber allen europäischen Firmen der Auswahl; kein Rückblick möglich (Yahoo-Zahlen nur rund 5 Jahre).'} Einordnung, keine Vorhersage und keine Anlageberatung.</p>
     </div></section>${ffBox(SIG, x)}${bewBox(SIG, t)}${wertBox(SIG, t)}`;

@@ -1356,6 +1356,112 @@ def _haupt_firmen(out: Path) -> list[dict]:
     return firmen
 
 
+# ------------------------------------------------------------------ Momentum Europa (seit 30.12.2026)
+# Eigene Rangfolge nur fuer Europa, NICHT in der Kennzahl-Rangfolge (die bleibt unveraendert). Regeln vorab festgelegt
+# und am 29./30.12.2026 einmal getestet (Lern-/Pruefhaelften ueber Kreuz, 3 Bloecke, gleitende Auswahl; Gegenprobe mit
+# dem Momentum-Faktor Europa von French): Kursentwicklung 12 Monate ohne den letzten, bestes Zehntel, jede Monatskohorte
+# 3 Monate gehalten (Jegadeesh/Titman), ohne Pennystocks (Kurs < 1 oder Schwankung 12 Monate > 100 % p. a., beides
+# damals bekannt), Kosten wie kleine US-Werte.
+MOM_EU = {"anteil": 0.10, "halten": 3, "kosten_seite": 0.005, "leihe_jahr": 0.03, "px_min": 1.0, "vola_max": 1.0, "start": "2004-01"}
+MOM_EU_PHASEN = (("2004–2014", "2004-01", "2014-12"), ("2015–heute", "2015-01", None), ("2004–2011", "2004-01", "2011-12"),
+                 ("2012–2018", "2012-01", "2018-12"), ("2019–heute", "2019-01", None))
+MOM_FRENCH_PHASEN = (("1990–1998", "1990-01", "1998-12"), ("1999–2008", "1999-01", "2008-12"), ("2009–2017", "2009-01", "2017-12"),
+                     ("2018–heute", "2018-01", None))
+
+
+def mom_filter(panel: pd.DataFrame) -> pd.Series:
+    """True = Firma zaehlt im Monat fuer Momentum Europa: Kurs >= px_min und Schwankung der letzten 12 Monatsrenditen
+    (annualisiert) <= vola_max. Nur Kurse bis zu diesem Monat."""
+    p = panel.sort_values(["t", "monat"])
+    lp = np.log(p["px"].where(p["px"] > 0))
+    r1 = np.exp(lp - lp.groupby(p["t"]).shift(1)) - 1
+    vol = r1.groupby(p["t"]).transform(lambda s: s.rolling(12, min_periods=10).std()) * math.sqrt(12)
+    ok = (p["px"] >= MOM_EU["px_min"]) & (vol <= MOM_EU["vola_max"])
+    return ok.reindex(panel.index).fillna(False)
+
+
+def kohorten_portfolio(panel: pd.DataFrame, score: pd.Series, halten: int, anteil: float, kosten: float, leihe: float) -> pd.DataFrame:
+    """Ueberlappende Kohorten: jeden Monat bestes/schlechtestes Zehntel nach score, jede Kohorte 'halten' Monate mit
+    Gewicht 1/halten (gleich gewichtet innerhalb). Kosten je Seite auf den Gewichtswechsel. Spalten wie portfolio():
+    long (nach Kosten), short, markt (alle mit Rendite), ls (nach Kosten und Leihe), turn. ret = Folgemonat."""
+    d = pd.DataFrame({"monat": panel["monat"], "t": panel["t"], "s": score, "ret": panel["ret"]})
+    alle = {m: g.set_index("t")["ret"].dropna() for m, g in d.groupby("monat")}
+    kl, ks, rows, wl_alt, ws_alt = [], [], [], {}, {}
+
+    def gewichte(koh: list) -> dict:
+        ww, teil = {}, koh[-halten:]
+        for c in teil:
+            for x in c:
+                ww[x] = ww.get(x, 0.0) + 1 / (len(teil) * len(c))
+        return ww
+
+    def rendite(ww: dict, rr: pd.Series) -> float:       # Firmen ohne Rendite im Monat fallen heraus (Rest neu gewichtet)
+        v = {x: a for x, a in ww.items() if x in rr.index}
+        return sum(a * rr[x] for x, a in v.items()) / sum(v.values()) if v else np.nan
+
+    def wechsel(neu: dict, alt: dict) -> float:
+        return sum(abs(neu.get(x, 0) - alt.get(x, 0)) for x in set(neu) | set(alt)) / 2 if alt else 1.0
+
+    for mo, g in d.dropna(subset=["s"]).groupby("monat", sort=True):
+        if len(g) < MIN_FIRMEN:
+            continue
+        k = max(5, int(len(g) * anteil))
+        g = g.sort_values("s")
+        kl.append(list(g.tail(k)["t"]))
+        ks.append(list(g.head(k)["t"]))
+        wl, ws = gewichte(kl), gewichte(ks)
+        rr = alle.get(mo, pd.Series(dtype=float))
+        rl, rs = rendite(wl, rr), rendite(ws, rr)
+        tl, ts = wechsel(wl, wl_alt), wechsel(ws, ws_alt)
+        rows.append({"monat": mo, "long": rl - 2 * kosten * tl, "short": rs, "markt": rr.mean() if len(rr) else np.nan,
+                     "ls": rl - 2 * kosten * tl - (rs + 2 * kosten * ts) - leihe / 12, "turn": (tl + ts) / 2})
+        wl_alt, ws_alt = wl, ws
+    return pd.DataFrame(rows).set_index("monat") if rows else pd.DataFrame()
+
+
+def _phase(s: pd.Series, von: str, bis: str | None) -> pd.Series:
+    s = s[s.index >= pd.Period(von, "M")]
+    return s[s.index <= pd.Period(bis, "M")] if bis else s
+
+
+def momentum_eu(panel: pd.DataFrame) -> tuple[dict, dict | None]:
+    """Rangfolge Momentum Europa im juengsten Monat und Rueckblick der festen Regel. Rueckgabe: (je Firma {mo, mo_k},
+    Ausgabe). mo = Perzentil 0-100 der Kursentwicklung 12-1 (nur zulaessige Firmen); mo_k = in wie vielen der letzten
+    'halten' Monatskohorten die Firma im besten Zehntel stand (0-3) = Anteil an der getesteten Kaufliste."""
+    p = panel[panel["monat"] >= pd.Period(MOM_EU["start"], "M")].reset_index(drop=True)
+    if p.empty or "mom" not in p:
+        return {}, None
+    ok = mom_filter(p)
+    s = p["mom"].where(ok)
+    pf = kohorten_portfolio(p, s, MOM_EU["halten"], MOM_EU["anteil"], MOM_EU["kosten_seite"], MOM_EU["leihe_jahr"])
+    letzter = p["monat"].max()
+    pct = s.groupby(p["monat"]).rank(pct=True)
+    jetzt = p[p["monat"] == letzter].index
+    koh = {}
+    for m in [letzter - i for i in range(MOM_EU["halten"])]:
+        idx = p.index[(p["monat"] == m) & s.notna()]
+        if len(idx) >= MIN_FIRMEN:
+            for t in p.loc[idx[pct[idx] > 1 - MOM_EU["anteil"]], "t"]:
+                koh[t] = koh.get(t, 0) + 1
+    firmen = {p.at[i, "t"]: {"mo": round(float(pct[i]) * 100, 1), "mo_k": koh.get(p.at[i, "t"], 0)} for i in jetzt if pd.notna(pct[i])}
+    if pf.empty:
+        return firmen, None
+    km = pf["long"] - pf["markt"]
+    test = {lab: {"kauf_minus_markt": kennzahlen(_phase(km, a, b)), "ls": kennzahlen(_phase(pf["ls"], a, b)),
+                  "von": str(_phase(km, a, b).index.min()), "bis": str(_phase(km, a, b).index.max())} for lab, a, b in MOM_EU_PHASEN}
+    french = None
+    try:
+        w = fm._datei("Europe_Mom_Factor_CSV.zip", False, "WML").iloc[:, 0]
+        french = {"phasen": {lab: kennzahlen(_phase(w, a, b)) for lab, a, b in MOM_FRENCH_PHASEN}, "bis": str(w.index.max())}
+    except Exception as e:                      # Gegenprobe ist nur Anzeige
+        print(f"Momentum-Faktor Europa (French) nicht verfuegbar: {type(e).__name__}: {e}", flush=True)
+    aus = {"regel": MOM_EU, "monat": str(letzter), "n": int(s[jetzt].notna().sum()), "kaufliste": int(sum(1 for v in koh.values() if v)),
+           "test": test, "gesamt": {"kauf_minus_markt": kennzahlen(km), "ls": kennzahlen(pf["ls"]), "von": str(km.index.min()), "bis": str(km.index.max()),
+                                    "umschlag": round(float(pf["turn"].mean()) * 100, 1)},
+           "firmen_je_monat": int(s.notna().groupby(p["monat"]).sum().median()), "french": french}
+    return firmen, aus
+
+
 def main_eu(out: Path = OUT, ziel: Path | None = None) -> int:
     """Europaeische Aktien (alle_eu.py, output/firmen_eu): Rangfolge im juengsten Monat gegenueber allen europaeischen
     Firmen der Auswahl, ohne Rueckblick - die Yahoo-Zahlen reichen nur rund 5 Jahre zurueck (Lern- und Pruefphase
@@ -1374,16 +1480,28 @@ def main_eu(out: Path = OUT, ziel: Path | None = None) -> int:
     panel = lade_panel(firmen)
     gruppen = list(GRUPPEN)
     jetzt = einordnung(panel, gruppen, firmen)
+    mo_firmen, momentum = momentum_eu(panel)      # eigene Rangfolge Momentum (nur Anzeige, nicht in der Kennzahl-Rangfolge)
+    for t, v in mo_firmen.items():
+        if t in jetzt["firmen"]:
+            jetzt["firmen"][t].update(v)
+    jetzt["n_mo"] = sum(1 for v in jetzt["firmen"].values() if v.get("mo") is not None)
     data = {"generated": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%MZ"), "gruppen": gruppen,
             "faktoren": {k: {"g": v[0], "dir": v[1], "lab": v[2], "unit": v[3]} for k, v in FAKTOREN.items()},
             "regeln_text": {k: v[0] for k, v in REGELN.items()},
             "parameter": {"verzug_monate": VERZOEGERT_MONATE, "anteil": ANTEIL, "min_firmen": MIN_FIRMEN},
-            "universum": "Europa", "rueckblick": None, "jetzt": jetzt, "hist": historie(panel, gruppen),
+            "universum": "Europa", "rueckblick": None, "momentum": momentum, "jetzt": jetzt, "hist": historie(panel, gruppen),
             "wert": wert_ausgabe(panel), "bew": bewertung_ausgabe(panel, firmen, _haupt_firmen(out)), "bew_param": bewertung_parameter(),
             "wert_faktoren": {k: {"lab": v[2], "unit": v[3], "dir": v[1]} for k, v in WERT_FAKTOREN.items()}}
     import data_sources as ds
     (ziel or out / "aktien_signal_eu.json").write_text(ds.to_json(data), encoding="utf-8")
     print(f"Aktien-Einordnung Europa: {jetzt['n']} Firmen im Monat {jetzt['monat']} (ohne Rueckblick: Yahoo-Zahlen nur ca. 5 Jahre)")
+    if momentum:
+        g = momentum["test"]
+        print(f"Momentum Europa: {jetzt['n_mo']} Firmen eingeordnet ({len(mo_firmen) - jetzt['n_mo']} ohne Kennzahl-Einordnung nicht gezeigt), "
+              f"Kaufliste {momentum['kaufliste']}; Rueckblick Kauf minus Durchschnitt " +
+              ", ".join(f"{k} {v['kauf_minus_markt'].get('rendite_pa')} % p. a. (t {v['kauf_minus_markt'].get('t')})" for k, v in g.items() if k in ("2004–2014", "2015–heute")))
+    else:
+        print("Momentum Europa: nicht gerechnet (zu wenige Kurse)")
     return 0
 
 

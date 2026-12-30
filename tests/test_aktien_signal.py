@@ -195,3 +195,73 @@ def test_bilanzqualitaet_zeitpunktgenau_und_rangfolge_nach_regel():
     rk = pd.DataFrame({"acc": [0.9, 0.1], "dscore": [0.8, 0.2], "fscore": [0.5, 0.5]})
     mit = a.gruppen_score(rk, ["Bilanz-Scores"], {**a.FAKTOREN, **a.BETRUG_FAKTOREN})
     assert mit.iloc[0] > mit.iloc[1]
+
+
+# ------------------------------------------------------------------ Momentum Europa (seit 30.12.2026)
+def _mom_panel(n_firmen=120, n_monate=40, seed=1):
+    rng = np.random.default_rng(seed)
+    rows = []
+    for i in range(n_firmen):
+        px = 10 * np.cumprod(1 + rng.normal(0.005, 0.06, n_monate))
+        for j, m in enumerate(pd.period_range("2010-01", periods=n_monate, freq="M")):
+            rows.append({"monat": m, "t": f"F{i:03d}", "px": px[j]})
+    p = pd.DataFrame(rows)
+    p["ret"] = p.groupby("t")["px"].shift(-1) / p["px"] - 1
+    p["mom"] = p.groupby("t")["px"].shift(1) / p.groupby("t")["px"].shift(12) * 100 - 100
+    return p
+
+
+def test_kohorten_portfolio_gegen_handrechnung():
+    p = _mom_panel()
+    s = p["mom"]
+    pf = a.kohorten_portfolio(p, s, halten=3, anteil=0.10, kosten=0.0, leihe=0.0)
+    # Handrechnung ohne Kosten: Mittel der Kohorten-Renditen der letzten 3 Monate (jede Kohorte gleich gewichtet)
+    koh = {}
+    for m, g in p.dropna(subset=["mom"]).groupby("monat"):
+        k = max(5, int(len(g) * 0.10))
+        koh[m] = list(g.sort_values("mom").tail(k)["t"])
+    mon = sorted(koh)
+    for i, m in enumerate(mon[2:-1], start=2):
+        rr = p[p.monat == m].set_index("t")["ret"]
+        w = {}
+        for c in (koh[mon[i - 2]], koh[mon[i - 1]], koh[m]):
+            for t in c:
+                w[t] = w.get(t, 0) + 1 / (3 * len(c))
+        erwartet = sum(v * rr[t] for t, v in w.items())
+        assert pf.loc[m, "long"] == pytest.approx(erwartet, abs=1e-12)
+        assert pf.loc[m, "markt"] == pytest.approx(rr.mean(), abs=1e-12)
+
+
+def test_kohorten_portfolio_kosten_auf_gewichtswechsel():
+    p = _mom_panel()
+    ohne = a.kohorten_portfolio(p, p["mom"], 3, 0.10, 0.0, 0.0)
+    mit = a.kohorten_portfolio(p, p["mom"], 3, 0.10, 0.005, 0.03)
+    diff = (ohne["long"] - mit["long"]).dropna()                      # letzter Monat: Folgemonat noch offen
+    assert diff.iloc[0] == pytest.approx(2 * 0.005)                   # erster Monat: alles neu gekauft
+    assert (diff.iloc[1:] <= 2 * 0.005 + 1e-12).all() and (diff.iloc[1:] >= 0).all()
+    assert (mit["turn"].iloc[1:] < 1).all()                            # ueberlappende Kohorten: Teilumschichtung
+
+
+def test_mom_filter_nur_vergangenheit_und_regeln():
+    p = _mom_panel(n_firmen=3, n_monate=30)
+    p.loc[p.t == "F001", "px"] = 0.5                                  # Pennystock
+    ok = a.mom_filter(p)
+    assert not ok[p.t == "F001"].any()
+    assert not ok[(p.t == "F000") & (p.monat < pd.Period("2010-10", "M"))].any()   # weniger als 10 Monatsrenditen
+    # Zukunft aendern darf die Entscheidung in der Vergangenheit nicht aendern
+    q = p.copy()
+    q.loc[(q.t == "F002") & (q.monat >= pd.Period("2011-12", "M")), "px"] *= 50
+    vor = p.monat < pd.Period("2011-12", "M")
+    assert (a.mom_filter(q)[vor] == ok[vor]).all()
+
+
+def test_momentum_eu_kaufliste_und_ausgabe():
+    p = _mom_panel(n_firmen=150, n_monate=60)
+    p["monat"] = p["monat"] + (pd.Period("2004-01", "M") - pd.Period("2010-01", "M"))
+    firmen, aus = a.momentum_eu(p)
+    assert aus is not None and aus["regel"]["halten"] == 3
+    assert "2004–2014" in aus["test"] and aus["test"]["2004–2014"]["kauf_minus_markt"]["n"] > 24
+    letzte = p[p.monat == p.monat.max()]
+    besten = set(letzte.sort_values("mom").tail(15)["t"])
+    assert all(firmen[t]["mo_k"] >= 1 for t in besten if t in firmen)          # bestes Zehntel jetzt -> in der Kaufliste
+    assert all(0 <= v["mo_k"] <= 3 and 0 < v["mo"] <= 100 for v in firmen.values())
