@@ -37,7 +37,7 @@ URLS = {"ecb": "https://www.ecb.europa.eu/press/calendars/mgcgc/html/index.en.ht
         "fomc": "https://www.federalreserve.gov/monetarypolicy/fomccalendars.htm",
         "bea": "https://www.bea.gov/news/schedule/full",
         "g17": "https://www.federalreserve.gov/releases/g17/release_dates.htm"}
-for y in (Y0, Y1):
+for y in (Y0 - 1, Y0, Y1):  # Vorjahr: die Terminwoche kann um den Jahreswechsel noch im Vorjahr beginnen
     URLS[f"census{y}"] = f"https://www.census.gov/economic-indicators/calendar-listview-{y}.html"
 M = {m: i + 1 for i, m in enumerate("January February March April May June July August September "
                                     "October November December".split())}
@@ -193,7 +193,7 @@ def main() -> bool:
     ev = json.load(open(HERE / "output" / "termine.json"))
     ws, we = ev["week_start"], ev["week_end"]
     cen = []
-    for y in (Y0, Y1):
+    for y in (Y0 - 1, Y0, Y1):
         try:
             x = page(f"census{y}")
         except Exception:
